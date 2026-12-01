@@ -1933,7 +1933,7 @@ export default function DashboardLayout() {
                                     <div className="modal-dialog modal-dialog-centered">
                                         <div className="modal-content bg-dark text-white border-secondary">
                                             <div className="modal-header border-secondary">
-                                                <h5 className="modal-title text-info fw-bold"><i className="fa-solid fa-bell me-2"></i> Absent Faculty Today</h5>
+                                                <h5 className="modal-title text-info fw-bold"><i className="fa-solid fa-bell me-2"></i> Faculty on Leave Today</h5>
                                                 <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                                             </div>
                                             <div className="modal-body">

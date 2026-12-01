@@ -1546,9 +1546,12 @@ function renderTodaysSubstitutions() {
         list.innerHTML = relevant.map(([key, s]) => {
             const canCancelThis = currentUserRole === 'ADMIN'
                 || (currentUserRole === 'FACULTY' && myRec && isMatchingFaculty(s.originalFaculty, myRec));
+            const leaveStatus = isStaffOnLeaveToday(s.originalFaculty)
+                ? `<strong class="text-danger">${s.originalFaculty} is on leave</strong>. <strong class="text-success">${s.substituteFaculty}</strong> is substituted.`
+                : `Period covered by <strong class="text-success">${s.substituteFaculty}</strong> (original faculty: <strong>${s.originalFaculty}</strong>).`;
             return `
                 <li class="list-group-item bg-dark text-white d-flex justify-content-between align-items-center small">
-                    <span><strong>${s.section}</strong> &bull; Period ${s.pIdx + 1}: <strong class="text-danger">${s.originalFaculty} is Absent</strong>. <strong class="text-success">${s.substituteFaculty}</strong> is substituted.${s.reason ? ' - ' + s.reason : ''}</span>
+                    <span><strong>${s.section}</strong> &bull; Period ${s.pIdx + 1}: ${leaveStatus}${s.reason ? ' - ' + s.reason : ''}</span>
                     ${canCancelThis ? `<button class="btn btn-sm btn-outline-danger py-0" onclick="cancelSubstitution('${key}')">Cancel</button>` : ''}
                 </li>`;
         }).join('');
@@ -2279,31 +2282,11 @@ async function initSubstitutionModal() {
                 });
             }
 
-            // 2. Load from substitutions (direct admin edits)
-            if (typeof substitutions !== 'undefined') {
-                Object.values(substitutions).forEach(sub => {
-                    if (sub.date === dateStr && sub.originalFaculty) {
-                        if (!todaysLeaves[sub.originalFaculty]) todaysLeaves[sub.originalFaculty] = [];
-                        const exists = todaysLeaves[sub.originalFaculty].find(r => parseInt(r.pIdx) === parseInt(sub.pIdx) && r.section === sub.section);
-                        if (!exists) {
-                            todaysLeaves[sub.originalFaculty].push({
-                                pIdx: sub.pIdx,
-                                section: sub.section,
-                                status: 'ACCEPTED',
-                                requestedBy: sub.substituteFaculty
-                            });
-                        } else {
-                            exists.status = 'ACCEPTED';
-                            exists.requestedBy = sub.substituteFaculty;
-                        }
-                    }
-                });
-            }
-
-            // 3. Load from periodNotifications (API fallback)
+            // 2. Load explicit leave notifications as a fallback
             if (typeof loadPeriodNotifications === 'function') {
                 const notifs = loadPeriodNotifications().filter(n => n.date === dateStr);
                 notifs.forEach(n => {
+                    if (n.source !== 'leave') return;
                     // Even if originalFaculty is missing (e.g. manual entry without absent staff), we want to show it.
                     let fac = n.originalFaculty;
                     if (!fac || fac.trim() === '') {
@@ -2367,7 +2350,7 @@ async function initSubstitutionModal() {
 
             const staffNames = Object.keys(todaysLeaves);
             if (staffNames.length === 0) {
-                list.innerHTML = adminChangeHtml + '<div class="alert alert-success small py-2 mb-0"><i class="fa-solid fa-check-circle me-1"></i> No faculty members are reported absent today.</div>';
+                list.innerHTML = adminChangeHtml + '<div class="alert alert-success small py-2 mb-0"><i class="fa-solid fa-check-circle me-1"></i> No faculty members are on leave today.</div>';
                 return;
             }
 
@@ -2394,7 +2377,7 @@ async function initSubstitutionModal() {
                 }).join('<br>');
 
                 html += `<li class="list-group-item bg-dark text-white border-secondary">
-            <strong class="text-danger"><i class="fa-solid fa-user-xmark me-2"></i> ${staff}</strong><br>
+            <strong class="text-danger"><i class="fa-solid fa-user-xmark me-2"></i> ${staff} is on leave</strong><br>
             <div class="mt-2 small">${periodsDetails}</div>
         </li>`;
             });
@@ -6186,11 +6169,15 @@ async function initSubstitutionModal() {
                     if (actualFaculty === 'Unknown/Vacant Faculty') {
                         facDisplay = `<span class="text-success fw-bold">Period Handled By:<br>${staffDisp}</span>`;
                     } else if (isLeave) {
-                        facDisplay = `<span class="text-danger fw-bold">${actualFaculty}<br><span class="badge bg-danger mt-1">On Leave / Absent</span></span>`;
+                        facDisplay = `<span class="text-danger fw-bold">${actualFaculty}<br><span class="badge bg-danger mt-1">On Leave</span></span>`;
+                    } else if (n.source === 'substitution') {
+                        facDisplay = `<span class="fw-bold">${actualFaculty}<br><span class="badge bg-warning text-dark mt-1">Period Substituted</span></span><br><i class="fa-solid fa-arrow-down text-warning my-1"></i><br><span class="text-success fw-bold">Substituted By:<br>${staffDisp}</span>`;
                     } else if (n.source === 'manual') {
                         facDisplay = `<strong>${staffDisp}</strong>`;
+                    } else if (n.source === 'auto') {
+                        facDisplay = `<span class="fw-bold">${actualFaculty}<br><span class="badge bg-info mt-1">Faculty Updated</span></span><br><i class="fa-solid fa-arrow-down text-info my-1"></i><br><span class="text-success fw-bold">Updated To:<br>${staffDisp}</span>`;
                     } else {
-                        facDisplay = `<span class="text-danger fw-bold">${actualFaculty}<br><span class="badge bg-danger mt-1">Absent</span></span><br><i class="fa-solid fa-arrow-down text-warning my-1"></i><br><span class="text-success fw-bold">Substituted By:<br>${staffDisp}</span>`;
+                        facDisplay = `<span class="fw-bold">${actualFaculty}</span><br><span class="text-success fw-bold">Handled By:<br>${staffDisp}</span>`;
                     }
 
                     let year = '-', dept = '-', sec = '-';
@@ -7706,32 +7693,29 @@ async function initSubstitutionModal() {
                         // For the marquee: only show specific class substitutions
                         const exactClassNotifs = allNotifs.filter(n => n.section === window.currentSection);
                         exactClassNotifs.forEach(n => {
-                            let msg = '';
-                            if (n.originalFaculty) msg += `Faculty ${n.originalFaculty} is absent. `;
-                            msg += `Substitution Alert: Period ${n.period} will be handled by ${n.staff}.`;
+                            const facultyStatus = n.source === 'leave' && n.originalFaculty
+                                ? `Faculty ${n.originalFaculty} is on leave. `
+                                : '';
+                            const msg = `${facultyStatus}Period ${n.period} will be handled by ${n.staff}.`;
                             announcements.push({ text: msg });
                         });
                     } else if (role === 'ADMIN' || role === 'FACULTY') {
                         allNotifs.filter(n => n.source !== 'admin_faculty_tt_change').forEach(n => {
-                            let msg = `Substitution (${n.section}): `;
-                            if (n.originalFaculty) msg += `Faculty ${n.originalFaculty} is absent, `;
-                            msg += `Period ${n.period} handled by ${n.staff}.`;
+                            const leaveStatus = n.source === 'leave' && n.originalFaculty
+                                ? `Faculty ${n.originalFaculty} is on leave. `
+                                : '';
+                            const msg = `${leaveStatus}Period ${n.period} (${n.section}) handled by ${n.staff}.`;
                             announcements.push({ text: msg });
                         });
 
-                        // For the badge: match the adminAbsentNotifModal logic (unique absent faculties)
+                        // Count only leave records and coverage requests in the leave notification badge.
                         const todaysLeaves = {};
                         if (typeof coverageRequests !== 'undefined') {
                             Object.values(coverageRequests).forEach(req => {
                                 if (req.date === today && req.absentStaff) todaysLeaves[req.absentStaff] = true;
                             });
                         }
-                        if (typeof substitutions !== 'undefined') {
-                            Object.values(substitutions).forEach(sub => {
-                                if (sub.date === today && sub.originalFaculty) todaysLeaves[sub.originalFaculty] = true;
-                            });
-                        }
-                        allNotifs.filter(n => n.source !== 'admin_faculty_tt_change').forEach(n => {
+                        allNotifs.filter(n => n.source === 'leave').forEach(n => {
                             let fac = n.originalFaculty;
                             if (!fac || fac.trim() === '') {
                                 const pIdx = parseInt(n.period) - 1;

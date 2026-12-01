@@ -574,10 +574,10 @@ public class EmailNotificationService {
             String reason
     ) {
         String accent = isSub ? "#f59e0b" : "#ef4444";
-        String heading = isSub ? "Faculty Substitution Notification" : "Faculty Leave / Absence Notification";
+        String heading = isSub ? "Faculty Substitution Notification" : "Faculty Leave Notification";
         String bodyIntro = isSub
-                ? "<strong>" + esc(orDash(originalFaculty)) + "</strong> is absent today. <strong>" + esc(orDash(substituteFaculty)) + "</strong> has been assigned as the substitute faculty for your class."
-                : "<strong>" + esc(orDash(originalFaculty)) + "</strong> is on leave / absent today for your scheduled class period.";
+                ? "Period " + (periodNumber != null ? periodNumber : "-") + " will be covered by <strong>" + esc(orDash(substituteFaculty)) + "</strong> in place of <strong>" + esc(orDash(originalFaculty)) + "</strong>."
+                : "<strong>" + esc(orDash(originalFaculty)) + "</strong> is on leave today for your scheduled class period.";
         return "<!DOCTYPE html><html><body style='margin:0;padding:16px;background:#0f172a;font-family:Arial,Helvetica,sans-serif;color:#e2e8f0;'>" +
                 "<div style='max-width:600px;margin:0 auto;background:#1e293b;border-radius:10px;overflow:hidden;border:1px solid #334155;'>" +
                 "<div style='background:" + accent + ";padding:15px 20px;color:#0f172a;'><h2 style='margin:0;font-size:18px;'>" + heading + " &mdash; " + esc(sectionName) + "</h2></div>" +
@@ -590,7 +590,7 @@ public class EmailNotificationService {
                 row("Period", "Period " + (periodNumber != null ? periodNumber : "-")) +
                 row("Subject", esc(orDash(subjectName))) +
                 row("Venue", esc(orDash(venueName))) +
-                row("Absent Faculty", esc(orDash(originalFaculty))) +
+                row(isSub ? "Original Faculty" : "Faculty on Leave", esc(orDash(originalFaculty))) +
                 (isSub ? row("Substitute Faculty", esc(orDash(substituteFaculty))) : "") +
                 row("Reason", esc(orDash(reason))) +
                 "</table>" +
