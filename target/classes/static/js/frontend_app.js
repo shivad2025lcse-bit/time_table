@@ -629,8 +629,9 @@ function loadSavedTimetable() {
                     merged[secName] = {};
                     Object.keys(built.grid).forEach(day => {
                         merged[secName][day] = [];
-                        for (let i = 1; i <= 7; i++) {
-                            const pData = built.grid[day][`P${i}`] || '';
+                        for (let i = 1; i <= 8; i++) {
+                            const k = i === 8 ? 'ACT' : `P${i}`;
+                            const pData = built.grid[day][k] || '';
                             const parts = pData.split(',').map(s => s.trim());
                             const subTxt = parts[0] || 'FREE';
                             const lowSub = subTxt.toLowerCase();
@@ -902,7 +903,8 @@ async function operationsApiRequest(path, options = {}) {
         throw new Error(message || `Request failed (${response.status})`);
     }
     if (response.status === 204) return null;
-    return response.json();
+    const body = await response.text();
+    return body.trim() ? JSON.parse(body) : null;
 }
 
 async function syncStaffDirectoryFromBackend() {
@@ -1475,6 +1477,9 @@ async function handleArrangeSubstitution(e) {
     }
     substitutions[key] = substitution;
     saveSubstitutions();
+    renderCoverageRequests();
+    renderAdminLeaveNotifications();
+    window.updateAnnouncementTicker?.();
 
     await savePeriodNotificationToAPI({
         date: subNotifDate,
@@ -1546,9 +1551,12 @@ function renderTodaysSubstitutions() {
         list.innerHTML = relevant.map(([key, s]) => {
             const canCancelThis = currentUserRole === 'ADMIN'
                 || (currentUserRole === 'FACULTY' && myRec && isMatchingFaculty(s.originalFaculty, myRec));
+            const leaveStatus = isStaffOnLeaveToday(s.originalFaculty)
+                ? `<strong class="text-danger">${s.originalFaculty} is on leave</strong>. <strong class="text-success">${s.substituteFaculty}</strong> is substituted.`
+                : `Period covered by <strong class="text-success">${s.substituteFaculty}</strong> (original faculty: <strong>${s.originalFaculty}</strong>).`;
             return `
                 <li class="list-group-item bg-dark text-white d-flex justify-content-between align-items-center small">
-                    <span><strong>${s.section}</strong> &bull; Period ${s.pIdx + 1}: <strong class="text-danger">${s.originalFaculty} is Absent</strong>. <strong class="text-success">${s.substituteFaculty}</strong> is substituted.${s.reason ? ' - ' + s.reason : ''}</span>
+                    <span><strong>${s.section}</strong> &bull; Period ${s.pIdx + 1}: ${leaveStatus}${s.reason ? ' - ' + s.reason : ''}</span>
                     ${canCancelThis ? `<button class="btn btn-sm btn-outline-danger py-0" onclick="cancelSubstitution('${key}')">Cancel</button>` : ''}
                 </li>`;
         }).join('');
@@ -1606,6 +1614,7 @@ async function cancelSubstitution(key) {
     }
     renderTimetableGrid();
     renderTodaysSubstitutions();
+    window.updateAnnouncementTicker?.();
     showToast('Substitution Cancelled', 'Reverted back to the original scheduled faculty for that period.');
 }
 
@@ -2039,6 +2048,7 @@ async function requestToCover(key) {
     }
     saveCoverageRequests();
     renderCoverageRequests();
+    window.updateAnnouncementTicker?.();
     showToast('Request Sent', `Your request to cover ${req.subject} (Period ${req.pIdx + 1}, ${req.section}) was sent to ${req.absentStaff}. Waiting for their confirmation.`);
 }
 
@@ -2121,6 +2131,8 @@ async function respondToCoverageRequest(key, accept) {
         renderCoverageRequests();
         renderTimetableGrid();
         renderTodaysSubstitutions();
+        renderAdminLeaveNotifications();
+        window.updateAnnouncementTicker?.();
     }
 
     function renderCoverageRequests() {
@@ -2138,10 +2150,13 @@ async function respondToCoverageRequest(key, accept) {
         list.innerHTML = todays.map(([key, r]) => {
             const isMyLeave = isMatchingFaculty(r.absentStaff, { name: myName, displayName: myName });
             const isAdmin = currentUserRole === 'ADMIN';
+            const substitution = substitutions[key];
+            const coveredBy = substitution?.substituteFaculty || (r.status === 'ACCEPTED' ? r.requestedBy : '');
+            const isCovered = Boolean(substitution || r.status === 'ACCEPTED');
             let actions = '';
-            if (r.status === 'OPEN' && !isMyLeave) {
+            if (r.status === 'OPEN' && !isMyLeave && !isCovered) {
                 actions = `<button class="btn btn-sm btn-outline-success py-0" onclick="requestToCover('${key}')">Request to Cover</button>`;
-            } else if (r.status === 'REQUESTED' && (isMyLeave || isAdmin)) {
+            } else if (r.status === 'REQUESTED' && !isCovered && (isMyLeave || isAdmin)) {
                 actions = `<button class="btn btn-sm btn-success py-0 me-1" onclick="respondToCoverageRequest('${key}', true)">Accept</button>
                        <button class="btn btn-sm btn-outline-danger py-0" onclick="respondToCoverageRequest('${key}', false)">Decline</button>`;
             }
@@ -2156,15 +2171,21 @@ async function respondToCoverageRequest(key, accept) {
                 REQUESTED: `<span class="badge bg-info text-dark">Requested by ${r.requestedBy}</span>`,
                 ACCEPTED: `<span class="badge bg-success">Covered by ${r.requestedBy}</span>`
             }[r.status] || '';
+            const coverageStatusBadge = isCovered
+                ? `<span class="badge bg-success">${coveredBy ? `Covered by ${coveredBy}` : 'Covered'}</span>`
+                : statusBadge;
+            const leavePeriodMessage = isCovered
+                ? `<strong>${r.absentStaff}</strong> is on leave &mdash; Period ${r.pIdx + 1} ${coveredBy ? `is covered by <strong>${coveredBy}</strong>` : 'is covered'}`
+                : `<strong>${r.absentStaff}</strong> is on leave &mdash; Period ${r.pIdx + 1}`;
             const rowHighlight = isMyLeave ? 'border-start border-3 border-warning' : '';
             return `<li class="list-group-item bg-dark text-white small ${rowHighlight}">
             <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
                 <div>
                     ${isMyLeave ? '<span class="badge bg-warning text-dark me-1">You</span>' : ''}
-                    <strong>${r.absentStaff}</strong> is on leave - Period ${r.pIdx + 1} (${r.subject}), ${r.section}, ${r.venue}.
+                    ${leavePeriodMessage} (${r.subject}), ${r.section}, ${r.venue}.
                     ${r.reason ? '<br><span class="text-muted">Reason: ' + r.reason + '</span>' : ''}
                 </div>
-                <div class="text-end">${statusBadge}<br>${actions}${cancelBtn}</div>
+                <div class="text-end">${coverageStatusBadge}<br>${actions}${cancelBtn}</div>
             </div>
         </li>`;
         }).join('');
@@ -2257,9 +2278,25 @@ async function initSubstitutionModal() {
     }
 }
 
-        function renderAdminLeaveNotifications() {
+        async function renderAdminLeaveNotifications() {
             const list = document.getElementById('adminAbsentNotifList');
             if (!list) return;
+
+            list.innerHTML = '<div class="text-muted small">Refreshing leave and substitution status...</div>';
+            try {
+                await Promise.all([
+                    syncSubstitutionsFromBackend(),
+                    syncCoverageRequestsFromBackend(),
+                    fetchPeriodNotificationsFromAPI()
+                ]);
+            } catch (error) {
+                console.error('Unable to refresh leave and substitution notifications:', error);
+                const errorMessage = document.createElement('div');
+                errorMessage.className = 'alert alert-danger small mb-0';
+                errorMessage.textContent = `Could not refresh leave and substitution notifications: ${error.message || 'request failed'}`;
+                list.replaceChildren(errorMessage);
+                return;
+            }
 
             const dateStr = todayDateStr();
             const todaysLeaves = {};
@@ -2279,63 +2316,41 @@ async function initSubstitutionModal() {
                 });
             }
 
-            // 2. Load from substitutions (direct admin edits)
-            if (typeof substitutions !== 'undefined') {
-                Object.values(substitutions).forEach(sub => {
-                    if (sub.date === dateStr && sub.originalFaculty) {
-                        if (!todaysLeaves[sub.originalFaculty]) todaysLeaves[sub.originalFaculty] = [];
-                        const exists = todaysLeaves[sub.originalFaculty].find(r => parseInt(r.pIdx) === parseInt(sub.pIdx) && r.section === sub.section);
-                        if (!exists) {
-                            todaysLeaves[sub.originalFaculty].push({
-                                pIdx: sub.pIdx,
-                                section: sub.section,
-                                status: 'ACCEPTED',
-                                requestedBy: sub.substituteFaculty
-                            });
-                        } else {
-                            exists.status = 'ACCEPTED';
-                            exists.requestedBy = sub.substituteFaculty;
-                        }
-                    }
-                });
-            }
-
-            // 3. Load from periodNotifications (API fallback)
+            // 2. Load explicit leave notifications as a fallback
             if (typeof loadPeriodNotifications === 'function') {
                 const notifs = loadPeriodNotifications().filter(n => n.date === dateStr);
                 notifs.forEach(n => {
+                    if (n.source !== 'leave') return;
+                    const pIdxVal = parseInt(n.period) - 1;
+                    const periodDay = n.day || getTodayDayName();
+                    const matchingSubstitution = n.section && periodDay
+                        ? substitutions[substitutionKey(n.date, n.section, periodDay, pIdxVal)]
+                        : null;
+                    const substituteFaculty = matchingSubstitution?.substituteFaculty
+                        || (n.staff && n.staff.trim().toLowerCase() !== 'coverage pending' ? n.staff : '');
                     // Even if originalFaculty is missing (e.g. manual entry without absent staff), we want to show it.
                     let fac = n.originalFaculty;
                     if (!fac || fac.trim() === '') {
-                        const pIdx = parseInt(n.period) - 1;
                         const sec = n.section || (typeof currentSection !== 'undefined' ? currentSection : 'II CSE C');
-                        let dayName = n.day;
-                        if (!dayName) {
-                            const daysArr = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-                            const dObj = new Date(n.date);
-                            if (!isNaN(dObj.getTime())) dayName = daysArr[dObj.getDay()];
-                        }
-
-                        if (sec && dayName && timetableData[sec] && timetableData[sec][dayName] && timetableData[sec][dayName][pIdx]) {
-                            fac = timetableData[sec][dayName][pIdx].faculty;
+                        if (sec && periodDay && timetableData[sec] && timetableData[sec][periodDay] && timetableData[sec][periodDay][pIdxVal]) {
+                            fac = timetableData[sec][periodDay][pIdxVal].faculty;
                         }
                         if (!fac || fac.trim() === '' || fac === '-') {
                             fac = 'Unknown/Vacant Faculty';
                         }
                     }
                     if (!todaysLeaves[fac]) todaysLeaves[fac] = [];
-                    const pIdxVal = parseInt(n.period) - 1;
                     const exists = todaysLeaves[fac].find(r => parseInt(r.pIdx) === pIdxVal && (r.section === n.section || !n.section));
                     if (!exists) {
                         todaysLeaves[fac].push({
                             pIdx: pIdxVal,
                             section: n.section || 'All',
-                            status: n.staff ? 'ACCEPTED' : 'OPEN',
-                            requestedBy: n.staff
+                            status: substituteFaculty ? 'ACCEPTED' : 'OPEN',
+                            requestedBy: substituteFaculty || null
                         });
-                    } else if (n.staff) {
+                    } else if (substituteFaculty) {
                         exists.status = 'ACCEPTED';
-                        exists.requestedBy = n.staff;
+                        exists.requestedBy = substituteFaculty;
                     }
                 });
             }
@@ -2367,7 +2382,7 @@ async function initSubstitutionModal() {
 
             const staffNames = Object.keys(todaysLeaves);
             if (staffNames.length === 0) {
-                list.innerHTML = adminChangeHtml + '<div class="alert alert-success small py-2 mb-0"><i class="fa-solid fa-check-circle me-1"></i> No faculty members are reported absent today.</div>';
+                list.innerHTML = adminChangeHtml + '<div class="alert alert-success small py-2 mb-0"><i class="fa-solid fa-check-circle me-1"></i> No faculty members are on leave today.</div>';
                 return;
             }
 
@@ -2394,7 +2409,7 @@ async function initSubstitutionModal() {
                 }).join('<br>');
 
                 html += `<li class="list-group-item bg-dark text-white border-secondary">
-            <strong class="text-danger"><i class="fa-solid fa-user-xmark me-2"></i> ${staff}</strong><br>
+            <strong class="text-danger"><i class="fa-solid fa-user-xmark me-2"></i> ${staff} is on leave</strong><br>
             <div class="mt-2 small">${periodsDetails}</div>
         </li>`;
             });
@@ -2485,12 +2500,12 @@ async function initSubstitutionModal() {
                 if (filteredEntries.length > 0) {
                     data = {};
                     days.forEach(day => {
-                        data[day] = Array(7).fill({ sub: 'FREE', code: '-', faculty: '-', venue: '-', cat: 'cat-theory' });
+                        data[day] = Array(8).fill({ sub: 'FREE', code: '-', faculty: '-', venue: '-', cat: 'cat-theory' });
                     });
                     filteredEntries.forEach(entry => {
                         let day = entry.day;
                         let pIdx = (entry.slotNumber || 1) - 1;
-                        if (pIdx >= 0 && pIdx < 7 && data[day]) {
+                        if (pIdx >= 0 && pIdx < 8 && data[day]) {
                             const sName = entry.subjectName || entry.subjectCode || 'FREE';
                             const low = sName.toLowerCase();
                             let cat = (entry.subjectType === 'LAB' || entry.subjectType === 'PROJECT' || low.includes('lab') || low.includes('practical') || low.includes('project')) ? 'cat-lab' : (low === 'alt' ? 'cat-alt' : 'cat-theory');
@@ -2574,11 +2589,18 @@ async function initSubstitutionModal() {
                 // Period 5
                 tr.appendChild(createCell(day, 4, periods[4]));
 
-                // Activity Hour (Empty/Placeholder to fix column shift)
-                const actTd = document.createElement('td');
-                actTd.className = 'align-middle cat-theory';
-                actTd.innerHTML = '<div class="text-secondary" style="font-size:0.7rem">-</div>';
-                tr.appendChild(actTd);
+                // Activity Hour (renders slot 8 / ACT if assigned, otherwise placeholder)
+                const actData = periods[7] || { sub: 'FREE', code: '-', faculty: '-', venue: '-', cat: 'cat-theory' };
+                if (actData.sub && actData.sub !== 'FREE' && actData.sub !== '-') {
+                    tr.appendChild(createCell(day, 7, actData));
+                } else {
+                    const actTd = document.createElement('td');
+                    const isEditable = (currentUserRole === 'ADMIN' || currentUserRole === 'FACULTY');
+                    actTd.className = `align-middle cat-theory${isEditable ? ' editable-cell' : ''}`;
+                    actTd.innerHTML = '<div class="text-secondary" style="font-size:0.7rem">-</div>';
+                    if (isEditable) actTd.onclick = () => openEditPeriodModal(day, 7, actData);
+                    tr.appendChild(actTd);
+                }
 
                 // Period 6
                 tr.appendChild(createCell(day, 5, periods[5]));
@@ -3327,15 +3349,16 @@ async function initSubstitutionModal() {
                 days.forEach(d => {
                     grid[d] = {};
                     const dayArr = Array.isArray(timetableData[sectionName][d]) ? timetableData[sectionName][d] : [];
-                    for (let i = 0; i < 7; i++) {
+                    for (let i = 0; i < 8; i++) {
                         const slot = dayArr[i] || {};
                         const sub = (slot.sub || '').trim();
+                        const colKey = i === 7 ? 'ACT' : ('P' + (i + 1));
                         if (!sub || sub === 'FREE' || sub === '-') {
-                            grid[d]['P' + (i + 1)] = '';
+                            grid[d][colKey] = '';
                         } else {
                             const fac = (slot.faculty || '').trim();
                             const ven = (slot.venue || '').trim();
-                            grid[d]['P' + (i + 1)] = [sub, fac === '-' ? '' : fac, ven === '-' ? '' : ven].filter(Boolean).join(', ');
+                            grid[d][colKey] = [sub, fac === '-' ? '' : fac, ven === '-' ? '' : ven].filter(Boolean).join(', ');
                         }
                     }
                 });
@@ -6186,11 +6209,15 @@ async function initSubstitutionModal() {
                     if (actualFaculty === 'Unknown/Vacant Faculty') {
                         facDisplay = `<span class="text-success fw-bold">Period Handled By:<br>${staffDisp}</span>`;
                     } else if (isLeave) {
-                        facDisplay = `<span class="text-danger fw-bold">${actualFaculty}<br><span class="badge bg-danger mt-1">On Leave / Absent</span></span>`;
+                        facDisplay = `<span class="text-danger fw-bold">${actualFaculty}<br><span class="badge bg-danger mt-1">On Leave</span></span>`;
+                    } else if (n.source === 'substitution') {
+                        facDisplay = `<span class="fw-bold">${actualFaculty}<br><span class="badge bg-warning text-dark mt-1">Period Substituted</span></span><br><i class="fa-solid fa-arrow-down text-warning my-1"></i><br><span class="text-success fw-bold">Substituted By:<br>${staffDisp}</span>`;
                     } else if (n.source === 'manual') {
                         facDisplay = `<strong>${staffDisp}</strong>`;
+                    } else if (n.source === 'auto') {
+                        facDisplay = `<span class="fw-bold">${actualFaculty}<br><span class="badge bg-info mt-1">Faculty Updated</span></span><br><i class="fa-solid fa-arrow-down text-info my-1"></i><br><span class="text-success fw-bold">Updated To:<br>${staffDisp}</span>`;
                     } else {
-                        facDisplay = `<span class="text-danger fw-bold">${actualFaculty}<br><span class="badge bg-danger mt-1">Absent</span></span><br><i class="fa-solid fa-arrow-down text-warning my-1"></i><br><span class="text-success fw-bold">Substituted By:<br>${staffDisp}</span>`;
+                        facDisplay = `<span class="fw-bold">${actualFaculty}</span><br><span class="text-success fw-bold">Handled By:<br>${staffDisp}</span>`;
                     }
 
                     let year = '-', dept = '-', sec = '-';
@@ -7691,6 +7718,36 @@ async function initSubstitutionModal() {
                     const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : '';
                     const today = typeof todayDateStr === 'function' ? todayDateStr() : new Date().toISOString().split('T')[0];
                     const allNotifs = loadPeriodNotifications().filter(n => n.date === today);
+                    const tickerPeriodKey = n =>
+                        `${n.date}__${n.section || ''}__${n.day || getTodayDayName()}__${Number(n.period) - 1}`;
+                    const leavePeriodKeys = new Set(
+                        allNotifs.filter(n => n.source === 'leave').map(tickerPeriodKey)
+                    );
+                    const tickerNotificationText = n => {
+                        const periodKey = tickerPeriodKey(n);
+                        const coverage = coverageRequests[periodKey];
+                        const substitution = substitutions[periodKey];
+                        const substituteFaculty = substitution?.substituteFaculty
+                            || (coverage?.status === 'ACCEPTED' ? coverage.requestedBy : '')
+                            || (n.staff && n.staff.trim().toLowerCase() !== 'coverage pending' ? n.staff : '');
+                        const periodLabel = `Period ${n.period} (${n.section})`;
+
+                        if (n.source === 'leave') {
+                            const facultyStatus = n.originalFaculty ? `Faculty ${n.originalFaculty} is on leave. ` : '';
+                            if (substituteFaculty) return `${facultyStatus}${periodLabel} is covered by ${substituteFaculty}.`;
+                            if (coverage?.status === 'REQUESTED' && coverage.requestedBy) {
+                                return `${facultyStatus}${periodLabel} coverage requested by ${coverage.requestedBy}.`;
+                            }
+                            return `${facultyStatus}${periodLabel} is open for coverage.`;
+                        }
+                        if (n.source === 'substitution') {
+                            return `${periodLabel} is covered by ${substituteFaculty || n.staff}.`;
+                        }
+                        if (n.source === 'auto') {
+                            return `${periodLabel} assignment updated to ${n.staff}.`;
+                        }
+                        return `${periodLabel} handled by ${n.staff}.`;
+                    };
 
                     if (role === 'STUDENT') {
                         let studentSec = window.currentSection;
@@ -7704,34 +7761,29 @@ async function initSubstitutionModal() {
                         badgeCount = classNotifs.length;
 
                         // For the marquee: only show specific class substitutions
-                        const exactClassNotifs = allNotifs.filter(n => n.section === window.currentSection);
+                        const exactClassNotifs = allNotifs.filter(n =>
+                            n.section === window.currentSection
+                            && !(n.source === 'substitution' && leavePeriodKeys.has(tickerPeriodKey(n)))
+                        );
                         exactClassNotifs.forEach(n => {
-                            let msg = '';
-                            if (n.originalFaculty) msg += `Faculty ${n.originalFaculty} is absent. `;
-                            msg += `Substitution Alert: Period ${n.period} will be handled by ${n.staff}.`;
-                            announcements.push({ text: msg });
+                            announcements.push({ text: tickerNotificationText(n) });
                         });
                     } else if (role === 'ADMIN' || role === 'FACULTY') {
-                        allNotifs.filter(n => n.source !== 'admin_faculty_tt_change').forEach(n => {
-                            let msg = `Substitution (${n.section}): `;
-                            if (n.originalFaculty) msg += `Faculty ${n.originalFaculty} is absent, `;
-                            msg += `Period ${n.period} handled by ${n.staff}.`;
-                            announcements.push({ text: msg });
+                        allNotifs.filter(n =>
+                            n.source !== 'admin_faculty_tt_change'
+                            && !(n.source === 'substitution' && leavePeriodKeys.has(tickerPeriodKey(n)))
+                        ).forEach(n => {
+                            announcements.push({ text: tickerNotificationText(n) });
                         });
 
-                        // For the badge: match the adminAbsentNotifModal logic (unique absent faculties)
+                        // Count only leave records and coverage requests in the leave notification badge.
                         const todaysLeaves = {};
                         if (typeof coverageRequests !== 'undefined') {
                             Object.values(coverageRequests).forEach(req => {
                                 if (req.date === today && req.absentStaff) todaysLeaves[req.absentStaff] = true;
                             });
                         }
-                        if (typeof substitutions !== 'undefined') {
-                            Object.values(substitutions).forEach(sub => {
-                                if (sub.date === today && sub.originalFaculty) todaysLeaves[sub.originalFaculty] = true;
-                            });
-                        }
-                        allNotifs.filter(n => n.source !== 'admin_faculty_tt_change').forEach(n => {
+                        allNotifs.filter(n => n.source === 'leave').forEach(n => {
                             let fac = n.originalFaculty;
                             if (!fac || fac.trim() === '') {
                                 const pIdx = parseInt(n.period) - 1;
@@ -8373,6 +8425,24 @@ async function initSubstitutionModal() {
                 if (savedDataStr) {
                     try { savedData = JSON.parse(savedDataStr); } catch (e) { }
                 }
+                if ((!savedData || !savedData.grid) && Array.isArray(window.currentTimetableEntries)) {
+                    const secEntries = window.currentTimetableEntries.filter(
+                        e => String(e.sectionName || '').trim().toLowerCase() === String(section).trim().toLowerCase()
+                    );
+                    if (secEntries.length > 0) {
+                        savedData = savedData || { advisor: '', tutors: '', headers: {}, grid: {} };
+                        savedData.grid = savedData.grid || {};
+                        secEntries.forEach(entry => {
+                            if (!entry.day || !entry.slotNumber) return;
+                            const dGrid = savedData.grid[entry.day] || (savedData.grid[entry.day] = {});
+                            const key = entry.slotNumber === 8 ? 'ACT' : ('P' + entry.slotNumber);
+                            const sub = entry.subjectName || entry.subjectCode || '';
+                            const fac = entry.assignedFaculty || entry.teacherName || '';
+                            const ven = entry.assignedVenue || entry.roomNumber || entry.labName || '';
+                            if (sub) dGrid[key] = [sub, fac, ven].filter(Boolean).join(', ');
+                        });
+                    }
+                }
 
                 document.getElementById('ttBuildAdvisor').value = (savedData && savedData.advisor) ? savedData.advisor : '';
                 document.getElementById('ttBuildTutors').value = (savedData && savedData.tutors) ? savedData.tutors : '';
@@ -8911,7 +8981,7 @@ async function initSubstitutionModal() {
 
             let facultyTtColumns = [];
 
-            function loadFacultyTtColumns() {
+            function loadFacultyTtColumns(savedObj) {
                 const saved = localStorage.getItem('faculty_tt_cols_' + _getFacultyTTKey());
                 let parsed = null;
                 if (saved) {
@@ -8937,6 +9007,24 @@ async function initSubstitutionModal() {
                         { key: 'P6', label: 'Period 6', isBreak: false, defTime: '03.30 - 04.20' },
                         { key: 'P7', label: 'Period 7', isBreak: false, defTime: '04.20 - 05.10' }
                     ];
+                }
+                if (savedObj && typeof savedObj === 'object') {
+                    const knownColKeys = new Set(facultyTtColumns.map(c => c.key));
+                    Object.keys(savedObj).forEach(dayKey => {
+                        const dObj = savedObj[dayKey];
+                        if (!dObj || typeof dObj !== 'object' || Array.isArray(dObj) || dayKey.startsWith('_')) return;
+                        Object.keys(dObj).forEach(k => {
+                            if (!knownColKeys.has(k) && String(dObj[k] || '').trim()) {
+                                knownColKeys.add(k);
+                                facultyTtColumns.push({
+                                    key: k,
+                                    label: k === 'ACT' ? 'Activity' : k.replace(/^P(\d+).*$/, 'Period $1'),
+                                    isBreak: false,
+                                    defTime: 'Extra'
+                                });
+                            }
+                        });
+                    });
                 }
             }
 
@@ -8987,7 +9075,7 @@ async function initSubstitutionModal() {
                 let saved = {};
                 try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch (e) { }
 
-                loadFacultyTtColumns();
+                loadFacultyTtColumns(typeof saved !== 'undefined' ? saved : null);
                 const thead = document.getElementById('myTimetableHead');
 
                 let thHtml = '<tr><th style="width: 90px">Day</th>';
@@ -9044,7 +9132,7 @@ async function initSubstitutionModal() {
                 let saved = {};
                 try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch (e) { }
 
-                loadFacultyTtColumns();
+                loadFacultyTtColumns(typeof saved !== 'undefined' ? saved : null);
 
                 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                 const headers = saved._headers || {};
@@ -9115,7 +9203,7 @@ async function initSubstitutionModal() {
                 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                 const data = {};
 
-                loadFacultyTtColumns();
+                loadFacultyTtColumns(typeof saved !== 'undefined' ? saved : null);
 
                 data._headers = {};
                 facultyTtColumns.forEach(col => {
@@ -9250,7 +9338,7 @@ async function initSubstitutionModal() {
                     let saved = {};
                     try { saved = JSON.parse(localStorage.getItem(ttKey) || '{}'); } catch (e) { }
 
-                    loadFacultyTtColumns();
+                    loadFacultyTtColumns(typeof saved !== 'undefined' ? saved : null);
 
                     let csv = 'Day';
                     facultyTtColumns.forEach(col => {
@@ -10137,7 +10225,7 @@ async function initSubstitutionModal() {
                         window.renderMyTimetable();
                     }
 
-                    loadFacultyTtColumns();
+                    loadFacultyTtColumns(typeof saved !== 'undefined' ? saved : null);
                     const activeCols = facultyTtColumns.filter(c => !c.isBreak || c.key === 'ACT');
                     let populatedCells = 0;
 
@@ -10261,7 +10349,7 @@ async function initSubstitutionModal() {
                         window.renderMyTimetable();
                     }
 
-                    loadFacultyTtColumns();
+                    loadFacultyTtColumns(typeof saved !== 'undefined' ? saved : null);
                     const periodKeys = facultyTtColumns
                         .filter(col => !col.isBreak && col.key !== 'ACT')
                         .map(col => col.key);
@@ -11899,18 +11987,30 @@ async function initSubstitutionModal() {
                 return false;
             }
 
+            function _resolveClientSlotNumFromKey(rawKey) {
+                if (!rawKey) return 0;
+                const k = String(rawKey).trim().toUpperCase();
+                if (!k || k === 'TEA' || k === 'LUNCH') return 0;
+                if (k === 'ACT' || k === 'ACTIVITY') return 8;
+                const m = k.match(/^P(\d+)(?:_.*)?$/);
+                if (!m) return 0;
+                const n = parseInt(m[1], 10);
+                if (n >= 1 && n <= 7) return n;
+                return n === 8 ? 9 : n;
+            }
+
             function _extractSlotContextFromInput(input) {
                 if (!input || !input.id) return { day: '', slotNumber: 0, targetSection: '', prefix: '' };
-                const ttbMatch = input.id.match(/^ttb_([A-Za-z]+)_P(\d+)$/);
+                const ttbMatch = input.id.match(/^ttb_([A-Za-z]+)_(.+)$/);
                 if (ttbMatch) {
                     return {
                         prefix: 'ttb',
                         day: ttbMatch[1],
-                        slotNumber: parseInt(ttbMatch[2], 10),
+                        slotNumber: _resolveClientSlotNumFromKey(ttbMatch[2]),
                         targetSection: (window.currentTimetableSection || '').trim()
                     };
                 }
-                const uatMatch = input.id.match(/^uat_([A-Za-z]+)_P(\d+)$/);
+                const uatMatch = input.id.match(/^uat_([A-Za-z]+)_(.+)$/);
                 if (uatMatch) {
                     const dept = (document.getElementById('uatDeptSelect')?.value || '').trim();
                     const year = (document.getElementById('uatYearSelect')?.value || '').trim();
@@ -11918,7 +12018,7 @@ async function initSubstitutionModal() {
                     return {
                         prefix: 'uat',
                         day: uatMatch[1],
-                        slotNumber: parseInt(uatMatch[2], 10),
+                        slotNumber: _resolveClientSlotNumFromKey(uatMatch[2]),
                         targetSection: (year && dept && secCode) ? `${year} ${dept} ${secCode}` : ''
                     };
                 }
@@ -11963,14 +12063,14 @@ async function initSubstitutionModal() {
                 if (!gridData || typeof gridData !== 'object') return conflicts;
                 for (const [day, periods] of Object.entries(gridData)) {
                     if (!periods || typeof periods !== 'object') continue;
-                    for (let p = 1; p <= 7; p++) {
-                        const cellVal = periods['P' + p];
-                        if (!cellVal || !String(cellVal).trim()) continue;
+                    for (const [colKey, cellVal] of Object.entries(periods)) {
+                        const slotNum = _resolveClientSlotNumFromKey(colKey);
+                        if (!slotNum || !cellVal || !String(cellVal).trim()) continue;
                         const parts = String(cellVal).split(',').map(s => s.trim());
                         const sub = parts[0] || '';
                         const fac = parts[1] || '';
                         if (!sub || sub.toUpperCase() === 'FREE' || !fac) continue;
-                        const c = window.findFacultyClassConflict(fac, day, p, targetSectionName);
+                        const c = window.findFacultyClassConflict(fac, day, slotNum, targetSectionName);
                         if (c) conflicts.push(c);
                     }
                 }

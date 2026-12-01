@@ -1,8 +1,8 @@
 package com.smarttimetable;
-import com.smarttimetable.entity.Student;
-import com.smarttimetable.entity.User;
-import com.smarttimetable.repository.StudentRepository;
-import com.smarttimetable.repository.UserRepository;
+import com.smarttimetable.student.entity.Student;
+import com.smarttimetable.common.entity.User;
+import com.smarttimetable.student.repository.StudentRepository;
+import com.smarttimetable.common.repository.UserRepository;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;

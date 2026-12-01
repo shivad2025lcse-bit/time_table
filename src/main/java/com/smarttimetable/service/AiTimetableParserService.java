@@ -35,8 +35,7 @@ public class AiTimetableParserService {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private static final List<String> DAYS = Arrays.asList(
-            "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
-    );
+            "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday");
 
     public Map<String, Object> parseTimetableFile(MultipartFile file) throws Exception {
         if (file == null || file.isEmpty()) {
@@ -85,7 +84,8 @@ public class AiTimetableParserService {
         if (geminiApiKey != null && !geminiApiKey.trim().isEmpty()) {
             try {
                 String jsonText = callGeminiVision(imageBytes, imageMime);
-                Map<String, Object> parsed = objectMapper.readValue(jsonText, new TypeReference<Map<String, Object>>() {});
+                Map<String, Object> parsed = objectMapper.readValue(jsonText, new TypeReference<Map<String, Object>>() {
+                });
                 parsed.putIfAbsent("previewImage", previewImageDataUrl);
                 if (pdfParsed != null && !pdfParsed.metadata.isEmpty()) {
                     parsed.put("metadata", pdfParsed.metadata);
@@ -94,7 +94,8 @@ public class AiTimetableParserService {
                 parsed.put("needsClientOcr", false);
                 return parsed;
             } catch (Exception ex) {
-                System.err.println("[AiTimetableParser] Gemini vision failed, falling back to client OCR: " + ex.getMessage());
+                System.err.println(
+                        "[AiTimetableParser] Gemini vision failed, falling back to client OCR: " + ex.getMessage());
             }
         }
 
@@ -116,7 +117,8 @@ public class AiTimetableParserService {
     private String callGeminiVision(byte[] imageBytes, String mimeType) throws Exception {
         String base64Image = Base64.getEncoder().encodeToString(imageBytes);
         RestTemplate restTemplate = new RestTemplate();
-        String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=" + geminiApiKey;
+        String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key="
+                + geminiApiKey;
 
         Map<String, Object> inlineData = new HashMap<>();
         inlineData.put("mimeType", mimeType);
@@ -162,9 +164,12 @@ public class AiTimetableParserService {
                 List<Map<String, Object>> resParts = (List<Map<String, Object>>) content.get("parts");
                 if (resParts != null && !resParts.isEmpty()) {
                     String jsonText = ((String) resParts.get(0).get("text")).trim();
-                    if (jsonText.startsWith("```json")) jsonText = jsonText.substring(7);
-                    if (jsonText.startsWith("```")) jsonText = jsonText.substring(3);
-                    if (jsonText.endsWith("```")) jsonText = jsonText.substring(0, jsonText.length() - 3);
+                    if (jsonText.startsWith("```json"))
+                        jsonText = jsonText.substring(7);
+                    if (jsonText.startsWith("```"))
+                        jsonText = jsonText.substring(3);
+                    if (jsonText.endsWith("```"))
+                        jsonText = jsonText.substring(0, jsonText.length() - 3);
                     return jsonText.trim();
                 }
             }
@@ -199,22 +204,30 @@ public class AiTimetableParserService {
 
     private static class HLine {
         float x1, x2, y;
+
         HLine(float x1, float x2, float y) {
             this.x1 = Math.min(x1, x2);
             this.x2 = Math.max(x1, x2);
             this.y = y;
         }
-        float length() { return x2 - x1; }
+
+        float length() {
+            return x2 - x1;
+        }
     }
 
     private static class VLine {
         float x, y1, y2;
+
         VLine(float x, float y1, float y2) {
             this.x = x;
             this.y1 = Math.min(y1, y2);
             this.y2 = Math.max(y1, y2);
         }
-        float length() { return y2 - y1; }
+
+        float length() {
+            return y2 - y1;
+        }
     }
 
     private static class GridGeometryExtractor extends PDFGraphicsStreamEngine {
@@ -263,15 +276,20 @@ public class AiTimetableParserService {
             } else if (w <= 4.0f && h > 6f) {
                 vertLines.add(new VLine((minX + maxX) / 2f, minY, maxY));
             } else {
-                pendingSegments.add(new float[]{minX, minY, maxX, minY});
-                pendingSegments.add(new float[]{minX, maxY, maxX, maxY});
-                pendingSegments.add(new float[]{minX, minY, minX, maxY});
-                pendingSegments.add(new float[]{maxX, minY, maxX, maxY});
+                pendingSegments.add(new float[] { minX, minY, maxX, minY });
+                pendingSegments.add(new float[] { minX, maxY, maxX, maxY });
+                pendingSegments.add(new float[] { minX, minY, minX, maxY });
+                pendingSegments.add(new float[] { maxX, minY, maxX, maxY });
             }
         }
 
-        @Override public void drawImage(PDImage pdImage) {}
-        @Override public void clip(int windingRule) {}
+        @Override
+        public void drawImage(PDImage pdImage) {
+        }
+
+        @Override
+        public void clip(int windingRule) {
+        }
 
         @Override
         public void moveTo(float x, float y) {
@@ -283,26 +301,35 @@ public class AiTimetableParserService {
         public void lineTo(float x, float y) {
             Point2D next = transformPt(x, y);
             if (currentPt != null) {
-                pendingSegments.add(new float[]{(float) currentPt.getX(), (float) currentPt.getY(), (float) next.getX(), (float) next.getY()});
+                pendingSegments.add(new float[] { (float) currentPt.getX(), (float) currentPt.getY(),
+                        (float) next.getX(), (float) next.getY() });
             }
             currentPt = next;
         }
 
-        @Override public void curveTo(float x1, float y1, float x2, float y2, float x3, float y3) {
+        @Override
+        public void curveTo(float x1, float y1, float x2, float y2, float x3, float y3) {
             currentPt = transformPt(x3, y3);
         }
 
-        @Override public Point2D getCurrentPoint() { return currentPt; }
+        @Override
+        public Point2D getCurrentPoint() {
+            return currentPt;
+        }
 
         @Override
         public void closePath() {
             if (currentPt != null && startPt != null) {
-                pendingSegments.add(new float[]{(float) currentPt.getX(), (float) currentPt.getY(), (float) startPt.getX(), (float) startPt.getY()});
+                pendingSegments.add(new float[] { (float) currentPt.getX(), (float) currentPt.getY(),
+                        (float) startPt.getX(), (float) startPt.getY() });
                 currentPt = startPt;
             }
         }
 
-        @Override public void endPath() { pendingSegments.clear(); }
+        @Override
+        public void endPath() {
+            pendingSegments.clear();
+        }
 
         @Override
         public void strokePath() {
@@ -318,9 +345,19 @@ public class AiTimetableParserService {
             pendingSegments.clear();
         }
 
-        @Override public void fillPath(int windingRule) { pendingSegments.clear(); }
-        @Override public void fillAndStrokePath(int windingRule) { strokePath(); }
-        @Override public void shadingFill(COSName shadingName) {}
+        @Override
+        public void fillPath(int windingRule) {
+            pendingSegments.clear();
+        }
+
+        @Override
+        public void fillAndStrokePath(int windingRule) {
+            strokePath();
+        }
+
+        @Override
+        public void shadingFill(COSName shadingName) {
+        }
     }
 
     // ── Main PDF Extractor ────────────────────────────────────────────────────
@@ -339,7 +376,8 @@ public class AiTimetableParserService {
         PDFTextStripper stripper = new PDFTextStripper() {
             @Override
             protected void writeString(String text, List<TextPosition> textPositions) throws IOException {
-                if (textPositions == null || textPositions.isEmpty()) return;
+                if (textPositions == null || textPositions.isEmpty())
+                    return;
                 StringBuilder word = new StringBuilder();
                 float startX = 0f, endX = 0f, avgY = 0f;
                 int count = 0;
@@ -347,7 +385,8 @@ public class AiTimetableParserService {
 
                 for (TextPosition tp : textPositions) {
                     // Skip rotated vertical text (e.g. Tea Break / Lunch Break)
-                    if (Math.abs(tp.getDir()) > 1f) continue;
+                    if (Math.abs(tp.getDir()) > 1f)
+                        continue;
                     String ch = tp.getUnicode();
                     if (ch == null || ch.trim().isEmpty()) {
                         if (word.length() > 0) {
@@ -362,7 +401,8 @@ public class AiTimetableParserService {
                     float x = tp.getXDirAdj();
                     float w = Math.max(0.5f, tp.getWidthDirAdj());
                     float y = tp.getYDirAdj();
-                    if (prev != null && (x - (prev.getXDirAdj() + prev.getWidthDirAdj())) > Math.max(2.5f, tp.getWidthOfSpace() * 0.55f)) {
+                    if (prev != null && (x - (prev.getXDirAdj() + prev.getWidthDirAdj())) > Math.max(2.5f,
+                            tp.getWidthOfSpace() * 0.55f)) {
                         if (word.length() > 0) {
                             tokens.add(new WordToken(startX, endX, avgY / count, word.toString().trim()));
                             word.setLength(0);
@@ -397,7 +437,8 @@ public class AiTimetableParserService {
         List<WordToken> leftCandidates = new ArrayList<>(tokens);
         leftCandidates.sort(Comparator.comparingDouble((WordToken t) -> t.y).thenComparingDouble(t -> t.x));
         for (WordToken t : leftCandidates) {
-            if (t.x > pageWidth * 0.30f) continue;
+            if (t.x > pageWidth * 0.30f)
+                continue;
             String day = detectExactDayName(t.text);
             if (day != null && !dayTokens.containsKey(day)) {
                 dayTokens.put(day, t);
@@ -411,9 +452,11 @@ public class AiTimetableParserService {
         List<Map.Entry<String, WordToken>> orderedDays = new ArrayList<>(dayTokens.entrySet());
         orderedDays.sort(Comparator.comparingDouble(e -> e.getValue().y));
 
-        // 4. Determine day column right border & row [topY, bottomY] bounds from horizontal grid lines
+        // 4. Determine day column right border & row [topY, bottomY] bounds from
+        // horizontal grid lines
         float avgRowStep = orderedDays.size() > 1
-                ? (orderedDays.get(orderedDays.size() - 1).getValue().y - orderedDays.get(0).getValue().y) / (orderedDays.size() - 1)
+                ? (orderedDays.get(orderedDays.size() - 1).getValue().y - orderedDays.get(0).getValue().y)
+                        / (orderedDays.size() - 1)
                 : 25f;
         float approxFirstY = orderedDays.get(0).getValue().y;
         float approxLastY = orderedDays.get(orderedDays.size() - 1).getValue().y;
@@ -428,12 +471,14 @@ public class AiTimetableParserService {
             }
         }
 
-        // Collect unique horizontal row border Ys crossing the Day column or wide table spans (handles Tea/Lunch split lines)
+        // Collect unique horizontal row border Ys crossing the Day column or wide table
+        // spans (handles Tea/Lunch split lines)
         List<HLine> dayRowLines = new ArrayList<>();
         for (HLine hl : geom.horizLines) {
             boolean coversDayCol = hl.x1 <= dayColCenterX + 4f && hl.x2 >= dayColRightX - 4f && hl.length() >= 30f;
             boolean wideLine = hl.length() >= pageWidth * 0.14f;
-            if ((coversDayCol || wideLine) && hl.y >= approxFirstY - avgRowStep * 1.4f && hl.y <= approxLastY + avgRowStep * 1.4f) {
+            if ((coversDayCol || wideLine) && hl.y >= approxFirstY - avgRowStep * 1.4f
+                    && hl.y <= approxLastY + avgRowStep * 1.4f) {
                 dayRowLines.add(hl);
             }
         }
@@ -464,22 +509,25 @@ public class AiTimetableParserService {
                 topY = (i > 0) ? (orderedDays.get(i - 1).getValue().y + dy) / 2f : (dy - avgRowStep / 2f);
             }
             if (Float.isNaN(botY)) {
-                botY = (i + 1 < orderedDays.size()) ? (dy + orderedDays.get(i + 1).getValue().y) / 2f : (dy + avgRowStep / 2f);
+                botY = (i + 1 < orderedDays.size()) ? (dy + orderedDays.get(i + 1).getValue().y) / 2f
+                        : (dy + avgRowStep / 2f);
             }
-            dayRowBounds.put(day, new float[]{topY, botY});
+            dayRowBounds.put(day, new float[] { topY, botY });
         }
 
         float firstRowTopY = dayRowBounds.get(orderedDays.get(0).getKey())[0];
         float lastRowBotY = dayRowBounds.get(orderedDays.get(orderedDays.size() - 1).getKey())[1];
 
-        // 5. Find Period 1..7 header tokens above Monday and build exact column bounds [left, right]
+        // 5. Find Period 1..7 header tokens above Monday and build exact column bounds
+        // [left, right]
         float[] colLeft = new float[7];
         float[] colRight = new float[7];
 
         WordToken[] headerTokens = findPeriodHeaderTokens(tokens, firstRowTopY, dayColRightX);
         float tableRightX = pageWidth * 0.94f;
         for (HLine hl : geom.horizLines) {
-            if ((Math.abs(hl.y - firstRowTopY) <= 5f || Math.abs(hl.y - lastRowBotY) <= 5f) && hl.length() >= pageWidth * 0.25f) {
+            if ((Math.abs(hl.y - firstRowTopY) <= 5f || Math.abs(hl.y - lastRowBotY) <= 5f)
+                    && hl.length() >= pageWidth * 0.25f) {
                 tableRightX = Math.max(tableRightX, hl.x2);
             }
         }
@@ -496,15 +544,18 @@ public class AiTimetableParserService {
                 float bestR = Float.NaN;
                 for (VLine vl : gridVerts) {
                     // Must cross near the header or timetable grid
-                    if (vl.y2 < py - 15f || vl.y1 > lastRowBotY + 5f) continue;
+                    if (vl.y2 < py - 15f || vl.y1 > lastRowBotY + 5f)
+                        continue;
                     if (vl.x < px - 1f) {
                         bestL = vl.x;
                     } else if (vl.x > px + 1f && Float.isNaN(bestR)) {
                         bestR = vl.x;
                     }
                 }
-                colLeft[p] = Float.isNaN(bestL) ? (p == 0 ? dayColRightX : (headerTokens[p - 1].centerX() + px) / 2f) : bestL;
-                colRight[p] = Float.isNaN(bestR) ? (p == 6 ? tableRightX : (px + headerTokens[p + 1].centerX()) / 2f) : bestR;
+                colLeft[p] = Float.isNaN(bestL) ? (p == 0 ? dayColRightX : (headerTokens[p - 1].centerX() + px) / 2f)
+                        : bestL;
+                colRight[p] = Float.isNaN(bestR) ? (p == 6 ? tableRightX : (px + headerTokens[p + 1].centerX()) / 2f)
+                        : bestR;
             }
         } else {
             float step = (tableRightX - dayColRightX) / 7f;
@@ -518,11 +569,13 @@ public class AiTimetableParserService {
         res.metadata = extractMetadata(tokens, firstRowTopY);
         Map<String, String[]> refLookup = extractReferenceTable(tokens, lastRowBotY, geom.horizLines, geom.vertLines);
 
-        // 7. Extract every day's cells, honoring merged (colspan) cells via vertical line detection!
+        // 7. Extract every day's cells, honoring merged (colspan) cells via vertical
+        // line detection!
         Map<String, List<Map<String, String>>> grid = new LinkedHashMap<>();
         for (String day : DAYS) {
             List<Map<String, String>> periods = new ArrayList<>();
-            for (int p = 0; p < 7; p++) periods.add(makeCell("FREE", "", ""));
+            for (int p = 0; p < 7; p++)
+                periods.add(makeCell("FREE", "", ""));
 
             float[] rowY = dayRowBounds.get(day);
             if (rowY == null) {
@@ -532,22 +585,26 @@ public class AiTimetableParserService {
             float topY = rowY[0];
             float botY = rowY[1];
 
-            // Collect tokens strictly inside this day's row band and to the right of Day column
+            // Collect tokens strictly inside this day's row band and to the right of Day
+            // column
             List<WordToken> rowTokens = new ArrayList<>();
             for (WordToken t : tokens) {
                 if (t.y >= topY + 1f && t.y <= botY - 1f && t.centerX() >= colLeft[0] - 2f) {
                     // Exclude Tea Break / Lunch Break columns if gaps exist between P2/P3 or P4/P5
-                    if (colRight[1] + 6f < colLeft[2] && t.centerX() > colRight[1] + 1f && t.centerX() < colLeft[2] - 1f) {
+                    if (colRight[1] + 6f < colLeft[2] && t.centerX() > colRight[1] + 1f
+                            && t.centerX() < colLeft[2] - 1f) {
                         continue;
                     }
-                    if (colRight[3] + 6f < colLeft[4] && t.centerX() > colRight[3] + 1f && t.centerX() < colLeft[4] - 1f) {
+                    if (colRight[3] + 6f < colLeft[4] && t.centerX() > colRight[3] + 1f
+                            && t.centerX() < colLeft[4] - 1f) {
                         continue;
                     }
                     rowTokens.add(t);
                 }
             }
 
-            // Build merged column groups [startP..endP] by checking vertical borders inside [topY, botY]
+            // Build merged column groups [startP..endP] by checking vertical borders inside
+            // [topY, botY]
             List<int[]> groups = new ArrayList<>();
             int gStart = 0;
             for (int p = 0; p < 6; p++) {
@@ -555,11 +612,11 @@ public class AiTimetableParserService {
                 float dividerX = (colRight[p] + colLeft[p + 1]) / 2f;
                 boolean hasDivider = hasBreakGap || hasVerticalDividerInRow(gridVerts, dividerX, topY, botY);
                 if (hasDivider) {
-                    groups.add(new int[]{gStart, p});
+                    groups.add(new int[] { gStart, p });
                     gStart = p + 1;
                 }
             }
-            groups.add(new int[]{gStart, 6});
+            groups.add(new int[] { gStart, 6 });
 
             for (int[] grp : groups) {
                 int sP = grp[0];
@@ -573,12 +630,15 @@ public class AiTimetableParserService {
                         cellTokens.add(t);
                     }
                 }
-                if (cellTokens.isEmpty()) continue;
+                if (cellTokens.isEmpty())
+                    continue;
 
-                cellTokens.sort((a, b) -> Math.abs(a.y - b.y) > 4.5f ? Float.compare(a.y, b.y) : Float.compare(a.x, b.x));
+                cellTokens
+                        .sort((a, b) -> Math.abs(a.y - b.y) > 4.5f ? Float.compare(a.y, b.y) : Float.compare(a.x, b.x));
                 StringBuilder sb = new StringBuilder();
                 for (WordToken ct : cellTokens) {
-                    if (sb.length() > 0) sb.append(" ");
+                    if (sb.length() > 0)
+                        sb.append(" ");
                     sb.append(ct.text);
                 }
                 String raw = sb.toString().trim();
@@ -624,9 +684,11 @@ public class AiTimetableParserService {
                 }
             }
         }
-        if (candidates.size() < 7) return null;
+        if (candidates.size() < 7)
+            return null;
 
-        // Group candidates by Y (within 8pt) and find a row that has 1..7 in ascending X order
+        // Group candidates by Y (within 8pt) and find a row that has 1..7 in ascending
+        // X order
         candidates.sort(Comparator.comparingDouble((WordToken t) -> t.y).thenComparingDouble(t -> t.x));
         List<List<WordToken>> yGroups = new ArrayList<>();
         for (WordToken t : candidates) {
@@ -659,7 +721,8 @@ public class AiTimetableParserService {
                         break;
                     }
                 }
-                if (monotonic) return found;
+                if (monotonic)
+                    return found;
             }
         }
         return null;
@@ -669,7 +732,8 @@ public class AiTimetableParserService {
         Map<String, String> meta = new LinkedHashMap<>();
         List<WordToken> headerTokens = new ArrayList<>();
         for (WordToken t : tokens) {
-            if (t.y < firstRowTopY) headerTokens.add(t);
+            if (t.y < firstRowTopY)
+                headerTokens.add(t);
         }
         headerTokens.sort((a, b) -> Math.abs(a.y - b.y) > 4f ? Float.compare(a.y, b.y) : Float.compare(a.x, b.x));
 
@@ -678,15 +742,19 @@ public class AiTimetableParserService {
         float lastEndX = -1f;
         for (WordToken t : headerTokens) {
             boolean newLine = lastY >= 0 && (Math.abs(t.y - lastY) > 3.2f || (lastEndX >= 0 && (t.x - lastEndX) > 40f));
-            if (newLine) fullHeader.append("\n");
-            else if (fullHeader.length() > 0) fullHeader.append(" ");
+            if (newLine)
+                fullHeader.append("\n");
+            else if (fullHeader.length() > 0)
+                fullHeader.append(" ");
             fullHeader.append(t.text);
             lastY = t.y;
             lastEndX = t.endX;
         }
         String text = fullHeader.toString();
 
-        Matcher secM = Pattern.compile("\\b(I|II|III|IV)\\s+(CSE|IT|AI\\s*&\\s*DS|AI\\s*&\\s*ML|AIDS|AIML|ECE|EEE|MECH|CSBS|CIVIL)\\s+([A-Z])\\b").matcher(text);
+        Matcher secM = Pattern.compile(
+                "\\b(I|II|III|IV)\\s+(CSE|IT|AI\\s*&\\s*DS|AI\\s*&\\s*ML|AIDS|AIML|ECE|EEE|MECH|CSBS|CIVIL)\\s+([A-Z])\\b")
+                .matcher(text);
         if (secM.find()) {
             meta.put("year", secM.group(1).trim());
             meta.put("department", secM.group(2).replaceAll("\\s+", "").toUpperCase());
@@ -694,16 +762,19 @@ public class AiTimetableParserService {
             meta.put("sectionName", meta.get("year") + " " + meta.get("department") + " " + meta.get("sectionCode"));
         }
 
-        Matcher advM = Pattern.compile("Class\\s*Advisor\\s*:\\s*([^\\n\\r,]+)", Pattern.CASE_INSENSITIVE).matcher(text);
+        Matcher advM = Pattern.compile("Class\\s*Advisor\\s*:\\s*([^\\n\\r,]+)", Pattern.CASE_INSENSITIVE)
+                .matcher(text);
         if (advM.find()) {
             meta.put("classAdvisor", advM.group(1).trim());
         }
 
-        Matcher bracketRoomM = Pattern.compile("Classroom\\s*:\\s*\\[\\s*([^\\]\\n\\r]+?)\\s*\\]", Pattern.CASE_INSENSITIVE).matcher(text);
+        Matcher bracketRoomM = Pattern
+                .compile("Classroom\\s*:\\s*\\[\\s*([^\\]\\n\\r]+?)\\s*\\]", Pattern.CASE_INSENSITIVE).matcher(text);
         if (bracketRoomM.find()) {
             meta.put("classroom", bracketRoomM.group(1).trim());
         } else {
-            Matcher roomM = Pattern.compile("Classroom\\s*:\\s*([A-Za-z0-9\\s-]{2,15})", Pattern.CASE_INSENSITIVE).matcher(text);
+            Matcher roomM = Pattern.compile("Classroom\\s*:\\s*([A-Za-z0-9\\s-]{2,15})", Pattern.CASE_INSENSITIVE)
+                    .matcher(text);
             if (roomM.find()) {
                 meta.put("classroom", roomM.group(1).trim());
             }
@@ -712,11 +783,12 @@ public class AiTimetableParserService {
     }
 
     private Map<String, String[]> extractReferenceTable(List<WordToken> tokens, float lastRowBotY,
-                                                        List<HLine> horizLines, List<VLine> vertLines) {
+            List<HLine> horizLines, List<VLine> vertLines) {
         Map<String, String[]> ref = new LinkedHashMap<>();
         List<WordToken> below = new ArrayList<>();
         for (WordToken t : tokens) {
-            if (t.y > lastRowBotY + 2f) below.add(t);
+            if (t.y > lastRowBotY + 2f)
+                below.add(t);
         }
         below.sort((a, b) -> Math.abs(a.y - b.y) > 4f ? Float.compare(a.y, b.y) : Float.compare(a.x, b.x));
 
@@ -758,13 +830,15 @@ public class AiTimetableParserService {
         float refEndY = Float.MAX_VALUE;
         for (List<WordToken> row : rows) {
             String up = joinTokens(row).toUpperCase();
-            if (row.get(0).y > headerY + 5f && (up.contains("TIMETABLE COORDINATOR") || up.contains("DEAN ACADEMICS") || up.contains("PRINCIPAL"))) {
+            if (row.get(0).y > headerY + 5f && (up.contains("TIMETABLE COORDINATOR") || up.contains("DEAN ACADEMICS")
+                    || up.contains("PRINCIPAL"))) {
                 refEndY = row.get(0).y - 2f;
                 break;
             }
         }
 
-        // Group rows into horizontal-line-bounded Course blocks (so vertically centered Short Name & Venue apply to all sub-rows)
+        // Group rows into horizontal-line-bounded Course blocks (so vertically centered
+        // Short Name & Venue apply to all sub-rows)
         List<Float> blockTops = new ArrayList<>();
         List<HLine> sortedH = new ArrayList<>(horizLines);
         sortedH.sort(Comparator.comparingDouble(h -> h.y));
@@ -780,7 +854,8 @@ public class AiTimetableParserService {
             for (int b = 0; b < blockTops.size() - 1; b++) {
                 float bTop = blockTops.get(b);
                 float bBot = blockTops.get(b + 1);
-                if (bBot - bTop < 6f) continue;
+                if (bBot - bTop < 6f)
+                    continue;
 
                 // Collect tokens inside [bTop, bBot]
                 StringBuilder sCol = new StringBuilder();
@@ -788,7 +863,8 @@ public class AiTimetableParserService {
                 for (WordToken t : below) {
                     if (t.y > bTop + 1f && t.y < bBot - 1f) {
                         if (t.centerX() <= shortMaxX) {
-                            if (sCol.length() > 0) sCol.append(" ");
+                            if (sCol.length() > 0)
+                                sCol.append(" ");
                             sCol.append(t.text);
                         } else {
                             blockTokens.add(t);
@@ -796,9 +872,11 @@ public class AiTimetableParserService {
                     }
                 }
                 String shortName = sCol.toString().trim();
-                if (shortName.isEmpty()) continue;
+                if (shortName.isEmpty())
+                    continue;
 
-                // Split sub-rows within block using internal horizontal dividers spanning title/faculty/venue
+                // Split sub-rows within block using internal horizontal dividers spanning
+                // title/faculty/venue
                 List<Float> subBounds = new ArrayList<>();
                 subBounds.add(bTop);
                 for (HLine hl : sortedH) {
@@ -810,7 +888,8 @@ public class AiTimetableParserService {
                 }
                 subBounds.add(bBot);
 
-                // Collect fallback venue & faculty across whole block (use primary/top line so Lab rooms don't leak into Theory rows)
+                // Collect fallback venue & faculty across whole block (use primary/top line so
+                // Lab rooms don't leak into Theory rows)
                 List<String> blockVenueLines = collectColLines(blockTokens, venueMinX, venueMaxX);
                 String blockVenue = blockVenueLines.isEmpty() ? "" : blockVenueLines.get(0);
                 String blockFaculty = cleanFacultyLines(collectColLines(blockTokens, facMinX, facMaxX));
@@ -820,20 +899,24 @@ public class AiTimetableParserService {
                     float sBot = subBounds.get(sb + 1);
                     List<WordToken> subTokens = new ArrayList<>();
                     for (WordToken t : blockTokens) {
-                        if (t.y > sTop + 1f && t.y < sBot - 1f) subTokens.add(t);
+                        if (t.y > sTop + 1f && t.y < sBot - 1f)
+                            subTokens.add(t);
                     }
-                    if (subTokens.isEmpty()) continue;
+                    if (subTokens.isEmpty())
+                        continue;
 
                     String titleStr = collectColText(subTokens, shortMaxX, facMinX).toLowerCase();
                     String fac = cleanFacultyLines(collectColLines(subTokens, facMinX, facMaxX));
                     String ven = collectColText(subTokens, venueMinX, venueMaxX);
-                    if (fac.isEmpty()) fac = blockFaculty;
-                    if (ven.isEmpty()) ven = blockVenue;
+                    if (fac.isEmpty())
+                        fac = blockFaculty;
+                    if (ven.isEmpty())
+                        ven = blockVenue;
 
                     registerRefEntry(ref, shortName, titleStr, fac, ven);
                 }
                 if (!blockFaculty.isEmpty() || !blockVenue.isEmpty()) {
-                    ref.putIfAbsent(shortName.toLowerCase(), new String[]{blockFaculty, blockVenue});
+                    ref.putIfAbsent(shortName.toLowerCase(), new String[] { blockFaculty, blockVenue });
                 }
             }
             return ref;
@@ -842,16 +925,20 @@ public class AiTimetableParserService {
         // Fallback if horizontal course-block lines are absent
         String currentShort = "";
         for (List<WordToken> row : rows) {
-            if (row.get(0).y <= headerY + 2f) continue;
-            if (row.get(0).y >= refEndY) break;
+            if (row.get(0).y <= headerY + 2f)
+                continue;
+            if (row.get(0).y >= refEndY)
+                break;
             String up = joinTokens(row).toUpperCase();
             if (up.contains("THEORY COURSES") || up.contains("PRACTICAL COURSES") || up.contains("ADDITIONAL HOURS")
                     || up.contains("MANDATORY COURSE") || up.contains("DEVELOPMENT COURSE")) {
                 continue;
             }
             String shortName = collectColText(row, 0f, shortMaxX);
-            if (!shortName.isEmpty()) currentShort = shortName;
-            if (currentShort.isEmpty()) continue;
+            if (!shortName.isEmpty())
+                currentShort = shortName;
+            if (currentShort.isEmpty())
+                continue;
 
             String titleStr = collectColText(row, shortMaxX, facMinX).toLowerCase();
             String fac = cleanFacultyLines(collectColLines(row, facMinX, facMaxX));
@@ -861,21 +948,25 @@ public class AiTimetableParserService {
         return ref;
     }
 
-    private void registerRefEntry(Map<String, String[]> ref, String shortName, String titleStr, String fac, String ven) {
-        if (fac.isEmpty() && ven.isEmpty()) return;
+    private void registerRefEntry(Map<String, String[]> ref, String shortName, String titleStr, String fac,
+            String ven) {
+        if (fac.isEmpty() && ven.isEmpty())
+            return;
         String baseKey = shortName.toLowerCase();
         if (titleStr.contains("laboratory") || titleStr.contains("practical")) {
-            ref.putIfAbsent((baseKey + " (practical)"), new String[]{fac, ven});
-            ref.putIfAbsent((baseKey + " lab"), new String[]{fac, ven});
+            ref.putIfAbsent((baseKey + " (practical)"), new String[] { fac, ven });
+            ref.putIfAbsent((baseKey + " lab"), new String[] { fac, ven });
         } else if (titleStr.contains("project")) {
-            ref.putIfAbsent((baseKey + " (project)"), new String[]{fac, ven});
+            ref.putIfAbsent((baseKey + " (project)"), new String[] { fac, ven });
         } else {
             String[] existing = ref.get(baseKey);
             if (existing == null) {
-                ref.put(baseKey, new String[]{fac, ven});
+                ref.put(baseKey, new String[] { fac, ven });
             } else {
-                if (existing[0].isEmpty() && !fac.isEmpty()) existing[0] = fac;
-                if (existing[1].isEmpty() && !ven.isEmpty()) existing[1] = ven;
+                if (existing[0].isEmpty() && !fac.isEmpty())
+                    existing[0] = fac;
+                if (existing[1].isEmpty() && !ven.isEmpty())
+                    existing[1] = ven;
             }
         }
     }
@@ -883,7 +974,8 @@ public class AiTimetableParserService {
     private String collectColText(List<WordToken> tokens, float minX, float maxX) {
         List<WordToken> hits = new ArrayList<>();
         for (WordToken t : tokens) {
-            if (t.centerX() > minX && t.centerX() <= maxX) hits.add(t);
+            if (t.centerX() > minX && t.centerX() <= maxX)
+                hits.add(t);
         }
         hits.sort((a, b) -> Math.abs(a.y - b.y) > 3.5f ? Float.compare(a.y, b.y) : Float.compare(a.x, b.x));
         return joinTokens(hits);
@@ -892,13 +984,15 @@ public class AiTimetableParserService {
     private List<String> collectColLines(List<WordToken> tokens, float minX, float maxX) {
         List<WordToken> hits = new ArrayList<>();
         for (WordToken t : tokens) {
-            if (t.centerX() > minX && t.centerX() <= maxX) hits.add(t);
+            if (t.centerX() > minX && t.centerX() <= maxX)
+                hits.add(t);
         }
         hits.sort((a, b) -> Math.abs(a.y - b.y) > 3.5f ? Float.compare(a.y, b.y) : Float.compare(a.x, b.x));
         List<String> lines = new ArrayList<>();
         for (List<WordToken> r : groupIntoYRows(hits, 3.5f)) {
             String s = joinTokens(r);
-            if (!s.isEmpty()) lines.add(s);
+            if (!s.isEmpty())
+                lines.add(s);
         }
         return lines;
     }
@@ -907,14 +1001,18 @@ public class AiTimetableParserService {
         List<String> names = new ArrayList<>();
         for (String line : lines) {
             String cleaned = line.replaceAll(",.*$", "").trim();
-            if (cleaned.isEmpty()) continue;
-            // Skip continuation role descriptors such as "Aptitude Trainer" or "Softskills Trainer"
+            if (cleaned.isEmpty())
+                continue;
+            // Skip continuation role descriptors such as "Aptitude Trainer" or "Softskills
+            // Trainer"
             if (!lines.isEmpty() && names.size() >= 1 && !cleaned.matches("(?i)^(dr|mr|ms|mrs|prof|respective)\\b.*")) {
                 continue;
             }
-            if (!names.contains(cleaned)) names.add(cleaned);
+            if (!names.contains(cleaned))
+                names.add(cleaned);
         }
-        if (names.isEmpty()) return "";
+        if (names.isEmpty())
+            return "";
         return names.get(0);
     }
 
@@ -938,7 +1036,8 @@ public class AiTimetableParserService {
     private String joinTokens(List<WordToken> row) {
         StringBuilder sb = new StringBuilder();
         for (WordToken t : row) {
-            if (sb.length() > 0) sb.append(" ");
+            if (sb.length() > 0)
+                sb.append(" ");
             sb.append(t.text);
         }
         return sb.toString().trim();
@@ -958,8 +1057,10 @@ public class AiTimetableParserService {
             match = refLookup.get(base);
         }
         if (match != null) {
-            if (faculty.isEmpty() && !match[0].isEmpty()) faculty = match[0];
-            if (venue.isEmpty() && !match[1].isEmpty()) venue = match[1];
+            if (faculty.isEmpty() && !match[0].isEmpty())
+                faculty = match[0];
+            if (venue.isEmpty() && !match[1].isEmpty())
+                venue = match[1];
         }
         if (venue.isEmpty() && meta.containsKey("classroom")) {
             venue = meta.get("classroom");
@@ -968,14 +1069,21 @@ public class AiTimetableParserService {
     }
 
     private String detectExactDayName(String text) {
-        if (text == null) return null;
+        if (text == null)
+            return null;
         String lower = text.trim().toLowerCase();
-        if (lower.equals("mon") || lower.equals("monday")) return "Monday";
-        if (lower.equals("tue") || lower.equals("tues") || lower.equals("tuesday")) return "Tuesday";
-        if (lower.equals("wed") || lower.equals("wednesday")) return "Wednesday";
-        if (lower.equals("thu") || lower.equals("thur") || lower.equals("thurs") || lower.equals("thursday")) return "Thursday";
-        if (lower.equals("fri") || lower.equals("friday")) return "Friday";
-        if (lower.equals("sat") || lower.equals("saturday")) return "Saturday";
+        if (lower.equals("mon") || lower.equals("monday"))
+            return "Monday";
+        if (lower.equals("tue") || lower.equals("tues") || lower.equals("tuesday"))
+            return "Tuesday";
+        if (lower.equals("wed") || lower.equals("wednesday"))
+            return "Wednesday";
+        if (lower.equals("thu") || lower.equals("thur") || lower.equals("thurs") || lower.equals("thursday"))
+            return "Thursday";
+        if (lower.equals("fri") || lower.equals("friday"))
+            return "Friday";
+        if (lower.equals("sat") || lower.equals("saturday"))
+            return "Saturday";
         return null;
     }
 

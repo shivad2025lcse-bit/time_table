@@ -1,10 +1,50 @@
 package com.smarttimetable;
 
-import com.smarttimetable.entity.*;
-import com.smarttimetable.repository.*;
-import com.smarttimetable.security.CustomUserDetailsService;
-import com.smarttimetable.security.JwtUtil;
-import com.smarttimetable.service.*;
+import com.smarttimetable.admin.entity.Classroom;
+import com.smarttimetable.admin.entity.Course;
+import com.smarttimetable.admin.entity.Department;
+import com.smarttimetable.student.entity.EmailNotificationLog;
+import com.smarttimetable.student.entity.EmailSubscription;
+import com.smarttimetable.faculty.entity.FacultyTimetable;
+import com.smarttimetable.advisor.entity.PeriodNotification;
+import com.smarttimetable.common.entity.Role;
+import com.smarttimetable.advisor.entity.Section;
+import com.smarttimetable.student.entity.Student;
+import com.smarttimetable.admin.entity.Subject;
+import com.smarttimetable.admin.entity.SubjectType;
+import com.smarttimetable.faculty.entity.Substitution;
+import com.smarttimetable.faculty.entity.Teacher;
+import com.smarttimetable.faculty.entity.TemporaryChangeAuditLog;
+import com.smarttimetable.faculty.entity.TemporaryChangeStatus;
+import com.smarttimetable.faculty.entity.TemporaryChangeType;
+import com.smarttimetable.faculty.entity.TemporaryTimetableChange;
+import com.smarttimetable.admin.entity.TimeSlot;
+import com.smarttimetable.advisor.entity.TimetableEntry;
+import com.smarttimetable.common.entity.User;
+import com.smarttimetable.admin.repository.ClassroomRepository;
+import com.smarttimetable.admin.repository.CourseRepository;
+import com.smarttimetable.faculty.repository.CoverageRequestRepository;
+import com.smarttimetable.admin.repository.DepartmentRepository;
+import com.smarttimetable.student.repository.EmailNotificationLogRepository;
+import com.smarttimetable.student.repository.EmailSubscriptionRepository;
+import com.smarttimetable.faculty.repository.FacultyLeaveRepository;
+import com.smarttimetable.faculty.repository.FacultyTimetableRepository;
+import com.smarttimetable.advisor.repository.PeriodNotificationRepository;
+import com.smarttimetable.advisor.repository.SectionRepository;
+import com.smarttimetable.student.repository.StudentRepository;
+import com.smarttimetable.admin.repository.SubjectRepository;
+import com.smarttimetable.faculty.repository.SubstitutionRepository;
+import com.smarttimetable.faculty.repository.TeacherRepository;
+import com.smarttimetable.faculty.repository.TemporaryChangeAuditLogRepository;
+import com.smarttimetable.faculty.repository.TemporaryTimetableChangeRepository;
+import com.smarttimetable.admin.repository.TimeSlotRepository;
+import com.smarttimetable.advisor.repository.TimetableRepository;
+import com.smarttimetable.common.repository.UserRepository;
+import com.smarttimetable.common.security.CustomUserDetailsService;
+import com.smarttimetable.common.security.JwtUtil;
+import com.smarttimetable.student.service.EmailNotificationService;
+import com.smarttimetable.student.service.EmailSubscriptionService;
+import com.smarttimetable.faculty.service.TemporaryTimetableService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1274,5 +1314,34 @@ class TemporaryTimetableAndEmailTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.assignments").isArray())
                 .andExpect(jsonPath("$.assignments[0].sectionName").isNotEmpty());
+    }
+
+    @Test
+    void testSavingActivityAndExtraAddedPeriodInStudentTtSyncsToFacultyTt() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+        String fac1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(fac1User.getUsername()), "ROLE_FACULTY");
+
+        // Save Student TT with Activity ("ACT") and extra added column ("P11_1234")
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"section\":\"II ZZC A\",\"semester\":3,\"grid\":{\"Tuesday\":{\"ACT\":\"IoT, Mr. Kumar, FF 02\",\"P11_1234\":\"Mentoring, Mr. Kumar, SF 04\"}}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entriesSaved").value(2));
+
+        // Verify Faculty TT automatically received Tuesday.ACT and Tuesday.P11
+        mockMvc.perform(get("/api/operations/faculty-timetables/" + fac1User.getUsername())
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataJson").value(org.hamcrest.Matchers.containsString("\"ACT\":\"IoT, II ZZC A, FF 02\"")))
+                .andExpect(jsonPath("$.dataJson").value(org.hamcrest.Matchers.containsString("\"P11\":\"Mentoring, II ZZC A, SF 04\"")));
+
+        // Assigning another class at the same Tuesday ACT slot for the same faculty triggers 409 conflict
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"section\":\"II ZZC B\",\"semester\":3,\"grid\":{\"Tuesday\":{\"ACT\":\"Cloud, Kumar R, SF 05\"}}}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Activity (ACT)")));
     }
 }
