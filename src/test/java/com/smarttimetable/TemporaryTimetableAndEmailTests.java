@@ -23,6 +23,8 @@ import com.smarttimetable.advisor.entity.TimetableEntry;
 import com.smarttimetable.common.entity.User;
 import com.smarttimetable.admin.repository.ClassroomRepository;
 import com.smarttimetable.admin.repository.CourseRepository;
+import com.smarttimetable.admin.repository.CustomSubjectRepository;
+import com.smarttimetable.admin.repository.CustomVenueRepository;
 import com.smarttimetable.faculty.repository.CoverageRequestRepository;
 import com.smarttimetable.admin.repository.DepartmentRepository;
 import com.smarttimetable.student.repository.EmailNotificationLogRepository;
@@ -96,6 +98,8 @@ class TemporaryTimetableAndEmailTests {
     @Autowired private SubstitutionRepository substitutionRepo;
     @Autowired private PeriodNotificationRepository periodNotificationRepo;
     @Autowired private ClassroomRepository classroomRepo;
+    @Autowired private CustomSubjectRepository customSubjectRepo;
+    @Autowired private CustomVenueRepository customVenueRepo;
     @Autowired private TimeSlotRepository slotRepo;
     @Autowired private TimetableRepository timetableRepo;
     @Autowired private UserRepository userRepo;
@@ -1343,5 +1347,335 @@ class TemporaryTimetableAndEmailTests {
                         .content("{\"section\":\"II ZZC B\",\"semester\":3,\"grid\":{\"Tuesday\":{\"ACT\":\"Cloud, Kumar R, SF 05\"}}}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Activity (ACT)")));
+    }
+
+    @Test
+    void testStudentCurrentPeriodDashboardExcludesUnscheduledOrOverlappingSlot8() throws Exception {
+        String stuJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(stu1User.getUsername()), "ROLE_STUDENT");
+
+        // Ensure standard P1..P7 plus a rogue/unscheduled slot 8 overlapping P6/P7 exist in time_slots
+        slotRepo.findAll().stream().filter(s -> Objects.equals(s.getSlotNumber(), 1)).findFirst()
+                .orElseGet(() -> slotRepo.save(new TimeSlot(1, "08:40", "09:40")));
+        slotRepo.findAll().stream().filter(s -> Objects.equals(s.getSlotNumber(), 6)).findFirst()
+                .orElseGet(() -> slotRepo.save(new TimeSlot(6, "14:30", "15:20")));
+        slotRepo.findAll().stream().filter(s -> Objects.equals(s.getSlotNumber(), 7)).findFirst()
+                .orElseGet(() -> slotRepo.save(new TimeSlot(7, "15:20", "16:10")));
+        slotRepo.findAll().stream().filter(s -> Objects.equals(s.getSlotNumber(), 8)).findFirst()
+                .orElseGet(() -> slotRepo.save(new TimeSlot(8, "14:40", "15:30")));
+
+        // secA (stu1User) has no scheduled Period 8/ACT entry -> todayTimetable must never include Period 8
+        mockMvc.perform(get("/api/student/dashboard/current")
+                        .header("Authorization", "Bearer " + stuJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.todayTimetable[*].name", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem("Period 8"))))
+                .andExpect(jsonPath("$.todayTimetable[*].name", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem("Activity (ACT)"))));
+    }
+
+    @Test
+    void testExcelUpsertsUpdateExistingStudentTeacherSubjectAndVenueInDb() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        Student st1 = studentRepo.findByRegisterNumber("ZZ001").orElseThrow();
+        // 1. Update existing student (st1) including department, section, semester & synced email
+        mockMvc.perform(put("/api/students/" + st1.getId())
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"firstName\":\"Updated\",\"lastName\":\"Student\",\"email\":\"updated.stu1@example.com\",\"collegeEmail\":\"updated.stu1@sece.ac.in\",\"phone\":\"9876543210\",\"parentPhone1\":\"9123456780\",\"residentType\":\"Hosteller\",\"hostelBlock\":\"B\",\"roomNumber\":\"204\",\"semester\":5,\"department\":{\"name\":\"IT\",\"code\":\"IT\"},\"course\":{\"name\":\"BTECH-IT\"},\"section\":{\"sectionName\":\"III IT A\"}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.firstName").value("Updated"))
+                .andExpect(jsonPath("$.semester").value(5))
+                .andExpect(jsonPath("$.department.code").value("IT"))
+                .andExpect(jsonPath("$.section.sectionName").value("III IT A"));
+
+        Student refreshedStu = studentRepo.findById(st1.getId()).orElseThrow();
+        assertThat(refreshedStu.getUser().getEmail()).isEqualTo("updated.stu1@example.com");
+
+        // 2. Update existing teacher (fac1) including displayName & subjectHandling
+        mockMvc.perform(put("/api/teachers/" + fac1.getId())
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employeeId\":\"EMP101\",\"firstName\":\"Dr. Kumar\",\"lastName\":\"Updated\",\"personalEmail\":\"kumar.upd@example.com\",\"collegeEmail\":\"kumar.upd@sece.ac.in\",\"phone1\":\"9000011111\",\"phone2\":\"9000022222\",\"subjectHandling\":\"Cloud Computing\",\"department\":{\"code\":\"IT\",\"name\":\"IT\"}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.displayName").value("Dr. Kumar Updated"))
+                .andExpect(jsonPath("$.subjectHandling").value("Cloud Computing"));
+
+        // 3. Upsert custom subject twice with same code (case-insensitive) updates existing row without duplicating
+        long subjBefore = customSubjectRepo.count();
+        mockMvc.perform(post("/api/operations/custom-subjects")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shortName\":\"CC101\",\"subjectCode\":\"CC101\",\"title\":\"Cloud Basics\",\"faculty\":\"Kumar\",\"category\":\"cat-theory\",\"venue\":\"SF 04\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Cloud Basics"));
+
+        mockMvc.perform(post("/api/operations/custom-subjects")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shortName\":\"CC101\",\"subjectCode\":\"cc101\",\"title\":\"Cloud Architecture\",\"faculty\":\"Dr. Kumar Updated\",\"category\":\"cat-theory\",\"venue\":\"Cloud Lab\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Cloud Architecture"))
+                .andExpect(jsonPath("$.faculty").value("Dr. Kumar Updated"));
+
+        assertThat(customSubjectRepo.count()).isEqualTo(subjBefore + 1);
+
+        // /api/subjects without explicit department also resolves default department & upserts cleanly
+        mockMvc.perform(post("/api/subjects")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subjectCode\":\"CC101\",\"subjectName\":\"Cloud Architecture\",\"type\":\"THEORY\",\"credits\":3}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subjectCode").value("CC101"));
+
+        // 4. Upsert custom venue twice with same name updates row without duplicating
+        long venueBefore = customVenueRepo.count();
+        mockMvc.perform(post("/api/operations/custom-venues")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"AI Seminar Hall\",\"venueType\":\"Classroom\",\"block\":\"A\",\"capacity\":\"60\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/operations/custom-venues")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"ai seminar hall\",\"venueType\":\"Lab\",\"block\":\"B\",\"capacity\":\"120\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.venueType").value("Lab"))
+                .andExpect(jsonPath("$.capacity").value("120"));
+
+        assertThat(customVenueRepo.count()).isEqualTo(venueBefore + 1);
+    }
+
+    @Test
+    void testSavingFacultyTimetableReverseSyncsToStudentTimetableAndPreservesOtherFacultySlots() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+        String fac2Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(fac2User.getUsername()), "ROLE_FACULTY");
+
+        // Pre-seed II ZZC A Tuesday P2 assigned to fac1 (Mr. Kumar)
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"section\":\"II ZZC A\",\"semester\":3,\"grid\":{\"Tuesday\":{\"P2\":\"JAVA, Mr. Kumar, SF 04\"}}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entriesSaved").value(1));
+
+        // 1. fac2 saves Faculty Personal Timetable assigning herself Monday P1 and Monday ACT on II ZZC A
+        mockMvc.perform(post("/api/operations/faculty-timetables/" + fac2User.getUsername())
+                        .header("Authorization", "Bearer " + fac2Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"dataJson\":\"{\\\"Monday\\\":{\\\"P1\\\":\\\"DBMS, II ZZC A, FF 04\\\",\\\"ACT\\\":\\\"Mentoring, II ZZC A, FF 04\\\"}}\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.studentSync.entriesUpdated").value(2))
+                .andExpect(jsonPath("$.studentSync.affectedSections", org.hamcrest.Matchers.hasItem("II ZZC A")));
+
+        // Verify Student TT for secA now has fac2's Monday P1 & ACT AND still keeps fac1's Tuesday P2
+        mockMvc.perform(get("/api/timetable/section/" + secA.getId())
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[?(@.day=='Monday' && @.slotNumber==1)].subjectName").value("DBMS"))
+                .andExpect(jsonPath("$[?(@.day=='Monday' && @.slotNumber==8)].subjectName").value("Mentoring"))
+                .andExpect(jsonPath("$[?(@.day=='Tuesday' && @.slotNumber==2)].subjectName").value("JAVA"));
+
+        // 2. fac2 removes Monday ACT and updates Monday P1 -> removes her stale ACT row cleanly while leaving fac1's Tuesday P2 intact
+        mockMvc.perform(post("/api/operations/faculty-timetables/" + fac2User.getUsername())
+                        .header("Authorization", "Bearer " + fac2Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"dataJson\":\"{\\\"Monday\\\":{\\\"P1\\\":\\\"DBMS LAB, II ZZC A, FS Lab\\\",\\\"ACT\\\":\\\"\\\"}}\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.studentSync.entriesUpdated").value(1))
+                .andExpect(jsonPath("$.studentSync.entriesRemoved").value(1));
+
+        mockMvc.perform(get("/api/timetable/section/" + secA.getId())
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[?(@.day=='Monday' && @.slotNumber==1)].subjectName").value("DBMS LAB"))
+                .andExpect(jsonPath("$[?(@.day=='Tuesday' && @.slotNumber==2)].subjectName").value("JAVA"));
+
+        // 3. Conflict: fac2 tries to claim Tuesday P2 for II ZZC A which already belongs to fac1 -> 409 Conflict
+        mockMvc.perform(post("/api/operations/faculty-timetables/" + fac2User.getUsername())
+                        .header("Authorization", "Bearer " + fac2Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"dataJson\":\"{\\\"Monday\\\":{\\\"P1\\\":\\\"DBMS LAB, II ZZC A, FS Lab\\\"},\\\"Tuesday\\\":{\\\"P2\\\":\\\"Cloud, II ZZC A, FF 02\\\"}}\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("II ZZC A already has Mr. Kumar")));
+    }
+
+    @Test
+    void testAnySubjectFacultyCanPublishClassDocumentAndOnlyTargetSectionStudentsReceiveIt() throws Exception {
+        String fac1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(fac1User.getUsername()), "ROLE_FACULTY");
+        String stu1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(stu1User.getUsername()), "ROLE_STUDENT");
+        String stu2Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(stu2User.getUsername()), "ROLE_STUDENT");
+
+        org.springframework.mock.web.MockMultipartFile pdfFile = new org.springframework.mock.web.MockMultipartFile(
+                "file",
+                "unit3-notes.pdf",
+                "application/pdf",
+                "%PDF-1.4 sample content".getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        );
+
+        // Subject-handling faculty (fac1) publishes to II ZZC B without specifying publishedBy -> resolves Mr. Kumar
+        String publishJson = mockMvc.perform(multipart("/api/class-documents/publish")
+                        .file(pdfFile)
+                        .param("sectionName", "II ZZC B")
+                        .param("title", "Unit 3 Java Notes")
+                        .param("note", "Prepare before lab")
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sectionName").value("II ZZC B"))
+                .andExpect(jsonPath("$.publishedBy").value(org.hamcrest.Matchers.containsString("Mr. Kumar")))
+                .andReturn().getResponse().getContentAsString();
+
+        Number docIdNum = com.jayway.jsonpath.JsonPath.read(publishJson, "$.id");
+        long docId = docIdNum.longValue();
+
+        // Target student in II ZZC B receives the file in Class Documents list and can download it
+        mockMvc.perform(get("/api/class-documents")
+                        .header("Authorization", "Bearer " + stu2Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].title", org.hamcrest.Matchers.hasItem("Unit 3 Java Notes")));
+
+        mockMvc.perform(get("/api/class-documents/" + docId + "/file")
+                        .header("Authorization", "Bearer " + stu2Jwt))
+                .andExpect(status().isOk());
+
+        // Student in another class (II ZZC A) does NOT see II ZZC B's file and is forbidden from downloading it
+        mockMvc.perform(get("/api/class-documents")
+                        .header("Authorization", "Bearer " + stu1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].title", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem("Unit 3 Java Notes"))));
+
+        mockMvc.perform(get("/api/class-documents/" + docId + "/file")
+                        .header("Authorization", "Bearer " + stu1Jwt))
+                .andExpect(status().isForbidden());
+
+        // Faculty/Admin can list all published files across classes (?all=true), whereas Student still only gets own section
+        mockMvc.perform(get("/api/class-documents?all=true")
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].title", org.hamcrest.Matchers.hasItem("Unit 3 Java Notes")));
+
+        mockMvc.perform(get("/api/class-documents?all=true")
+                        .header("Authorization", "Bearer " + stu1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].title", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem("Unit 3 Java Notes"))));
+
+        // Delete previously published class files for II ZZC B -> students in II ZZC B no longer see it
+        mockMvc.perform(delete("/api/class-documents/section")
+                        .param("sectionName", "II ZZC B")
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deletedCount").value(1));
+
+        mockMvc.perform(get("/api/class-documents")
+                        .header("Authorization", "Bearer " + stu2Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].title", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem("Unit 3 Java Notes"))));
+    }
+
+    @Test
+    void testReverseSyncNeverPutsVenueFirstAsSubjectAndSkipsMissingSubject() throws Exception {
+        String fac1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(fac1User.getUsername()), "ROLE_FACULTY");
+
+        // Ensure venue FF 02 exists as a Classroom so backend recognizes it as a venue
+        Classroom room = new Classroom();
+        room.setRoomNumber("FF 02");
+        room.setBuilding("Main");
+        room.setCapacity(60);
+        classroomRepo.save(room);
+
+        String facPayload = """
+                {
+                  "dataJson": "{\\"Wednesday\\":{\\"P3\\":\\"II ZZC A, FF 02, Distributed Systems\\",\\"P4\\":\\"FF 02, II ZZC A\\"}}"
+                }
+                """;
+
+        mockMvc.perform(post("/api/operations/faculty-timetables/" + fac1User.getUsername())
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(facPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.studentSync.skippedMissingSubject[0]").value(org.hamcrest.Matchers.containsString("FF 02")));
+
+        // P3 ("II ZZC A, FF 02, Distributed Systems") must store Subject="Distributed Systems" & Venue="FF 02" (never Venue as Subject)
+        // P4 ("FF 02, II ZZC A") has no Subject and must NOT create a Student TT period with Subject="FF 02"
+        List<TimetableEntry> entries = timetableRepo.findBySectionId(secA.getId());
+        TimetableEntry wedP3 = entries.stream()
+                .filter(e -> "Wednesday".equalsIgnoreCase(e.getDay()) && e.getTimeSlot() != null && e.getTimeSlot().getSlotNumber() == 3)
+                .findFirst().orElse(null);
+        org.junit.jupiter.api.Assertions.assertNotNull(wedP3, "Wednesday Period 3 should sync to II ZZC A");
+        org.junit.jupiter.api.Assertions.assertEquals("Distributed Systems", wedP3.getSubject().getSubjectName());
+        org.junit.jupiter.api.Assertions.assertEquals("FF 02", wedP3.getAssignedVenue());
+
+        boolean hasVenueAsSubject = entries.stream()
+                .anyMatch(e -> e.getSubject() != null && "FF 02".equalsIgnoreCase(e.getSubject().getSubjectName()));
+        org.junit.jupiter.api.Assertions.assertFalse(hasVenueAsSubject, "Venue FF 02 must never be stored as a Subject in Student TT");
+    }
+
+    @Test
+    void testOnlyAdminCanPublishToAllClassesAndAllSectionStudentsReceiveIt() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+        String fac1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(fac1User.getUsername()), "ROLE_FACULTY");
+        String stu1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(stu1User.getUsername()), "ROLE_STUDENT");
+        String stu2Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(stu2User.getUsername()), "ROLE_STUDENT");
+
+        org.springframework.mock.web.MockMultipartFile circular = new org.springframework.mock.web.MockMultipartFile(
+                "file",
+                "college-circular.pdf",
+                "application/pdf",
+                "%PDF-1.4 college circular".getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        );
+
+        // Faculty MUST be blocked (403) from publishing to All Classes
+        mockMvc.perform(multipart("/api/class-documents/publish")
+                        .file(circular)
+                        .param("publishAllClasses", "true")
+                        .param("sectionName", "ALL CLASSES")
+                        .param("title", "Semester Circular")
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isForbidden());
+
+        // Admin can publish to All Classes
+        String adminPub = mockMvc.perform(multipart("/api/class-documents/publish")
+                        .file(circular)
+                        .param("publishAllClasses", "true")
+                        .param("title", "Semester Circular")
+                        .param("note", "All classes circular")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sectionName").value("ALL CLASSES"))
+                .andExpect(jsonPath("$.title").value("Semester Circular"))
+                .andReturn().getResponse().getContentAsString();
+
+        long docId = ((Number) com.jayway.jsonpath.JsonPath.read(adminPub, "$.id")).longValue();
+
+        // Students in DIFFERENT sections (II ZZC A and II ZZC B) BOTH see & download the All Classes document
+        mockMvc.perform(get("/api/class-documents")
+                        .header("Authorization", "Bearer " + stu1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].title", org.hamcrest.Matchers.hasItem("Semester Circular")));
+
+        mockMvc.perform(get("/api/class-documents")
+                        .header("Authorization", "Bearer " + stu2Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].title", org.hamcrest.Matchers.hasItem("Semester Circular")));
+
+        mockMvc.perform(get("/api/class-documents/" + docId + "/file")
+                        .header("Authorization", "Bearer " + stu1Jwt))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/class-documents/" + docId + "/file")
+                        .header("Authorization", "Bearer " + stu2Jwt))
+                .andExpect(status().isOk());
+
+        // Faculty cannot delete Admin's All Classes file; Admin can
+        mockMvc.perform(delete("/api/class-documents/" + docId)
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/class-documents/" + docId)
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deleted").value(true));
     }
 }

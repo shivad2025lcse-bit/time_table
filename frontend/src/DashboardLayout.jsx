@@ -438,6 +438,9 @@ export default function DashboardLayout() {
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminQuizAccessModal" onClick={() => { window.openAdminQuizAccessModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-toggle-on fa-fw me-3 text-warning"></i> Quiz Access Control
                                     </button>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#publishClassFilesModal" onClick={() => { window.openPublishClassFilesModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-file-arrow-up fa-fw me-3 text-info"></i> Publish Files to Students
+                                    </button>
                                 </>
                             )}
 
@@ -476,6 +479,9 @@ export default function DashboardLayout() {
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-info"></i> Email Alerts (OTP)
                                     </button>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#publishClassFilesModal" onClick={() => { window.openPublishClassFilesModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-file-arrow-up fa-fw me-3 text-info"></i> Publish Files to Students
+                                    </button>
 
                                     <div className="mt-2 pt-2 border-top border-secondary">
                                         <button className="sidebar-nav-link text-warning" data-bs-toggle="modal" data-bs-target="#classAdvisorLoginModal" onClick={() => window.innerWidth <= 992 && setIsSidebarOpen(false)}>
@@ -503,7 +509,7 @@ export default function DashboardLayout() {
                                         <i className="fa-regular fa-calendar fa-fw me-3 text-primary"></i> Timetable
                                     </button>
                                     <button className="sidebar-nav-link" onClick={() => { window.loadStudentClassDocuments && window.loadStudentClassDocuments(); document.getElementById('studentClassDocsArea')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-file-pdf fa-fw me-3 text-info"></i> Class Files / Notices
+                                        <i className="fa-solid fa-file-pdf fa-fw me-3 text-info"></i> Faculty &amp; Class Files / Notices
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-success"></i> Email Alerts (OTP)
@@ -729,7 +735,7 @@ export default function DashboardLayout() {
 
                                                 <div className="glass-panel mt-3" id="studentClassDocsArea">
                                                     <div className="panel-header d-flex justify-content-between align-items-center">
-                                                        <h3 className="panel-title"><i className="fa-solid fa-file-pdf text-info me-2"></i> Class Advisor Notices &amp; Files (Class Only)</h3>
+                                                        <h3 className="panel-title"><i className="fa-solid fa-file-pdf text-info me-2"></i> Faculty &amp; Class Advisor Notices &amp; Files (Class Only)</h3>
                                                         <button type="button" className="btn btn-sm btn-outline-info py-0 px-2" onClick={() => window.loadStudentClassDocuments?.()}>
                                                             <i className="fa-solid fa-rotate me-1"></i> Refresh
                                                         </button>
@@ -1203,6 +1209,9 @@ export default function DashboardLayout() {
                                                             {!isAdmin && (
                                                                 <button id="addStudentBtn" className="btn btn-sm btn-success" style={{ whiteSpace: 'nowrap' }} onClick={() => window.toggleAddStudentForm()} ><i className="fa-solid fa-user-plus me-1"></i> Add Student</button>
                                                             )}
+                                                            <button type="button" className="btn btn-sm btn-outline-info" onClick={() => window.downloadStudentExcel && window.downloadStudentExcel()} style={{ whiteSpace: 'nowrap' }}>
+                                                                <i className="fa-solid fa-file-arrow-down me-1"></i> Download Excel
+                                                            </button>
                                                             <input type="file" id="importStudentExcelInput" accept=".xlsx, .xls, .csv" style={{ display: "none" }} onChange={(e) => window.importStudentExcel && window.importStudentExcel(e)} />
                                                             <button type="button" className="btn btn-sm btn-outline-success" onClick={() => document.getElementById('importStudentExcelInput').click()} style={{ whiteSpace: 'nowrap' }}>
                                                                 <i className="fa-solid fa-file-excel me-1"></i> Import Excel
@@ -1554,6 +1563,25 @@ export default function DashboardLayout() {
                                     </div>
                                 </div>
 
+                                <div className="modal fade" id="publishClassFilesModal" tabIndex="-1">
+                                    <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+                                        <div className="modal-content bg-dark text-white border-secondary">
+                                            <div className="modal-header border-secondary">
+                                                <div>
+                                                    <h5 className="modal-title text-info fw-bold"><i className="fa-solid fa-file-arrow-up me-2"></i>Publish PDF / Image File to Students (Class Only)</h5>
+                                                    <div id="publishClassFilesSubtitle" className="small text-muted">Any subject-handling faculty or Class Advisor can publish PDFs/images to a selected Class, Year, Dept &amp; Section.</div>
+                                                </div>
+                                                <div>
+                                                    <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                                                </div>
+                                            </div>
+                                            <div className="modal-body">
+                                                <div id="facultyPublishDocsBody"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
 
 
 
@@ -1627,6 +1655,9 @@ export default function DashboardLayout() {
                                                                 <input id="newSubjectVenue" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="Venue" />
                                                             </div>
                                                             <div className="col-md-12 mt-2 d-flex justify-content-end gap-2">
+                                                                <button type="button" className="btn btn-sm btn-outline-info" onClick={() => window.downloadAdminSubjectExcel && window.downloadAdminSubjectExcel()} style={{ whiteSpace: 'nowrap' }}>
+                                                                    <i className="fa-solid fa-file-arrow-down me-1"></i> Download Excel
+                                                                </button>
                                                                 <input type="file" id="importAdminSubjectExcelInput" accept=".xlsx, .xls, .csv" style={{ display: "none" }} onChange={(e) => window.importAdminSubjectExcel && window.importAdminSubjectExcel(e)} />
                                                                 <button type="button" className="btn btn-sm btn-outline-success" onClick={() => document.getElementById('importAdminSubjectExcelInput').click()} style={{ whiteSpace: 'nowrap' }}>
                                                                     <i className="fa-solid fa-file-excel me-1"></i> Import Excel
@@ -1730,6 +1761,9 @@ export default function DashboardLayout() {
                                                                 <input id="newVenueCapacity" type="number" min="1" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="Cap." />
                                                             </div>
                                                             <div className="col-md-12 mt-2 d-flex justify-content-end gap-2">
+                                                                <button type="button" className="btn btn-sm btn-outline-info" onClick={() => window.downloadAdminVenueExcel && window.downloadAdminVenueExcel()} style={{ whiteSpace: 'nowrap' }}>
+                                                                    <i className="fa-solid fa-file-arrow-down me-1"></i> Download Excel
+                                                                </button>
                                                                 <input type="file" id="importAdminVenueExcelInput" accept=".xlsx, .xls, .csv" style={{ display: "none" }} onChange={(e) => window.importAdminVenueExcel && window.importAdminVenueExcel(e)} />
                                                                 <button type="button" className="btn btn-sm btn-outline-success" onClick={() => document.getElementById('importAdminVenueExcelInput').click()} style={{ whiteSpace: 'nowrap' }}>
                                                                     <i className="fa-solid fa-file-excel me-1"></i> Import Excel
@@ -2102,6 +2136,9 @@ export default function DashboardLayout() {
                                             <div className="modal-header border-secondary d-flex justify-content-between align-items-center">
                                                 <h5 className="modal-title text-info fw-bold mb-0"><i className="fa-solid fa-users me-2"></i> Manage Students</h5>
                                                 <div className="d-flex align-items-center gap-2">
+                                                    <button type="button" className="btn btn-sm btn-outline-info" onClick={() => window.downloadStudentExcel && window.downloadStudentExcel()} style={{ whiteSpace: 'nowrap' }}>
+                                                        <i className="fa-solid fa-file-arrow-down me-1"></i> Download Excel
+                                                    </button>
                                                     <input type="file" id="importAdminStudentExcelInput" accept=".xlsx, .xls, .csv" style={{ display: "none" }} onChange={(e) => window.importStudentExcel && window.importStudentExcel(e, true)} />
                                                     <button type="button" className="btn btn-sm btn-outline-success" onClick={() => document.getElementById('importAdminStudentExcelInput').click()} style={{ whiteSpace: 'nowrap' }}>
                                                         <i className="fa-solid fa-file-excel me-1"></i> Import Excel
@@ -2357,6 +2394,9 @@ export default function DashboardLayout() {
                                             <div className="modal-header border-secondary d-flex justify-content-between align-items-center">
                                                 <h5 className="modal-title text-warning fw-bold mb-0"><i className="fa-solid fa-chalkboard-user me-2"></i> Add Faculty</h5>
                                                 <div className="d-flex align-items-center gap-2">
+                                                    <button type="button" className="btn btn-sm btn-outline-info" onClick={() => window.downloadFacultyExcel && window.downloadFacultyExcel()} style={{ whiteSpace: 'nowrap' }}>
+                                                        <i className="fa-solid fa-file-arrow-down me-1"></i> Download Excel
+                                                    </button>
                                                     <input type="file" id="importFacultyExcelInput" accept=".xlsx, .xls, .csv" style={{ display: "none" }} onChange={(e) => window.importFacultyExcel && window.importFacultyExcel(e)} />
                                                     <button type="button" className="btn btn-sm btn-outline-success" onClick={() => document.getElementById('importFacultyExcelInput').click()} style={{ whiteSpace: 'nowrap' }}>
                                                         <i className="fa-solid fa-file-excel me-1"></i> Import Excel
@@ -2429,9 +2469,8 @@ export default function DashboardLayout() {
                                                     <button type="button" className="btn btn-sm btn-outline-primary me-2" onClick={() => window.addBuilderPeriodCol && window.addBuilderPeriodCol()}>
                                                         <i className="fa-solid fa-plus me-1"></i> Add Period
                                                     </button>
-                                                    <input type="file" id="importImageInput" accept=".png, .jpg, .jpeg" style={{ display: "none" }} onChange={(e) => window.importTimetableImage && window.importTimetableImage(e)} />
-                                                    <button type="button" className="btn btn-sm btn-outline-info me-2" onClick={() => document.getElementById('importImageInput').click()}>
-                                                        <i className="fa-solid fa-image me-1"></i> Scan Image with AI
+                                                    <button type="button" className="btn btn-sm btn-outline-info me-2" onClick={() => window.downloadTimetableExcel && window.downloadTimetableExcel()} style={{ whiteSpace: 'nowrap' }}>
+                                                        <i className="fa-solid fa-file-arrow-down me-1"></i> Download Excel
                                                     </button>
                                                     <input type="file" id="importExcelInput" accept=".xlsx, .xls, .csv" style={{ display: "none" }} onChange={(e) => window.importTimetableExcel && window.importTimetableExcel(e)} />
                                                     <button type="button" className="btn btn-sm btn-outline-success me-3" onClick={() => document.getElementById('importExcelInput').click()}>
@@ -2563,6 +2602,9 @@ export default function DashboardLayout() {
                                                     <input type="file" id="importExcelInputFaculty" accept=".xlsx, .xls, .csv" style={{ display: "none" }} onChange={(e) => window.importFacultyTimetableExcel && window.importFacultyTimetableExcel(e)} />
                                                     <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => window.addFacultyPeriodCol && window.addFacultyPeriodCol()}>
                                                         <i className="fa-solid fa-plus me-1"></i> Add Period
+                                                    </button>
+                                                    <button type="button" className="btn btn-sm btn-outline-info" onClick={() => window.downloadFacultyTimetableExcel && window.downloadFacultyTimetableExcel()} style={{ whiteSpace: 'nowrap' }}>
+                                                        <i className="fa-solid fa-file-arrow-down me-1"></i> Download Excel
                                                     </button>
                                                     <button type="button" className="btn btn-sm btn-outline-success me-2" onClick={() => document.getElementById('importExcelInputFaculty')?.click()}>
                                                         <i className="fa-solid fa-file-excel me-1"></i> Import Excel

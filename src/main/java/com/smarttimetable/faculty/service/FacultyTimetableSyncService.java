@@ -2,6 +2,20 @@ package com.smarttimetable.faculty.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smarttimetable.admin.entity.Classroom;
+import com.smarttimetable.admin.entity.Course;
+import com.smarttimetable.admin.entity.Department;
+import com.smarttimetable.admin.entity.Laboratory;
+import com.smarttimetable.admin.entity.Subject;
+import com.smarttimetable.admin.entity.SubjectType;
+import com.smarttimetable.admin.entity.TimeSlot;
+import com.smarttimetable.admin.repository.ClassroomRepository;
+import com.smarttimetable.admin.repository.CourseRepository;
+import com.smarttimetable.admin.repository.DepartmentRepository;
+import com.smarttimetable.admin.repository.LaboratoryRepository;
+import com.smarttimetable.admin.repository.SubjectRepository;
+import com.smarttimetable.advisor.repository.SectionRepository;
+import com.smarttimetable.common.repository.UserRepository;
 import com.smarttimetable.faculty.entity.FacultyTimetable;
 import com.smarttimetable.advisor.entity.Section;
 import com.smarttimetable.faculty.entity.Teacher;
@@ -31,6 +45,13 @@ public class FacultyTimetableSyncService {
     private static final Pattern TITLE_PREFIX = Pattern.compile(
             "(?i)^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s*"
     );
+    private static final Pattern PURE_ROOM_CODE_PATTERN = Pattern.compile(
+            "(?i)^(?:ff|sf|tf|gf|lh|cr|lab)\\s*-?\\s*\\d+[a-z]?$"
+    );
+    private static final Set<String> DEFAULT_CAMPUS_VENUES = Set.of(
+            "fs lab", "full stack lab", "cloud lab", "cloud & devops lab",
+            "intel ai lab", "coe lab", "1cloudhub", "library", "tba", "seminar hall", "auditorium"
+    );
 
     @Autowired
     private TimetableRepository timetableRepository;
@@ -42,6 +63,36 @@ public class FacultyTimetableSyncService {
     private FacultyTimetableRepository facultyTimetableRepository;
 
     @Autowired(required = false)
+    private com.smarttimetable.admin.repository.TimeSlotRepository timeSlotRepository;
+
+    @Autowired(required = false)
+    private SectionRepository sectionRepository;
+
+    @Autowired(required = false)
+    private DepartmentRepository departmentRepository;
+
+    @Autowired(required = false)
+    private CourseRepository courseRepository;
+
+    @Autowired(required = false)
+    private SubjectRepository subjectRepository;
+
+    @Autowired(required = false)
+    private ClassroomRepository classroomRepository;
+
+    @Autowired(required = false)
+    private LaboratoryRepository laboratoryRepository;
+
+    @Autowired(required = false)
+    private com.smarttimetable.admin.repository.CustomVenueRepository customVenueRepository;
+
+    @Autowired(required = false)
+    private com.smarttimetable.admin.repository.CustomSubjectRepository customSubjectRepository;
+
+    @Autowired(required = false)
+    private UserRepository userRepository;
+
+    @Autowired(required = false)
     private ObjectMapper objectMapper;
 
     private ObjectMapper mapper() {
@@ -49,12 +100,24 @@ public class FacultyTimetableSyncService {
     }
 
     /**
-     * Backfill all existing Faculty Timetables from all persisted Student/Class Timetables on startup.
+     * Backfill all existing Faculty Timetables from all persisted Student/Class Timetables on startup
+     * and repair any overlapping slot 8 (ACT) timings seeded previously.
      */
     @EventListener(ApplicationReadyEvent.class)
     @Transactional
     public void syncExistingTimetablesOnStartup() {
         try {
+            if (timeSlotRepository != null) {
+                for (com.smarttimetable.admin.entity.TimeSlot ts : timeSlotRepository.findAll()) {
+                    if (Objects.equals(ts.getSlotNumber(), 8)
+                            && "14:40".equals(ts.getStartTime())
+                            && "15:30".equals(ts.getEndTime())) {
+                        ts.setStartTime("16:10");
+                        ts.setEndTime("17:00");
+                        timeSlotRepository.save(ts);
+                    }
+                }
+            }
             Map<String, Object> summary = syncAllFacultyTimetablesFromStudentTimetables();
             log.info("Startup Faculty TT sync completed: {}", summary);
         } catch (Exception ex) {
@@ -224,6 +287,610 @@ public class FacultyTimetableSyncService {
         summary.put("syncedSlots", syncedSlotsCount);
         summary.put("matchedEntries", matchedEntries);
         return summary;
+    }
+
+    /**
+     * Atomically validates class-slot conflicts, saves the faculty personal timetable,
+     * reverse-syncs assigned periods into Student/Class TimetableEntry rows, and refreshes _autoSynced.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveAndSyncFacultyTimetable(String username, String dataJson, String updatedBy) {
+        String normalized = username != null ? username.trim().toLowerCase(Locale.ROOT) : "";
+        String safeJson = (dataJson != null && !dataJson.isBlank()) ? dataJson : "{}";
+
+        // Persist/stage user's submitted grid first inside this transaction (rolled back on 409 conflict)
+        FacultyTimetable ft = facultyTimetableRepository.findByUsernameIgnoreCase(normalized)
+                .orElseGet(FacultyTimetable::new);
+        ft.setUsername(normalized);
+        ft.setDataJson(safeJson);
+        ft.setUpdatedBy(updatedBy);
+        ft.setUpdatedAt(LocalDateTime.now());
+        ft = facultyTimetableRepository.save(ft);
+
+        Map<String, Object> studentSync = syncStudentTimetablesFromFacultyTimetable(normalized, safeJson);
+        FacultyTimetable refreshed = facultyTimetableRepository.findByUsernameIgnoreCase(normalized).orElse(ft);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("username", refreshed.getUsername());
+        out.put("dataJson", refreshed.getDataJson());
+        out.put("updatedBy", refreshed.getUpdatedBy() != null ? refreshed.getUpdatedBy() : "");
+        out.put("updatedAt", refreshed.getUpdatedAt() != null ? refreshed.getUpdatedAt().toString() : "");
+        out.put("studentSync", studentSync);
+        return out;
+    }
+
+    /**
+     * Reverse sync: when a Faculty or Admin saves a Faculty Personal Timetable,
+     * propagate assigned (Subject, Section, Venue) periods into Student/Class TimetableEntry rows,
+     * detect class-slot conflicts if another faculty already owns that period, and preserve other teachers' slots.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> syncStudentTimetablesFromFacultyTimetable(String username, String dataJson) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        if (sectionRepository == null || subjectRepository == null || timeSlotRepository == null) {
+            summary.put("teacherFound", false);
+            summary.put("entriesUpdated", 0);
+            summary.put("entriesRemoved", 0);
+            summary.put("affectedSections", Collections.emptyList());
+            return summary;
+        }
+
+        List<Teacher> allTeachers = teacherRepository.findAll();
+        Teacher actorTeacher = resolveTeacherByUsername(username, allTeachers);
+        if (actorTeacher == null || actorTeacher.getId() == null) {
+            summary.put("teacherFound", false);
+            summary.put("entriesUpdated", 0);
+            summary.put("entriesRemoved", 0);
+            summary.put("affectedSections", Collections.emptyList());
+            return summary;
+        }
+
+        ObjectMapper jsonMapper = mapper();
+        Map<String, Object> root = parseJsonMap(dataJson, jsonMapper);
+        List<Section> allSections = new ArrayList<>(sectionRepository.findAll());
+        Map<String, Section> sectionByLowerName = new LinkedHashMap<>();
+        for (Section s : allSections) {
+            if (s.getSectionName() != null && !s.getSectionName().isBlank()) {
+                sectionByLowerName.put(s.getSectionName().trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT), s);
+            }
+        }
+
+        record DesiredFacultySlot(String sectionName, String day, int slotNum, String subjectText, String venueText) {}
+        Map<String, DesiredFacultySlot> desiredByKey = new LinkedHashMap<>();
+
+        List<Classroom> preloadRooms = classroomRepository != null ? classroomRepository.findAll() : Collections.emptyList();
+        List<Laboratory> preloadLabs = laboratoryRepository != null ? laboratoryRepository.findAll() : Collections.emptyList();
+        List<Subject> preloadSubjects = subjectRepository.findAll();
+        Set<String> knownVenuesLower = buildKnownVenuesLower(preloadRooms, preloadLabs);
+        Set<String> knownAcademicSubjectsLower = buildKnownAcademicSubjectsLower(preloadSubjects);
+        List<String> skippedMissingSubject = new ArrayList<>();
+
+        for (Map.Entry<String, Object> dayObjEntry : root.entrySet()) {
+            String day = normalizeDay(dayObjEntry.getKey());
+            if (day == null || !(dayObjEntry.getValue() instanceof Map<?, ?> rawPeriods)) {
+                continue;
+            }
+            for (Map.Entry<?, ?> cell : rawPeriods.entrySet()) {
+                if (cell.getKey() == null || cell.getValue() == null) continue;
+                Integer slotNum = resolveSlotNumberForGridKey(String.valueOf(cell.getKey()));
+                if (slotNum == null) continue;
+
+                String rawCellVal = String.valueOf(cell.getValue()).trim();
+                if (rawCellVal.isEmpty() || rawCellVal.equalsIgnoreCase("FREE")
+                        || rawCellVal.equalsIgnoreCase("BREAK") || rawCellVal.equalsIgnoreCase("TEA BREAK")
+                        || rawCellVal.equalsIgnoreCase("LUNCH BREAK") || rawCellVal.equals("-")) {
+                    continue;
+                }
+
+                for (String segment : splitFacultyCellSegments(rawCellVal, sectionByLowerName, knownVenuesLower, knownAcademicSubjectsLower)) {
+                    ParsedFacultyCell parsed = parseFacultyCellSegment(segment, sectionByLowerName, knownVenuesLower, knownAcademicSubjectsLower);
+                    if (parsed == null || parsed.sectionName().isEmpty()) {
+                        continue;
+                    }
+                    if (parsed.subjectText().isEmpty()) {
+                        skippedMissingSubject.add(day + " Period " + slotNum + " (" + rawCellVal + ")");
+                        continue;
+                    }
+                    String normalizedSec = canonicalizeSectionLabel(parsed.sectionName(), sectionByLowerName);
+                    String key = normalizedSec.toUpperCase(Locale.ROOT) + "|" + day + "|" + slotNum;
+                    desiredByKey.putIfAbsent(key, new DesiredFacultySlot(normalizedSec, day, slotNum, parsed.subjectText(), parsed.venueText()));
+                }
+            }
+        }
+
+        List<TimetableEntry> allEntries = timetableRepository.findAll();
+        List<TimetableEntry> activeEntries = filterActiveSemesterEntries(allEntries);
+
+        // Build lookup of active Student TT entries by (SECTION_UPPER|Day|Slot)
+        Map<String, TimetableEntry> activeBySecDaySlot = new LinkedHashMap<>();
+        List<TimetableEntry> actorOwnedEntries = new ArrayList<>();
+        for (TimetableEntry existing : activeEntries) {
+            if (existing.getSection() == null || existing.getSection().getSectionName() == null) continue;
+            String day = normalizeDay(existing.getDay());
+            Integer slotNum = existing.getTimeSlot() != null ? existing.getTimeSlot().getSlotNumber() : null;
+            if (day == null || slotNum == null) continue;
+            String secName = existing.getSection().getSectionName().trim().replaceAll("\\s+", " ");
+            String key = secName.toUpperCase(Locale.ROOT) + "|" + day + "|" + slotNum;
+            activeBySecDaySlot.putIfAbsent(key, existing);
+
+            boolean ownedByActor = (existing.getTeacher() != null && Objects.equals(existing.getTeacher().getId(), actorTeacher.getId()))
+                    || resolveTeachersForEntry(existing, allTeachers).stream()
+                            .anyMatch(t -> Objects.equals(t.getId(), actorTeacher.getId()));
+            if (ownedByActor) {
+                actorOwnedEntries.add(existing);
+            }
+        }
+
+        // Conflict check: block if target class period is already occupied by a different faculty member
+        List<Map<String, Object>> conflicts = new ArrayList<>();
+        Set<String> dedupeConflicts = new HashSet<>();
+        for (Map.Entry<String, DesiredFacultySlot> dEntry : desiredByKey.entrySet()) {
+            TimetableEntry existing = activeBySecDaySlot.get(dEntry.getKey());
+            if (existing == null) continue;
+
+            List<Teacher> owners = resolveTeachersForEntry(existing, allTeachers);
+            boolean actorAlreadyOwns = owners.stream().anyMatch(t -> Objects.equals(t.getId(), actorTeacher.getId()))
+                    || (existing.getTeacher() != null && Objects.equals(existing.getTeacher().getId(), actorTeacher.getId()));
+            if (!actorAlreadyOwns && !owners.isEmpty()) {
+                DesiredFacultySlot want = dEntry.getValue();
+                if (dedupeConflicts.add(dEntry.getKey())) {
+                    Teacher other = owners.get(0);
+                    String otherName = (other.getDisplayName() != null && !other.getDisplayName().isBlank())
+                            ? other.getDisplayName().trim() : other.getName();
+                    String existingSub = existing.getSubject() != null
+                            ? firstNonBlank(existing.getSubject().getSubjectName(), existing.getSubject().getSubjectCode(), "")
+                            : "";
+                    String existingVenue = resolveVenueText(existing);
+                    String details = joinNonBlank(", ", existingSub, existingVenue);
+                    String slotLabel = want.slotNum() == 8 ? "Activity (ACT)" : ("Period " + want.slotNum());
+                    String msg = want.sectionName() + " already has " + otherName
+                            + (details.isEmpty() ? "" : " (" + details + ")")
+                            + " on " + want.day() + " " + slotLabel + ".";
+                    Map<String, Object> cMap = new LinkedHashMap<>();
+                    cMap.put("day", want.day());
+                    cMap.put("period", gridKeyForSlotNumber(want.slotNum()));
+                    cMap.put("slotNumber", want.slotNum());
+                    cMap.put("existingSection", want.sectionName());
+                    cMap.put("faculty", otherName);
+                    cMap.put("existingSubject", existingSub);
+                    cMap.put("existingVenue", existingVenue);
+                    cMap.put("message", msg);
+                    conflicts.add(cMap);
+                }
+            }
+        }
+        if (!conflicts.isEmpty()) {
+            throw new FacultyConflictException(conflicts);
+        }
+
+        List<TimeSlot> allSlots = new ArrayList<>(timeSlotRepository.findAll());
+        List<Subject> allSubjects = new ArrayList<>(subjectRepository.findAll());
+        List<Classroom> allRooms = classroomRepository != null ? classroomRepository.findAll() : Collections.emptyList();
+        List<Laboratory> allLabs = laboratoryRepository != null ? laboratoryRepository.findAll() : Collections.emptyList();
+
+        int entriesUpdated = 0;
+        int entriesRemoved = 0;
+        Set<String> affectedSections = new LinkedHashSet<>();
+        Set<String> handledKeys = new HashSet<>();
+        String actorLabel = (actorTeacher.getDisplayName() != null && !actorTeacher.getDisplayName().isBlank())
+                ? actorTeacher.getDisplayName().trim()
+                : actorTeacher.getName().trim();
+
+        // 1. Update existing actor-owned Student TT rows or delete removed slots
+        for (TimetableEntry existing : actorOwnedEntries) {
+            String day = normalizeDay(existing.getDay());
+            Integer slotNum = existing.getTimeSlot() != null ? existing.getTimeSlot().getSlotNumber() : null;
+            if (day == null || slotNum == null || existing.getSection() == null || existing.getSection().getSectionName() == null) {
+                continue;
+            }
+            String secName = existing.getSection().getSectionName().trim().replaceAll("\\s+", " ");
+            String key = secName.toUpperCase(Locale.ROOT) + "|" + day + "|" + slotNum;
+
+            DesiredFacultySlot desired = desiredByKey.get(key);
+            if (desired == null) {
+                timetableRepository.delete(existing);
+                entriesRemoved++;
+                affectedSections.add(secName);
+                continue;
+            }
+
+            handledKeys.add(key);
+            int targetSem = existing.getSemester() != null ? existing.getSemester()
+                    : (existing.getSection().getSemester() != null ? existing.getSection().getSemester() : inferSemesterFromSectionName(secName));
+            Department dept = (existing.getSection().getCourse() != null && existing.getSection().getCourse().getDepartment() != null)
+                    ? existing.getSection().getCourse().getDepartment()
+                    : actorTeacher.getDepartment();
+
+            Subject nextSub = findOrCreateSubjectForReverseSync(desired.subjectText(), dept, targetSem, allSubjects);
+            Classroom nextRoom = matchClassroomForReverseSync(desired.venueText(), allRooms);
+            Laboratory nextLab = (nextRoom == null) ? matchLabForReverseSync(desired.venueText(), allLabs) : null;
+
+            String prevSub = existing.getSubject() != null
+                    ? firstNonBlank(existing.getSubject().getSubjectName(), existing.getSubject().getSubjectCode(), "") : "";
+            String prevVen = resolveVenueText(existing);
+            String prevFac = existing.getAssignedFaculty() != null ? existing.getAssignedFaculty().trim() : "";
+
+            boolean dirty = !prevSub.equalsIgnoreCase(desired.subjectText())
+                    || !prevVen.equalsIgnoreCase(desired.venueText())
+                    || (existing.getTeacher() == null || !Objects.equals(existing.getTeacher().getId(), actorTeacher.getId()))
+                    || !prevFac.equalsIgnoreCase(actorLabel);
+
+            if (dirty && nextSub != null) {
+                existing.setSubject(nextSub);
+                existing.setTeacher(actorTeacher);
+                existing.setAssignedFaculty(actorLabel);
+                existing.setClassroom(nextRoom);
+                existing.setLaboratory(nextLab);
+                existing.setAssignedVenue(desired.venueText());
+                timetableRepository.save(existing);
+                entriesUpdated++;
+                affectedSections.add(secName);
+            }
+        }
+
+        // 2. Insert new Student TT rows assigned in Faculty TT
+        for (Map.Entry<String, DesiredFacultySlot> dEntry : desiredByKey.entrySet()) {
+            if (handledKeys.contains(dEntry.getKey())) continue;
+            DesiredFacultySlot want = dEntry.getValue();
+
+            Section section = resolveOrCreateSectionForReverseSync(want.sectionName(), sectionByLowerName, actorTeacher.getDepartment());
+            if (section == null) continue;
+
+            int semester = section.getSemester() != null ? section.getSemester() : inferSemesterFromSectionName(section.getSectionName());
+            Department dept = (section.getCourse() != null && section.getCourse().getDepartment() != null)
+                    ? section.getCourse().getDepartment()
+                    : actorTeacher.getDepartment();
+
+            TimeSlot timeSlot = ensureTimeSlotForReverseSync(allSlots, want.slotNum());
+            Subject subject = findOrCreateSubjectForReverseSync(want.subjectText(), dept, semester, allSubjects);
+            if (timeSlot == null || subject == null) continue;
+
+            Classroom room = matchClassroomForReverseSync(want.venueText(), allRooms);
+            Laboratory lab = (room == null) ? matchLabForReverseSync(want.venueText(), allLabs) : null;
+
+            TimetableEntry entry = new TimetableEntry();
+            entry.setDay(want.day());
+            entry.setSection(section);
+            entry.setTimeSlot(timeSlot);
+            entry.setSubject(subject);
+            entry.setTeacher(actorTeacher);
+            entry.setAssignedFaculty(actorLabel);
+            entry.setClassroom(room);
+            entry.setLaboratory(lab);
+            entry.setAssignedVenue(want.venueText());
+            entry.setSemester(semester);
+            timetableRepository.save(entry);
+            entriesUpdated++;
+            affectedSections.add(section.getSectionName());
+        }
+
+        timetableRepository.flush();
+        syncAllFacultyTimetablesFromStudentTimetables();
+
+        summary.put("teacherFound", true);
+        summary.put("teacherUsername", resolveCanonicalUsername(actorTeacher));
+        summary.put("entriesUpdated", entriesUpdated);
+        summary.put("entriesRemoved", entriesRemoved);
+        summary.put("affectedSections", new ArrayList<>(affectedSections));
+        summary.put("skippedMissingSubject", skippedMissingSubject);
+        return summary;
+    }
+
+    private record ParsedFacultyCell(String sectionName, String subjectText, String venueText) {}
+
+    private Teacher resolveTeacherByUsername(String username, List<Teacher> allTeachers) {
+        if (username == null || username.isBlank()) return null;
+        String clean = username.trim();
+        if (userRepository != null) {
+            var userOpt = userRepository.findByUsernameIgnoreCase(clean);
+            if (userOpt.isPresent()) {
+                var byUser = teacherRepository.findByUserId(userOpt.get().getId());
+                if (byUser.isPresent()) return byUser.get();
+            }
+        }
+        for (Teacher t : allTeachers) {
+            if ((t.getUser() != null && t.getUser().getUsername() != null && t.getUser().getUsername().equalsIgnoreCase(clean))
+                    || (t.getEmployeeId() != null && t.getEmployeeId().equalsIgnoreCase(clean))) {
+                return t;
+            }
+        }
+        return matchBestTeacher(clean, allTeachers);
+    }
+
+    private Set<String> buildKnownVenuesLower(List<Classroom> rooms, List<Laboratory> labs) {
+        Set<String> venues = new HashSet<>(DEFAULT_CAMPUS_VENUES);
+        if (rooms != null) {
+            for (Classroom r : rooms) {
+                if (r.getRoomNumber() != null && !r.getRoomNumber().isBlank()) {
+                    venues.add(r.getRoomNumber().trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        if (labs != null) {
+            for (Laboratory l : labs) {
+                if (l.getLabName() != null && !l.getLabName().isBlank()) {
+                    venues.add(l.getLabName().trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        if (customVenueRepository != null) {
+            for (var cv : customVenueRepository.findAll()) {
+                if (cv.getName() != null && !cv.getName().isBlank()) {
+                    venues.add(cv.getName().trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        return venues;
+    }
+
+    private Set<String> buildKnownAcademicSubjectsLower(List<Subject> subjects) {
+        Set<String> subs = new HashSet<>();
+        if (customSubjectRepository != null) {
+            for (var cs : customSubjectRepository.findAll()) {
+                if (cs.getShortName() != null && !cs.getShortName().isBlank()) {
+                    subs.add(cs.getShortName().trim().toLowerCase(Locale.ROOT));
+                }
+                if (cs.getSubjectCode() != null && !cs.getSubjectCode().isBlank()) {
+                    subs.add(cs.getSubjectCode().trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        if (subjects != null) {
+            for (Subject s : subjects) {
+                if (s.getSubjectName() != null && !s.getSubjectName().isBlank()) {
+                    String n = s.getSubjectName().trim().toLowerCase(Locale.ROOT);
+                    if (!PURE_ROOM_CODE_PATTERN.matcher(n).matches() && !DEFAULT_CAMPUS_VENUES.contains(n)) {
+                        subs.add(n);
+                    }
+                }
+                if (s.getSubjectCode() != null && !s.getSubjectCode().isBlank()) {
+                    String c = s.getSubjectCode().trim().toLowerCase(Locale.ROOT);
+                    if (!PURE_ROOM_CODE_PATTERN.matcher(c).matches() && !DEFAULT_CAMPUS_VENUES.contains(c)) {
+                        subs.add(c);
+                    }
+                }
+            }
+        }
+        return subs;
+    }
+
+    private boolean looksLikeVenueToken(String token, Set<String> knownVenuesLower, Set<String> knownAcademicSubjectsLower) {
+        if (token == null || token.trim().isEmpty()) return false;
+        String t = token.trim().toLowerCase(Locale.ROOT);
+        if (PURE_ROOM_CODE_PATTERN.matcher(t).matches()) return true;
+        if (DEFAULT_CAMPUS_VENUES.contains(t) && !knownAcademicSubjectsLower.contains(t)) return true;
+        if (knownVenuesLower != null && knownVenuesLower.contains(t)) {
+            return knownAcademicSubjectsLower == null || !knownAcademicSubjectsLower.contains(t);
+        }
+        return false;
+    }
+
+    private List<String> splitFacultyCellSegments(
+            String rawCell,
+            Map<String, Section> sectionByLowerName,
+            Set<String> knownVenuesLower,
+            Set<String> knownAcademicSubjectsLower) {
+        if (!rawCell.contains("|")) return List.of(rawCell);
+        String[] pieces = rawCell.split("\\s*\\|\\s*");
+        if (pieces.length <= 1) return List.of(rawCell);
+        int validSegments = 0;
+        for (String p : pieces) {
+            if (parseFacultyCellSegment(p, sectionByLowerName, knownVenuesLower, knownAcademicSubjectsLower) != null) {
+                validSegments++;
+            }
+        }
+        if (validSegments >= 2) {
+            return Arrays.asList(pieces);
+        }
+        return List.of(rawCell);
+    }
+
+    private ParsedFacultyCell parseFacultyCellSegment(
+            String segment,
+            Map<String, Section> sectionByLowerName,
+            Set<String> knownVenuesLower,
+            Set<String> knownAcademicSubjectsLower) {
+        if (segment == null || segment.trim().isEmpty()) return null;
+        String[] rawParts = segment.split(",");
+        List<String> parts = new ArrayList<>();
+        for (String rp : rawParts) {
+            String trimmed = rp.trim().replaceAll("\\s+", " ");
+            if (!trimmed.isEmpty()) parts.add(trimmed);
+        }
+        if (parts.size() < 2) return null;
+
+        int secIdx = -1;
+        for (int i = 0; i < parts.size(); i++) {
+            if (looksLikeSection(parts.get(i), sectionByLowerName)) {
+                secIdx = i;
+                break;
+            }
+        }
+        if (secIdx < 0) return null;
+
+        String secToken = parts.get(secIdx);
+        List<String> rem = new ArrayList<>();
+        for (int i = 0; i < parts.size(); i++) {
+            if (i != secIdx) rem.add(parts.get(i));
+        }
+
+        if (rem.size() == 1) {
+            String only = rem.get(0);
+            if (looksLikeVenueToken(only, knownVenuesLower, knownAcademicSubjectsLower)) {
+                return new ParsedFacultyCell(secToken, "", only);
+            }
+            return new ParsedFacultyCell(secToken, only, "");
+        }
+
+        String r0 = rem.get(0);
+        String r1 = rem.get(1);
+        boolean r0IsVenue = looksLikeVenueToken(r0, knownVenuesLower, knownAcademicSubjectsLower);
+        boolean r1IsVenue = looksLikeVenueToken(r1, knownVenuesLower, knownAcademicSubjectsLower);
+        if (r0IsVenue && !r1IsVenue) {
+            String extraVenue = rem.size() > 2 ? r0 + ", " + String.join(", ", rem.subList(2, rem.size())) : r0;
+            return new ParsedFacultyCell(secToken, r1, extraVenue);
+        }
+        String venue = String.join(", ", rem.subList(1, rem.size()));
+        return new ParsedFacultyCell(secToken, r0, venue);
+    }
+
+    private boolean looksLikeSection(String token, Map<String, Section> sectionByLowerName) {
+        if (token == null || token.isBlank()) return false;
+        String norm = token.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+        if (sectionByLowerName.containsKey(norm)) return true;
+        return norm.matches("^(i|ii|iii|iv|[1-4])\\s+[a-z&.-]{2,10}\\s+[a-z0-9]{1,4}$");
+    }
+
+    private String canonicalizeSectionLabel(String rawSection, Map<String, Section> sectionByLowerName) {
+        String clean = rawSection.trim().replaceAll("\\s+", " ");
+        Section existing = sectionByLowerName.get(clean.toLowerCase(Locale.ROOT));
+        if (existing != null && existing.getSectionName() != null) {
+            return existing.getSectionName().trim().replaceAll("\\s+", " ");
+        }
+        String[] tok = clean.split("\\s+");
+        if (tok.length >= 3) {
+            String yr = switch (tok[0].toUpperCase(Locale.ROOT)) {
+                case "1", "I" -> "I";
+                case "2", "II" -> "II";
+                case "3", "III" -> "III";
+                case "4", "IV" -> "IV";
+                default -> tok[0].toUpperCase(Locale.ROOT);
+            };
+            String canon = yr + " " + tok[1].toUpperCase(Locale.ROOT) + " " + tok[2].toUpperCase(Locale.ROOT);
+            Section matchedCanon = sectionByLowerName.get(canon.toLowerCase(Locale.ROOT));
+            return matchedCanon != null ? matchedCanon.getSectionName() : canon;
+        }
+        return clean;
+    }
+
+    private int inferSemesterFromSectionName(String secName) {
+        if (secName == null || secName.isBlank()) return 3;
+        String first = secName.trim().split("\\s+")[0].toUpperCase(Locale.ROOT);
+        return switch (first) {
+            case "I", "1" -> 1;
+            case "II", "2" -> 3;
+            case "III", "3" -> 5;
+            case "IV", "4" -> 7;
+            default -> 3;
+        };
+    }
+
+    private Section resolveOrCreateSectionForReverseSync(
+            String sectionName, Map<String, Section> sectionByLowerName, Department fallbackDept) {
+        String clean = sectionName.trim().replaceAll("\\s+", " ");
+        Section existing = sectionByLowerName.get(clean.toLowerCase(Locale.ROOT));
+        if (existing != null) return existing;
+
+        String[] tokens = clean.split("\\s+");
+        String deptStr = tokens.length >= 2 ? tokens[1] : (fallbackDept != null ? fallbackDept.getCode() : "CSE");
+        String secIdentifier = tokens.length >= 3 ? tokens[2].toUpperCase(Locale.ROOT) : "A";
+        int semester = inferSemesterFromSectionName(clean);
+        int yearInt = (semester + 1) / 2;
+
+        Department dept = fallbackDept;
+        if (departmentRepository != null) {
+            dept = departmentRepository.findByCode(deptStr)
+                    .or(() -> departmentRepository.findByCode(deptStr.toUpperCase(Locale.ROOT)))
+                    .or(() -> departmentRepository.findByName(deptStr))
+                    .orElseGet(() -> {
+                        Department d = new Department();
+                        d.setCode(deptStr.toUpperCase(Locale.ROOT));
+                        d.setName(deptStr);
+                        return departmentRepository.save(d);
+                    });
+        }
+
+        Course course = null;
+        if (courseRepository != null && dept != null) {
+            final Department resolvedDept = dept;
+            String courseCode = "BTECH-" + resolvedDept.getCode().replaceAll("[^A-Za-z0-9]", "");
+            course = courseRepository.findByCode(courseCode)
+                    .or(() -> courseRepository.findByName(courseCode))
+                    .orElseGet(() -> {
+                        Course c = new Course();
+                        c.setCode(courseCode);
+                        c.setName("B.Tech " + resolvedDept.getName());
+                        c.setDepartment(resolvedDept);
+                        return courseRepository.save(c);
+                    });
+        }
+
+        Section created = new Section();
+        created.setSectionName(clean);
+        created.setCourse(course);
+        created.setSemester(semester);
+        created.setYear(yearInt);
+        created.setSectionIdentifier(secIdentifier);
+        created.setStudentCount(60);
+        created = sectionRepository.save(created);
+        sectionByLowerName.put(clean.toLowerCase(Locale.ROOT), created);
+        return created;
+    }
+
+    private TimeSlot ensureTimeSlotForReverseSync(List<TimeSlot> slots, int periodIdx) {
+        for (TimeSlot s : slots) {
+            if (s.getSlotNumber() != null && s.getSlotNumber() == periodIdx) {
+                return s;
+            }
+        }
+        String start = periodIdx == 8 ? "16:10" : String.format("%02d:00", Math.min(20, 8 + periodIdx));
+        String end = periodIdx == 8 ? "17:00" : String.format("%02d:50", Math.min(20, 8 + periodIdx));
+        TimeSlot created = timeSlotRepository.save(new TimeSlot(periodIdx, start, end));
+        slots.add(created);
+        return created;
+    }
+
+    private Subject findOrCreateSubjectForReverseSync(
+            String subText, Department dept, int semester, List<Subject> allSubjects) {
+        String clean = subText.trim();
+        for (Subject s : allSubjects) {
+            if ((s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(clean))
+                    || (s.getSubjectName() != null && s.getSubjectName().equalsIgnoreCase(clean))) {
+                return s;
+            }
+        }
+        String code = clean.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+        if (code.isEmpty()) code = "SUB" + System.currentTimeMillis();
+        if (code.length() > 16) code = code.substring(0, 16);
+        for (Subject s : allSubjects) {
+            if (s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(code)) {
+                return s;
+            }
+        }
+        Department targetDept = dept;
+        if (targetDept == null && departmentRepository != null) {
+            targetDept = departmentRepository.findAll().stream().findFirst().orElseGet(() -> {
+                Department d = new Department();
+                d.setCode("CSE");
+                d.setName("Computer Science and Engineering");
+                return departmentRepository.save(d);
+            });
+        }
+        Subject created = new Subject();
+        created.setSubjectCode(code);
+        created.setSubjectName(clean);
+        created.setDepartment(targetDept);
+        created.setSemester(semester);
+        created.setType(clean.toUpperCase(Locale.ROOT).contains("LAB") ? SubjectType.LAB : SubjectType.THEORY);
+        created = subjectRepository.save(created);
+        allSubjects.add(created);
+        return created;
+    }
+
+    private Classroom matchClassroomForReverseSync(String venueText, List<Classroom> allRooms) {
+        if (venueText == null || venueText.trim().isEmpty()) return null;
+        String q = venueText.trim().toLowerCase(Locale.ROOT);
+        return allRooms.stream()
+                .filter(r -> r.getRoomNumber() != null && r.getRoomNumber().trim().equalsIgnoreCase(q))
+                .findFirst().orElse(null);
+    }
+
+    private Laboratory matchLabForReverseSync(String venueText, List<Laboratory> allLabs) {
+        if (venueText == null || venueText.trim().isEmpty()) return null;
+        String q = venueText.trim().toLowerCase(Locale.ROOT);
+        return allLabs.stream()
+                .filter(l -> l.getLabName() != null && l.getLabName().trim().toLowerCase(Locale.ROOT).contains(q))
+                .findFirst().orElse(null);
     }
 
     public static class FacultyConflictException extends RuntimeException {

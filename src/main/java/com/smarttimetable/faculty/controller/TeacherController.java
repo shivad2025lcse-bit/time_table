@@ -138,26 +138,7 @@ public class TeacherController {
                     if (isFaculty && (existing.getUser() == null || !existing.getUser().getUsername().equals(authentication.getName()))) {
                         throw new RuntimeException("Faculty can only update their own profile");
                     }
-                    if (teacherDetails.getEmployeeId() != null && !teacherDetails.getEmployeeId().isEmpty()) {
-                        existing.setEmployeeId(teacherDetails.getEmployeeId());
-                    }
-                    existing.setFirstName(teacherDetails.getFirstName());
-                    existing.setLastName(teacherDetails.getLastName());
-                    existing.setPersonalEmail(teacherDetails.getPersonalEmail());
-                    existing.setCollegeEmail(teacherDetails.getCollegeEmail());
-                    existing.setPhone1(teacherDetails.getPhone1());
-                    existing.setPhone2(teacherDetails.getPhone2());
-                    existing.setSubjectHandling(teacherDetails.getSubjectHandling());
-                    if (teacherDetails.getDepartment() != null) {
-                        existing.setDepartment(teacherDetails.getDepartment());
-                    }
-                    
-                    // Also update the linked User if it exists (since emails might be mapped there)
-                    if (existing.getUser() != null) {
-                        existing.getUser().setEmail(teacherDetails.getCollegeEmail());
-                    }
-                    
-                    return ResponseEntity.ok(teacherService.saveTeacher(existing));
+                    return ResponseEntity.ok(teacherService.updateTeacherDetails(existing, teacherDetails));
                 })
                 .orElse(ResponseEntity.notFound().build());
     }

@@ -1,9 +1,11 @@
 package com.smarttimetable.advisor.controller;
 
 import com.smarttimetable.advisor.entity.ClassDocument;
+import com.smarttimetable.faculty.entity.Teacher;
 import com.smarttimetable.student.entity.Student;
 import com.smarttimetable.common.entity.User;
 import com.smarttimetable.advisor.repository.ClassDocumentRepository;
+import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.student.repository.StudentRepository;
 import com.smarttimetable.common.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,20 +37,41 @@ public class ClassDocumentController {
     @Autowired
     private StudentRepository studentRepository;
 
+    @Autowired
+    private TeacherRepository teacherRepository;
+
+    private static final String ALL_CLASSES_SECTION = "ALL CLASSES";
+
+    private boolean hasAuthority(Authentication authentication, String role) {
+        return authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> role.equals(a.getAuthority()));
+    }
+
     @PostMapping("/publish")
     @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     public ResponseEntity<?> publishDocument(
             @RequestParam("file") MultipartFile file,
-            @RequestParam("sectionName") String sectionName,
+            @RequestParam(value = "sectionName", required = false, defaultValue = "") String sectionName,
+            @RequestParam(value = "publishAllClasses", required = false, defaultValue = "false") boolean publishAllClasses,
             @RequestParam(value = "title", required = false) String title,
             @RequestParam(value = "note", required = false) String note,
-            @RequestParam(value = "publishedBy", required = false) String publishedBy) {
+            @RequestParam(value = "publishedBy", required = false) String publishedBy,
+            Authentication authentication) {
         try {
             if (file == null || file.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Please select a PDF or image file."));
             }
             String cleanSection = sectionName != null ? sectionName.trim().replaceAll("\\s+", " ") : "";
-            if (cleanSection.isEmpty()) {
+            boolean isBroadcast = publishAllClasses
+                    || ALL_CLASSES_SECTION.equalsIgnoreCase(cleanSection)
+                    || "ALL".equalsIgnoreCase(cleanSection);
+
+            if (isBroadcast) {
+                if (!hasAuthority(authentication, "ROLE_ADMIN")) {
+                    return ResponseEntity.status(403).body(Map.of("error", "Only Admin can publish files to All Classes."));
+                }
+                cleanSection = ALL_CLASSES_SECTION;
+            } else if (cleanSection.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Target class section is required."));
             }
 
@@ -69,6 +92,21 @@ public class ClassDocumentController {
                     ? "application/pdf"
                     : (contentType.startsWith("image/") ? contentType : "image/png");
 
+            String resolvedSender = publishedBy != null ? publishedBy.trim() : "";
+            if (resolvedSender.isEmpty() && authentication != null) {
+                User actorUser = userRepository.findByUsernameIgnoreCase(authentication.getName()).orElse(null);
+                Teacher teacher = actorUser != null ? teacherRepository.findByUserId(actorUser.getId()).orElse(null) : null;
+                if (teacher != null) {
+                    String baseName = (teacher.getDisplayName() != null && !teacher.getDisplayName().isBlank())
+                            ? teacher.getDisplayName().trim() : teacher.getName().trim();
+                    String subj = teacher.getSubjectHandling() != null ? teacher.getSubjectHandling().trim() : "";
+                    resolvedSender = subj.isEmpty() ? baseName : (baseName + " (" + subj + ")");
+                } else {
+                    resolvedSender = authentication.getName();
+                }
+            }
+            if (resolvedSender.isEmpty()) resolvedSender = "Faculty";
+
             ClassDocument doc = new ClassDocument();
             doc.setSectionName(cleanSection);
             doc.setTitle(title != null && !title.trim().isEmpty() ? title.trim() : originalName);
@@ -76,7 +114,7 @@ public class ClassDocumentController {
             doc.setFileName(originalName);
             doc.setContentType(effectiveContentType);
             doc.setFileData(file.getBytes());
-            doc.setPublishedBy(publishedBy != null ? publishedBy.trim() : "Class Advisor");
+            doc.setPublishedBy(resolvedSender);
             doc.setCreatedAt(LocalDateTime.now());
 
             ClassDocument saved = classDocumentRepository.save(doc);
@@ -89,6 +127,7 @@ public class ClassDocumentController {
     @GetMapping
     public ResponseEntity<List<ClassDocument>> listDocuments(
             @RequestParam(value = "section", required = false) String section,
+            @RequestParam(value = "all", required = false, defaultValue = "false") boolean all,
             Authentication authentication) {
         if (authentication == null) {
             return ResponseEntity.status(401).build();
@@ -101,14 +140,15 @@ public class ClassDocumentController {
             if (user == null) return ResponseEntity.ok(Collections.emptyList());
             Student student = studentRepository.findByUserId(user.getId()).orElse(null);
             if (student == null || student.getSection() == null || student.getSection().getSectionName() == null) {
-                return ResponseEntity.ok(Collections.emptyList());
+                return ResponseEntity.ok(classDocumentRepository.findBySectionNameIgnoreCaseOrderByCreatedAtDesc(ALL_CLASSES_SECTION));
             }
             String studentSection = student.getSection().getSectionName().trim().replaceAll("\\s+", " ");
-            return ResponseEntity.ok(classDocumentRepository.findBySectionNameIgnoreCaseOrderByCreatedAtDesc(studentSection));
+            return ResponseEntity.ok(classDocumentRepository.findBySectionNameIgnoreCaseOrSectionNameIgnoreCaseOrderByCreatedAtDesc(
+                    studentSection, ALL_CLASSES_SECTION));
         }
 
-        if (section == null || section.trim().isEmpty()) {
-            return ResponseEntity.ok(Collections.emptyList());
+        if (all || section == null || section.trim().isEmpty() || "ALL".equalsIgnoreCase(section.trim())) {
+            return ResponseEntity.ok(classDocumentRepository.findAllByOrderByCreatedAtDesc());
         }
         String cleanSection = section.trim().replaceAll("\\s+", " ");
         return ResponseEntity.ok(classDocumentRepository.findBySectionNameIgnoreCaseOrderByCreatedAtDesc(cleanSection));
@@ -124,9 +164,8 @@ public class ClassDocumentController {
             return ResponseEntity.notFound().build();
         }
 
-        boolean isStudent = authentication.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"));
-        if (isStudent) {
+        boolean isStudent = hasAuthority(authentication, "ROLE_STUDENT");
+        if (isStudent && !ALL_CLASSES_SECTION.equalsIgnoreCase(doc.getSectionName())) {
             User user = userRepository.findByUsername(authentication.getName()).orElse(null);
             Student student = (user != null) ? studentRepository.findByUserId(user.getId()).orElse(null) : null;
             String studentSec = (student != null && student.getSection() != null && student.getSection().getSectionName() != null)
@@ -145,11 +184,35 @@ public class ClassDocumentController {
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
-    public ResponseEntity<?> deleteDocument(@PathVariable Long id) {
-        if (!classDocumentRepository.existsById(id)) {
+    public ResponseEntity<?> deleteDocument(@PathVariable Long id, Authentication authentication) {
+        ClassDocument doc = classDocumentRepository.findById(id).orElse(null);
+        if (doc == null) {
             return ResponseEntity.notFound().build();
+        }
+        if (ALL_CLASSES_SECTION.equalsIgnoreCase(doc.getSectionName()) && !hasAuthority(authentication, "ROLE_ADMIN")) {
+            return ResponseEntity.status(403).body(Map.of("error", "Only Admin can delete All Classes files."));
         }
         classDocumentRepository.deleteById(id);
         return ResponseEntity.ok(Map.of("deleted", true));
+    }
+
+    @DeleteMapping("/section")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
+    public ResponseEntity<?> deleteDocumentsBySection(
+            @RequestParam("sectionName") String sectionName,
+            Authentication authentication) {
+        String clean = sectionName != null ? sectionName.trim().replaceAll("\\s+", " ") : "";
+        if (clean.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "sectionName is required."));
+        }
+        if (ALL_CLASSES_SECTION.equalsIgnoreCase(clean) && !hasAuthority(authentication, "ROLE_ADMIN")) {
+            return ResponseEntity.status(403).body(Map.of("error", "Only Admin can delete All Classes files."));
+        }
+        List<ClassDocument> existing = classDocumentRepository.findBySectionNameIgnoreCaseOrderByCreatedAtDesc(clean);
+        int count = existing.size();
+        if (count > 0) {
+            classDocumentRepository.deleteAll(existing);
+        }
+        return ResponseEntity.ok(Map.of("deletedCount", count, "sectionName", clean));
     }
 }

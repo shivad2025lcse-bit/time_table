@@ -2610,7 +2610,7 @@ async function initSubstitutionModal() {
                 tbody.appendChild(tr);
             });
 
-            updateStudentDashboardPeriod();
+            if (typeof window.updateStudentDashboardPeriod === 'function') window.updateStudentDashboardPeriod();
         }
 
         // Student Dashboard Ongoing Period Logic
@@ -4089,6 +4089,9 @@ async function initSubstitutionModal() {
             populateSectionSelects();
             renderAdminResourcesUI();
             _loadReadOnlyEnrolledCatalog();
+            if (typeof window.refreshPublishClassFilesCatalog === 'function') {
+                window.refreshPublishClassFilesCatalog();
+            }
         }
 
         function handleAddSection(e) {
@@ -4396,39 +4399,11 @@ async function initSubstitutionModal() {
                 </table>
             </div>`}
 
-            <div class="p-3 rounded border border-info bg-secondary bg-opacity-10 mt-2">
-                <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
-                    <h6 class="fw-bold text-info mb-0"><i class="fa-solid fa-file-arrow-up me-1"></i> Publish PDF / Image File for <span class="text-warning">${section}</span> Only</h6>
-                    <span class="badge bg-secondary">Visible only to ${section} students</span>
-                </div>
-                <form onsubmit="window.publishClassAdvisorDocument(event)">
-                    <div class="row g-2 align-items-end">
-                        <div class="col-md-3">
-                            <label class="form-label small text-muted mb-1">File Title *</label>
-                            <input type="text" id="caDocTitle" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Updated Sem 4 Circular" required />
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label small text-muted mb-1">Note / Description</label>
-                            <input type="text" id="caDocNote" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="Optional note for class students" />
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label small text-muted mb-1">PDF or Image File *</label>
-                            <input type="file" id="caDocFile" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif" class="form-control form-control-sm bg-dark text-white border-secondary" required />
-                        </div>
-                        <div class="col-md-2 d-grid">
-                            <button type="submit" class="btn btn-sm btn-info text-dark fw-bold">
-                                <i class="fa-solid fa-upload me-1"></i> Publish
-                            </button>
-                        </div>
-                    </div>
-                </form>
-                <div id="caDocAlert" class="alert d-none small py-2 mt-2 mb-0"></div>
-                <div id="caPublishedDocsList" class="mt-3 small text-muted">Loading published files for ${section}...</div>
-            </div>
+            <div id="caPublishWidgetMount" class="mt-2"></div>
         `;
                 window._caCurrentSection = section;
                 window._caCurrentFaculty = faculty;
-                window.loadCaPublishedDocuments?.(section);
+                window.renderPublishClassFilesWidget?.('caPublishWidgetMount', section, faculty, true);
                 window.refreshClassAdvisorQuizBar?.(section);
             } catch (e) {
                 body.innerHTML = '<div class="alert alert-danger">Error loading students from server.</div>';
@@ -5377,6 +5352,126 @@ async function initSubstitutionModal() {
         };
 
 
+        function _getAdminSubjectExportRows() {
+            const builtInDefaults = [
+                { code: 'SE', title: 'Software Engineering', faculty: 'Dr.S.K.Harikarthick', venue: 'SF 04' },
+                { code: 'JAVA', title: 'Java Programming', faculty: 'Mr.M.Karthickraja', venue: 'SF 04' },
+                { code: 'AIML', title: 'Artificial Intelligence & ML', faculty: 'Dr.N.Saranya', venue: 'SF 04' },
+                { code: 'DM', title: 'Discrete Mathematics', faculty: 'Dr.N.Murugavelli', venue: 'SF 04' },
+                { code: 'DAA', title: 'Design & Analysis of Algorithms', faculty: 'Mr.R.Karthick', venue: 'SF 04' },
+                { code: 'DBMS', title: 'Database Management Systems', faculty: 'Ms.E.Saranya', venue: 'SF 04' },
+                { code: 'UHV', title: 'Universal Human Values', faculty: 'Dr.M.P.Sindhu', venue: 'SF 04' },
+                { code: 'COE', title: 'Center of Excellence', faculty: 'Domain Experts', venue: 'COE Lab' },
+                { code: 'SS', title: 'Soft Skills', faculty: 'Placement Team', venue: 'SF 04' },
+                { code: 'ALT', title: 'Advanced Logical Thinking', faculty: 'Placement Team', venue: 'SF 05' },
+                { code: 'LIB', title: 'Library Hour', faculty: '-', venue: 'Library' },
+                { code: 'TWM', title: 'Tutor Ward Meeting', faculty: 'Class Advisor', venue: 'SF 04' },
+                { code: 'AIML LAB', title: 'AIML Laboratory', faculty: 'Dr.N.Saranya / Dr.M.Praveen', venue: 'Intel AI Lab' },
+                { code: 'JAVA LAB', title: 'Java Programming Laboratory', faculty: 'Mr.M.Karthickraja / Mr.B.Saravanan', venue: 'Full Stack Lab' },
+                { code: 'SE LAB', title: 'Software Engineering Laboratory', faculty: 'Dr.S.K.Harikarthick / Mr.P.Arunprakash', venue: 'Intel AI Lab' },
+                { code: 'DAA LAB', title: 'Design & Analysis Lab', faculty: 'Mr.R.Karthick / Ms.Rajeswari', venue: 'Full Stack Lab' },
+                { code: 'DBMS LAB', title: 'Database Management Lab', faculty: 'Ms.E.Saranya / Dr.K.Suresh kumar', venue: 'Cloud & DevOps Lab' }
+            ];
+            let overrides = {};
+            let hidden = [];
+            try {
+                overrides = JSON.parse(localStorage.getItem('sece_builtin_subject_overrides') || '{}');
+                hidden = JSON.parse(localStorage.getItem('sece_hidden_builtin_subjects') || '[]');
+            } catch (e) { }
+
+            const byCode = new Map();
+            const upsertMap = (item) => {
+                const code = String(item.code || '').trim().toUpperCase();
+                if (!code) return;
+                byCode.set(code, {
+                    'Subject Code': code,
+                    'Subject Name': String(item.title || '').trim(),
+                    'Faculty Incharge': String(item.faculty || '').trim(),
+                    'Venue': String(item.venue || '').trim()
+                });
+            };
+
+            builtInDefaults.filter(s => !hidden.includes(s.code)).forEach(s => {
+                const ov = overrides[s.code] || {};
+                upsertMap({
+                    code: ov.code || s.code,
+                    title: ov.title || s.title,
+                    faculty: ov.faculty || s.faculty,
+                    venue: ov.venue || s.venue
+                });
+            });
+            (Array.isArray(courseReferenceList) ? courseReferenceList : []).forEach(c => {
+                const code = String(c.short || (c.code || '').split(' ')[0] || '').trim().toUpperCase();
+                if (!code || hidden.includes(code)) return;
+                if (!byCode.has(code)) {
+                    const ov = overrides[code] || {};
+                    upsertMap({
+                        code: ov.code || code,
+                        title: ov.title || c.code || code,
+                        faculty: ov.faculty || c.faculty || '',
+                        venue: ov.venue || c.venue || ''
+                    });
+                }
+            });
+            (Array.isArray(adminResources.subjects) ? adminResources.subjects : []).forEach(s => {
+                upsertMap({
+                    code: s.code || s.short,
+                    title: s.title,
+                    faculty: s.faculty,
+                    venue: s.venue
+                });
+            });
+            return byCode;
+        }
+
+        async function downloadAdminSubjectExcel() {
+            try {
+                const headers = ['Subject Code', 'Subject Name', 'Faculty Incharge', 'Venue'];
+                const byCode = _getAdminSubjectExportRows();
+
+                if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
+                    const [customRes, sysRes] = await Promise.all([
+                        apiFetch('/api/operations/custom-subjects').catch(() => null),
+                        apiFetch('/api/subjects').catch(() => null)
+                    ]);
+                    if (sysRes && sysRes.ok) {
+                        const sysList = await sysRes.json().catch(() => []);
+                        (Array.isArray(sysList) ? sysList : []).forEach(s => {
+                            const code = String(s.subjectCode || '').trim().toUpperCase();
+                            if (!code || byCode.has(code)) return;
+                            byCode.set(code, {
+                                'Subject Code': code,
+                                'Subject Name': s.subjectName || code,
+                                'Faculty Incharge': s.assignedTeacher ? (s.assignedTeacher.displayName || `${s.assignedTeacher.firstName || ''} ${s.assignedTeacher.lastName || ''}`.trim()) : '',
+                                'Venue': ''
+                            });
+                        });
+                    }
+                    if (customRes && customRes.ok) {
+                        const dbList = await customRes.json().catch(() => []);
+                        (Array.isArray(dbList) ? dbList : []).forEach(s => {
+                            const code = String(s.subjectCode || s.shortName || '').trim().toUpperCase();
+                            if (!code) return;
+                            byCode.set(code, {
+                                'Subject Code': code,
+                                'Subject Name': String(s.title || '').trim(),
+                                'Faculty Incharge': String(s.faculty || '').trim(),
+                                'Venue': String(s.venue || '').trim()
+                            });
+                        });
+                    }
+                }
+
+                const rows = Array.from(byCode.values());
+                if (typeof window._exportRowsToExcel === 'function') {
+                    window._exportRowsToExcel(headers, rows, 'Subjects', 'subjects_list', 'subject record(s)');
+                }
+            } catch (err) {
+                console.error('Error exporting subjects Excel:', err);
+                alert('Failed to download subjects Excel file: ' + (err.message || err));
+            }
+        }
+
         async function importAdminSubjectExcel(event) {
             if (!adminOnly()) return;
             const file = event.target.files[0];
@@ -5389,12 +5484,8 @@ async function initSubstitutionModal() {
                     return;
                 }
 
-                const existingCodes = new Set([
-                    ...(adminResources.subjects || []).map(s => String(s.code || '').trim().toUpperCase()),
-                    ...(courseReferenceList || []).map(s => String(s.code || '').trim().toUpperCase())
-                ].filter(Boolean));
-
                 let addedCount = 0;
+                let updatedCount = 0;
                 let skippedCount = 0;
                 let dbFailedCount = 0;
                 const hasHeaders = rows.length > 0 && (
@@ -5406,8 +5497,8 @@ async function initSubstitutionModal() {
                     ? rows.map(r => ({
                         code: _pickCol(r, ['Subject Code', 'Code', 'Course Code', 'subjectCode']).toUpperCase(),
                         short: _pickCol(r, ['Short Name', 'Short', 'Abbreviation', 'shortName']).toUpperCase(),
-                        title: _pickCol(r, ['Subject Title', 'Subject Name', 'Title', 'Name', 'subjectName']),
-                        faculty: _pickCol(r, ['Faculty', 'Handling Faculty', 'Teacher', 'faculty']),
+                        title: _pickCol(r, ['Subject Name', 'Subject Title', 'Title', 'Name', 'subjectName']),
+                        faculty: _pickCol(r, ['Faculty Incharge', 'Faculty', 'Handling Faculty', 'Teacher', 'faculty']),
                         venue: _pickCol(r, ['Venue', 'Room', 'Classroom', 'venue']),
                         category: _pickCol(r, ['Category', 'Type', 'category'])
                     }))
@@ -5420,22 +5511,49 @@ async function initSubstitutionModal() {
                         category: String(row[4] || '').trim()
                     }));
 
+                const builtInCodes = new Set([
+                    'SE', 'JAVA', 'AIML', 'DM', 'DAA', 'DBMS', 'UHV', 'COE', 'SS', 'ALT', 'LIB', 'TWM',
+                    'AIML LAB', 'JAVA LAB', 'SE LAB', 'DAA LAB', 'DBMS LAB',
+                    ...(Array.isArray(courseReferenceList) ? courseReferenceList.map(c => String(c.short || c.code || '').trim().toUpperCase()) : [])
+                ]);
+                let builtInOverrides = {};
+                let hiddenBuiltIns = [];
+                try {
+                    builtInOverrides = JSON.parse(localStorage.getItem('sece_builtin_subject_overrides') || '{}');
+                    hiddenBuiltIns = JSON.parse(localStorage.getItem('sece_hidden_builtin_subjects') || '[]');
+                } catch (e) { }
+
                 for (const item of workList) {
                     const code = item.code;
                     const title = item.title;
                     if (!code || !title) { skippedCount++; continue; }
-                    if (existingCodes.has(code)) { skippedCount++; continue; }
 
                     const short = item.short || code;
-                    const isLab = /lab/i.test(item.category || '') || /lab/i.test(title);
+                    const isLab = /lab/i.test(item.category || '') || /lab/i.test(title) || /\blab\b/i.test(code);
                     const category = item.category && item.category.startsWith('cat-')
                         ? item.category
                         : (isLab ? 'cat-lab' : 'cat-theory');
                     const subjObj = { short, code, title, faculty: item.faculty, category, venue: item.venue };
 
-                    adminResources.subjects.push(subjObj);
-                    existingCodes.add(code);
-                    addedCount++;
+                    const customIdx = (adminResources.subjects || []).findIndex(s =>
+                        String(s.code || '').trim().toUpperCase() === code || String(s.short || '').trim().toUpperCase() === code
+                    );
+                    if (customIdx >= 0) {
+                        adminResources.subjects[customIdx] = subjObj;
+                        updatedCount++;
+                    } else if (builtInCodes.has(code)) {
+                        builtInOverrides[code] = { code, title, faculty: item.faculty || '-', venue: item.venue || '-' };
+                        hiddenBuiltIns = hiddenBuiltIns.filter(h => String(h).toUpperCase() !== code);
+                        const refItem = (courseReferenceList || []).find(c => String(c.short || c.code || '').trim().toUpperCase() === code);
+                        if (refItem) {
+                            refItem.faculty = item.faculty || refItem.faculty;
+                            refItem.venue = item.venue || refItem.venue;
+                        }
+                        updatedCount++;
+                    } else {
+                        adminResources.subjects.push(subjObj);
+                        addedCount++;
+                    }
 
                     if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
                         try {
@@ -5466,7 +5584,12 @@ async function initSubstitutionModal() {
                     }
                 }
 
-                if (addedCount > 0) {
+                try {
+                    localStorage.setItem('sece_builtin_subject_overrides', JSON.stringify(builtInOverrides));
+                    localStorage.setItem('sece_hidden_builtin_subjects', JSON.stringify(hiddenBuiltIns));
+                } catch (e) { }
+
+                if (addedCount > 0 || updatedCount > 0) {
                     saveAdminResources();
                     mergeCustomSubjectsIntoCourseList();
                     renderAdminResourcesUI();
@@ -5475,10 +5598,10 @@ async function initSubstitutionModal() {
                     if (typeof window.invalidateTtSuggestionCatalog === 'function') {
                         window.invalidateTtSuggestionCatalog(true);
                     }
-                    const note = dbFailedCount > 0 ? ` (${dbFailedCount} failed DB sync)` : ' & saved to database';
-                    showToast('Import Successful', `Imported ${addedCount} subject(s)${note}${skippedCount ? `, ${skippedCount} skipped` : ''}.`);
+                    const note = dbFailedCount > 0 ? ` (${dbFailedCount} failed DB sync)` : ' & updated in database';
+                    showToast('Import Successful', `Added ${addedCount}, updated ${updatedCount} subject(s)${note}${skippedCount ? `, ${skippedCount} skipped` : ''}.`);
                 } else {
-                    alert('No new subjects were imported. Ensure Subject Code and Subject Title/Name columns are populated and unique.');
+                    alert('No valid subjects were found. Ensure Subject Code and Subject Name columns are populated.');
                 }
             } catch (error) {
                 console.error('Error parsing Excel:', error);
@@ -5561,6 +5684,55 @@ async function initSubstitutionModal() {
             showToast('Venue Added', `${venueName} is now available in Edit Period.`);
         }
 
+        async function downloadAdminVenueExcel() {
+            try {
+                const headers = ['Venue Name', 'Type', 'Block', 'Capacity'];
+                const byName = new Map();
+                const putVenue = (name, type, block, capacity) => {
+                    const clean = String(name || '').trim();
+                    if (!clean || clean === '-' || clean === 'TBD') return;
+                    byName.set(clean.toLowerCase(), {
+                        'Venue Name': clean,
+                        'Type': String(type || 'Classroom').trim(),
+                        'Block': String(block || '').trim(),
+                        'Capacity': String(capacity ?? '').trim()
+                    });
+                };
+
+                const { customList, builtInList } = _getAdminEnrolledVenuesList();
+                builtInList.forEach(v => putVenue(v.name, v.type === 'Built-in' ? 'Classroom' : v.type, v.block, v.capacity));
+                customList.forEach(v => putVenue(v.name, v.type, v.block, v.capacity));
+
+                if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
+                    const [roomRes, labRes, customRes] = await Promise.all([
+                        apiFetch('/api/classrooms').catch(() => null),
+                        apiFetch('/api/laboratories').catch(() => null),
+                        apiFetch('/api/operations/custom-venues').catch(() => null)
+                    ]);
+                    if (roomRes && roomRes.ok) {
+                        const rooms = await roomRes.json().catch(() => []);
+                        (Array.isArray(rooms) ? rooms : []).forEach(r => putVenue(r.roomNumber, 'Classroom', r.building || r.block || '', r.capacity || ''));
+                    }
+                    if (labRes && labRes.ok) {
+                        const labs = await labRes.json().catch(() => []);
+                        (Array.isArray(labs) ? labs : []).forEach(l => putVenue(l.labName, 'Lab', l.building || l.block || '', l.capacity || ''));
+                    }
+                    if (customRes && customRes.ok) {
+                        const cvs = await customRes.json().catch(() => []);
+                        (Array.isArray(cvs) ? cvs : []).forEach(v => putVenue(v.name, v.venueType || 'Classroom', v.block || '', v.capacity || ''));
+                    }
+                }
+
+                const rows = Array.from(byName.values());
+                if (typeof window._exportRowsToExcel === 'function') {
+                    window._exportRowsToExcel(headers, rows, 'Venues', 'venues_list', 'venue record(s)');
+                }
+            } catch (err) {
+                console.error('Error exporting venues Excel:', err);
+                alert('Failed to download venues Excel file: ' + (err.message || err));
+            }
+        }
+
         async function importAdminVenueExcel(event) {
             if (!adminOnly()) return;
             const file = event.target.files[0];
@@ -5573,9 +5745,18 @@ async function initSubstitutionModal() {
                     return;
                 }
 
-                const existingVenues = new Set(
-                    (adminResources.venues || []).map(v => String(typeof v === 'string' ? v : (v.name || '')).trim().toLowerCase()).filter(Boolean)
-                );
+                const builtInVenueSet = new Set([
+                    'sf 04', 'sf 05', 'library', 'intel ai lab', 'full stack lab', 'cloud & devops lab', 'coe lab', '1cloudhub'
+                ]);
+                courseReferenceList.forEach(c => { if (c.venue && c.venue !== '-' && c.venue !== 'TBD') builtInVenueSet.add(c.venue.trim().toLowerCase()); });
+                activeSections.forEach(s => { if (s.classroom && s.classroom !== '-' && s.classroom !== 'TBD') builtInVenueSet.add(s.classroom.trim().toLowerCase()); });
+
+                let builtInVenueOverrides = {};
+                let hiddenBuiltInVenues = [];
+                try {
+                    builtInVenueOverrides = JSON.parse(localStorage.getItem('sece_builtin_venue_overrides') || '{}');
+                    hiddenBuiltInVenues = JSON.parse(localStorage.getItem('sece_hidden_builtin_venues') || '[]');
+                } catch (e) { }
 
                 const hasHeaders = rows.length > 0 && Boolean(
                     _pickCol(rows[0], ['Venue Name', 'Venue', 'Room', 'Room Number', 'Name', 'name'])
@@ -5596,23 +5777,40 @@ async function initSubstitutionModal() {
                     }));
 
                 let addedCount = 0;
+                let updatedCount = 0;
                 let skippedCount = 0;
                 let dbFailedCount = 0;
 
                 for (const item of workList) {
                     const venueName = item.venueName;
                     if (!venueName) { skippedCount++; continue; }
-                    if (existingVenues.has(venueName.toLowerCase())) { skippedCount++; continue; }
+
+                    const lower = venueName.toLowerCase();
+                    const customIdx = (adminResources.venues || []).findIndex(v =>
+                        String(typeof v === 'string' ? v : (v.name || '')).trim().toLowerCase() === lower
+                    );
+                    const existingCustom = customIdx >= 0
+                        ? (typeof adminResources.venues[customIdx] === 'string' ? { name: adminResources.venues[customIdx] } : adminResources.venues[customIdx])
+                        : null;
 
                     const venueObj = {
                         name: venueName,
-                        type: item.type || 'Classroom',
-                        block: item.block || '',
-                        capacity: item.capacity || ''
+                        type: item.type || (existingCustom && existingCustom.type) || (/lab/i.test(venueName) ? 'Lab' : 'Classroom'),
+                        block: item.block !== '' ? item.block : ((existingCustom && existingCustom.block) || ''),
+                        capacity: item.capacity !== '' ? item.capacity : ((existingCustom && existingCustom.capacity) || '')
                     };
-                    adminResources.venues.push(venueObj);
-                    existingVenues.add(venueName.toLowerCase());
-                    addedCount++;
+
+                    if (customIdx >= 0) {
+                        adminResources.venues[customIdx] = venueObj;
+                        updatedCount++;
+                    } else if (builtInVenueSet.has(lower)) {
+                        builtInVenueOverrides[venueName] = venueObj;
+                        hiddenBuiltInVenues = hiddenBuiltInVenues.filter(h => String(h).trim().toLowerCase() !== lower);
+                        updatedCount++;
+                    } else {
+                        adminResources.venues.push(venueObj);
+                        addedCount++;
+                    }
 
                     if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
                         try {
@@ -5632,7 +5830,12 @@ async function initSubstitutionModal() {
                     }
                 }
 
-                if (addedCount > 0) {
+                try {
+                    localStorage.setItem('sece_builtin_venue_overrides', JSON.stringify(builtInVenueOverrides));
+                    localStorage.setItem('sece_hidden_builtin_venues', JSON.stringify(hiddenBuiltInVenues));
+                } catch (e) { }
+
+                if (addedCount > 0 || updatedCount > 0) {
                     saveAdminResources();
                     renderAdminResourcesUI();
                     populateEditVenueSelect();
@@ -5642,10 +5845,10 @@ async function initSubstitutionModal() {
                     if (typeof window.invalidateTtSuggestionCatalog === 'function') {
                         window.invalidateTtSuggestionCatalog(true);
                     }
-                    const note = dbFailedCount > 0 ? ` (${dbFailedCount} failed DB sync)` : ' & saved to database';
-                    showToast('Import Successful', `Imported ${addedCount} venue(s)${note}${skippedCount ? `, ${skippedCount} skipped` : ''}.`);
+                    const note = dbFailedCount > 0 ? ` (${dbFailedCount} failed DB sync)` : ' & updated in database';
+                    showToast('Import Successful', `Added ${addedCount}, updated ${updatedCount} venue(s)${note}${skippedCount ? `, ${skippedCount} skipped` : ''}.`);
                 } else {
-                    alert('No new venues were imported. Ensure venue names are populated and unique.');
+                    alert('No valid venues were found. Ensure Venue Name column is populated.');
                 }
             } catch (error) {
                 console.error('Error parsing Excel:', error);
@@ -6524,6 +6727,9 @@ async function initSubstitutionModal() {
                         }
 
                         renderStudentsRoster();
+                        if (typeof window.refreshPublishClassFilesCatalog === 'function') {
+                            window.refreshPublishClassFilesCatalog();
+                        }
 
                         const list = document.getElementById('manageStudentsList');
                         if (list) {
@@ -7286,10 +7492,12 @@ async function initSubstitutionModal() {
             window.mergeCustomSubjectsIntoCourseList = mergeCustomSubjectsIntoCourseList;
             window.renderAdminResourcesUI = renderAdminResourcesUI;
             window.handleAddSubject = handleAddSubject;
+            window.downloadAdminSubjectExcel = downloadAdminSubjectExcel;
             window.importAdminSubjectExcel = importAdminSubjectExcel;
             window.removeAdminSubject = removeAdminSubject;
             window.handleAdminAddClass = handleAdminAddClass;
             window.handleAddVenue = handleAddVenue;
+            window.downloadAdminVenueExcel = downloadAdminVenueExcel;
             window.importAdminVenueExcel = importAdminVenueExcel;
             window.removeAdminVenue = removeAdminVenue;
             window.populateEditSubjectSelect = populateEditSubjectSelect;
@@ -8355,22 +8563,30 @@ async function initSubstitutionModal() {
 
             let builderTtColumns = [];
 
+            function _isLegacyStaleCollegeSchedule(cols) {
+                return Array.isArray(cols) && cols.some(c =>
+                    (c.key === 'P4' && c.defTime === '12.15 - 01.15') ||
+                    (c.key === 'P6' && c.defTime === '03.30 - 04.20') ||
+                    (c.key === 'P7' && c.defTime === '04.20 - 05.10')
+                );
+            }
+
             function loadBuilderTtColumns() {
                 const parsed = JSON.parse(localStorage.getItem('builder_tt_cols') || 'null');
-                if (parsed && Array.isArray(parsed) && parsed.length > 0) {
+                if (parsed && Array.isArray(parsed) && parsed.length > 0 && !_isLegacyStaleCollegeSchedule(parsed)) {
                     builderTtColumns = parsed;
                 } else {
                     builderTtColumns = [
                         { key: 'P1', label: 'Period 1', isBreak: false, defTime: '08.40 - 09.40' },
                         { key: 'P2', label: 'Period 2', isBreak: false, defTime: '09.40 - 10.40' },
+                        { key: 'TEA', label: 'Tea Break', isBreak: true, defTime: '10.40 - 11.00' },
                         { key: 'P3', label: 'Period 3', isBreak: false, defTime: '11.00 - 12.00' },
-                        { key: 'TEA', label: 'Tea Break', isBreak: true, defTime: '12.00 - 12.15' },
-                        { key: 'P4', label: 'Period 4', isBreak: false, defTime: '12.15 - 01.15' },
-                        { key: 'P5', label: 'Period 5', isBreak: false, defTime: '01.15 - 02.00' },
-                        { key: 'LUNCH', label: 'Lunch Break', isBreak: true, defTime: '02.00 - 02.40' },
-                        { key: 'ACT', label: 'Activity', isBreak: false, defTime: '02.40 - 03.30' },
-                        { key: 'P6', label: 'Period 6', isBreak: false, defTime: '03.30 - 04.20' },
-                        { key: 'P7', label: 'Period 7', isBreak: false, defTime: '04.20 - 05.10' }
+                        { key: 'P4', label: 'Period 4', isBreak: false, defTime: '12.00 - 01.00' },
+                        { key: 'LUNCH', label: 'Lunch Break', isBreak: true, defTime: '01.00 - 01.40' },
+                        { key: 'P5', label: 'Period 5', isBreak: false, defTime: '01.40 - 02.30' },
+                        { key: 'ACT', label: 'Activity', isBreak: false, defTime: 'Activity' },
+                        { key: 'P6', label: 'Period 6', isBreak: false, defTime: '02.30 - 03.20' },
+                        { key: 'P7', label: 'Period 7', isBreak: false, defTime: '03.20 - 04.10' }
                     ];
                 }
             }
@@ -8992,20 +9208,20 @@ async function initSubstitutionModal() {
                     }
                 }
 
-                if (parsed && Array.isArray(parsed) && parsed.length > 0) {
+                if (parsed && Array.isArray(parsed) && parsed.length > 0 && !_isLegacyStaleCollegeSchedule(parsed)) {
                     facultyTtColumns = parsed;
                 } else {
                     facultyTtColumns = [
                         { key: 'P1', label: 'Period 1', isBreak: false, defTime: '08.40 - 09.40' },
                         { key: 'P2', label: 'Period 2', isBreak: false, defTime: '09.40 - 10.40' },
+                        { key: 'TEA', label: 'Tea Break', isBreak: true, defTime: '10.40 - 11.00' },
                         { key: 'P3', label: 'Period 3', isBreak: false, defTime: '11.00 - 12.00' },
-                        { key: 'TEA', label: 'Tea Break', isBreak: true, defTime: '12.00 - 12.15' },
-                        { key: 'P4', label: 'Period 4', isBreak: false, defTime: '12.15 - 01.15' },
-                        { key: 'P5', label: 'Period 5', isBreak: false, defTime: '01.15 - 02.00' },
-                        { key: 'LUNCH', label: 'Lunch Break', isBreak: true, defTime: '02.00 - 02.40' },
-                        { key: 'ACT', label: 'Activity', isBreak: false, defTime: '02.40 - 03.30' },
-                        { key: 'P6', label: 'Period 6', isBreak: false, defTime: '03.30 - 04.20' },
-                        { key: 'P7', label: 'Period 7', isBreak: false, defTime: '04.20 - 05.10' }
+                        { key: 'P4', label: 'Period 4', isBreak: false, defTime: '12.00 - 01.00' },
+                        { key: 'LUNCH', label: 'Lunch Break', isBreak: true, defTime: '01.00 - 01.40' },
+                        { key: 'P5', label: 'Period 5', isBreak: false, defTime: '01.40 - 02.30' },
+                        { key: 'ACT', label: 'Activity', isBreak: false, defTime: 'Activity' },
+                        { key: 'P6', label: 'Period 6', isBreak: false, defTime: '02.30 - 03.20' },
+                        { key: 'P7', label: 'Period 7', isBreak: false, defTime: '03.20 - 04.10' }
                     ];
                 }
                 if (savedObj && typeof savedObj === 'object') {
@@ -9117,7 +9333,7 @@ async function initSubstitutionModal() {
                         if (col.isBreak && col.key !== 'ACT') {
                             html += `<td class="align-middle text-muted small text-center">${col.label.toUpperCase()}</td>`;
                         } else {
-                            html += `<td><input type="text" id="myTt_${day}_${col.key}" class="form-control form-control-sm bg-dark text-white border-secondary text-center" value="${esc(d[col.key])}" /></td>`;
+                            html += `<td><input type="text" autocomplete="off" id="myTt_${day}_${col.key}" class="form-control form-control-sm bg-dark text-white border-secondary text-center" value="${esc(d[col.key])}" /></td>`;
                         }
                     });
                     html += `</tr>`;
@@ -9176,17 +9392,27 @@ async function initSubstitutionModal() {
                             if (!val.trim()) {
                                 rowHtml += `<td class="text-muted" style="font-size: 0.85rem;">FREE</td>`;
                             } else {
-                                const parts = val.split(',').map(s => s.trim()).filter(Boolean);
-                                if (parts.length >= 3) {
-                                    rowHtml += `<td class="text-info fw-bold" style="font-size: 0.85rem;">${parts[1]}<br/><small class="text-white fw-normal">${parts[0]}</small><br/><small class="text-muted">${parts[2]}</small></td>`;
-                                } else if (parts.length === 2) {
-                                    if (/^(I|II|III|IV)\s+/i.test(parts[0])) {
-                                        rowHtml += `<td class="text-info fw-bold" style="font-size: 0.85rem;">${parts[0]}<br/><small class="text-muted fw-normal">${parts[1]}</small></td>`;
-                                    } else {
-                                        rowHtml += `<td class="text-info fw-bold" style="font-size: 0.85rem;">${parts[1]}<br/><small class="text-white fw-normal">${parts[0]}</small></td>`;
-                                    }
+                                const parsedCell = typeof window._parseFacultyCellTokens === 'function'
+                                    ? window._parseFacultyCellTokens(val)
+                                    : null;
+                                if (parsedCell && (parsedCell.classStr || parsedCell.subject || parsedCell.venue)) {
+                                    const line1 = parsedCell.classStr || parsedCell.subject || '';
+                                    const line2 = parsedCell.classStr ? (parsedCell.subject || '') : '';
+                                    const line3 = parsedCell.venue || '';
+                                    rowHtml += `<td class="text-info fw-bold" style="font-size: 0.85rem;">${line1}${line2 ? `<br/><small class="text-white fw-normal">${line2}</small>` : ''}${line3 ? `<br/><small class="text-muted">${line3}</small>` : ''}</td>`;
                                 } else {
-                                    rowHtml += `<td class="text-info fw-bold" style="font-size: 0.85rem;">${parts[0] || ''}</td>`;
+                                    const parts = val.split(',').map(s => s.trim()).filter(Boolean);
+                                    if (parts.length >= 3) {
+                                        rowHtml += `<td class="text-info fw-bold" style="font-size: 0.85rem;">${parts[1]}<br/><small class="text-white fw-normal">${parts[0]}</small><br/><small class="text-muted">${parts[2]}</small></td>`;
+                                    } else if (parts.length === 2) {
+                                        if (/^(I|II|III|IV)\s+/i.test(parts[0])) {
+                                            rowHtml += `<td class="text-info fw-bold" style="font-size: 0.85rem;">${parts[0]}<br/><small class="text-muted fw-normal">${parts[1]}</small></td>`;
+                                        } else {
+                                            rowHtml += `<td class="text-info fw-bold" style="font-size: 0.85rem;">${parts[1]}<br/><small class="text-white fw-normal">${parts[0]}</small></td>`;
+                                        }
+                                    } else {
+                                        rowHtml += `<td class="text-info fw-bold" style="font-size: 0.85rem;">${parts[0] || ''}</td>`;
+                                    }
                                 }
                             }
                         }
@@ -9197,6 +9423,46 @@ async function initSubstitutionModal() {
 
                 html += `</tbody></table></div>`;
                 container.innerHTML = html;
+            };
+
+            window._persistFacultyTimetableWithSync = async function (uname, jsonStr, storageKey) {
+                if (uname && localStorage.getItem('jwt_token')) {
+                    const res = await apiFetch(`/api/operations/faculty-timetables/${encodeURIComponent(uname)}`, {
+                        method: 'POST',
+                        body: JSON.stringify({ dataJson: jsonStr })
+                    });
+                    const rawText = res ? await res.text().catch(() => '') : '';
+                    let body = {};
+                    try { body = rawText ? JSON.parse(rawText) : {}; } catch (_) { }
+
+                    if (!res || !res.ok) {
+                        const errMsg = body.error || body.message || `Failed to save timetable (HTTP ${res ? res.status : 'ERR'}).`;
+                        return { ok: false, status: res ? res.status : 0, error: errMsg, conflicts: body.conflicts || [] };
+                    }
+
+                    if (storageKey) {
+                        localStorage.setItem(storageKey, body.dataJson || jsonStr);
+                    }
+                    const studentSync = body.studentSync || {};
+                    if ((studentSync.entriesUpdated || 0) > 0 || (studentSync.entriesRemoved || 0) > 0) {
+                        try {
+                            if (Array.isArray(studentSync.affectedSections)) {
+                                studentSync.affectedSections.forEach(sec => {
+                                    if (sec) localStorage.removeItem(`sece_tt_built_${sec}`);
+                                });
+                            }
+                            if (typeof populateSectionSelects === 'function') populateSectionSelects();
+                            if (typeof window.loadTimetableData === 'function') await Promise.resolve(window.loadTimetableData());
+                            if (typeof window.invalidateTtSuggestionCatalog === 'function') window.invalidateTtSuggestionCatalog(true);
+                        } catch (_) { }
+                    }
+                    return { ok: true, syncedToDb: true, data: body };
+                }
+
+                if (storageKey) {
+                    localStorage.setItem(storageKey, jsonStr);
+                }
+                return { ok: true, syncedToDb: false, data: {} };
             };
 
             window.saveMyTimetable = async function () {
@@ -9221,21 +9487,38 @@ async function initSubstitutionModal() {
                 });
 
                 data._columns = facultyTtColumns;
-                const jsonStr = JSON.stringify(data);
-                localStorage.setItem(_getFacultyTTKey(), jsonStr);
 
-                let syncedToDb = false;
-                const uname = String(localStorage.getItem('sece_logged_in_user') || '').toLowerCase();
-                if (uname && localStorage.getItem('jwt_token')) {
-                    try {
-                        const res = await apiFetch(`/api/operations/faculty-timetables/${encodeURIComponent(uname)}`, {
-                            method: 'POST',
-                            body: JSON.stringify({ dataJson: jsonStr })
-                        });
-                        syncedToDb = Boolean(res && res.ok);
-                    } catch (err) {
-                        console.warn('Could not sync faculty timetable to backend:', err);
+                if (typeof window._findInvalidFacultyCells === 'function') {
+                    const invalidCells = window._findInvalidFacultyCells(data, facultyTtColumns);
+                    if (invalidCells.length > 0) {
+                        const first = invalidCells[0];
+                        const warnMsg = `${first.day} ${first.colLabel} ("${first.rawVal}") is missing the Subject name for ${first.classStr || 'that class'}. Please select which subject you handle for that class.`;
+                        if (typeof showToast === 'function') showToast('Subject Required', warnMsg, 'warning');
+                        alert(warnMsg);
+                        const badInput = document.getElementById(`myTt_${first.day}_${first.colKey}`);
+                        if (badInput) badInput.focus();
+                        return false;
                     }
+                }
+                if (typeof window._normalizeFacultyGridBeforeSave === 'function') {
+                    window._normalizeFacultyGridBeforeSave(data, facultyTtColumns, 'myTt');
+                }
+
+                const jsonStr = JSON.stringify(data);
+                const uname = String(localStorage.getItem('sece_logged_in_user') || '').toLowerCase();
+
+                let result = { ok: true, syncedToDb: false, data: {} };
+                try {
+                    result = await window._persistFacultyTimetableWithSync(uname, jsonStr, _getFacultyTTKey());
+                } catch (err) {
+                    result = { ok: false, error: err.message || 'Network error while saving timetable.' };
+                }
+
+                if (!result.ok) {
+                    const title = result.status === 409 ? 'Class Period Conflict' : 'Save Failed';
+                    if (typeof showToast === 'function') showToast(title, result.error, 'danger');
+                    alert(result.error);
+                    return false;
                 }
 
                 if (typeof bootstrap !== 'undefined') {
@@ -9245,9 +9528,16 @@ async function initSubstitutionModal() {
                         if (modal) modal.hide();
                     }
                 }
-                showToast('Success', syncedToDb ? 'Your timetable has been saved to database.' : 'Your timetable has been saved.');
+                const studentSync = (result.data && result.data.studentSync) || {};
+                const affected = Array.isArray(studentSync.affectedSections) ? studentSync.affectedSections : [];
+                const msg = result.syncedToDb
+                    ? (affected.length > 0
+                        ? `Timetable saved to database & synced to Student TT: ${affected.join(', ')}.`
+                        : 'Your timetable has been saved to database.')
+                    : 'Your timetable has been saved.';
+                showToast('Success', msg);
                 if (window.renderFacultyPersonalTT) window.renderFacultyPersonalTT();
-                return syncedToDb;
+                return Boolean(result.syncedToDb);
             };
 
 
@@ -9405,21 +9695,21 @@ async function initSubstitutionModal() {
                 const defaultCols = [
                     { label: '1', key: 'P1', defTime: '08.40 - 09.40' },
                     { label: '2', key: 'P2', defTime: '09.40 - 10.40' },
+                    { label: 'Tea Break', key: 'Tea', isBreak: true, defTime: '10.40 - 11.00' },
                     { label: '3', key: 'P3', defTime: '11.00 - 12.00' },
-                    { label: 'Tea Break', key: 'Tea', isBreak: true, defTime: '12.00 - 12.15' },
-                    { label: '4', key: 'P4', defTime: '12.15 - 01.15' },
-                    { label: '5', key: 'P5', defTime: '01.15 - 02.00' },
-                    { label: 'Lunch Break', key: 'Lunch', isBreak: true, defTime: '02.00 - 02.40' },
-                    { label: 'Activity', key: 'ACT', isBreak: true, defTime: '02.40 - 03.30' },
-                    { label: '6', key: 'P6', defTime: '03.30 - 04.20' },
-                    { label: '7', key: 'P7', defTime: '04.20 - 05.10' }
+                    { label: '4', key: 'P4', defTime: '12.00 - 01.00' },
+                    { label: 'Lunch Break', key: 'Lunch', isBreak: true, defTime: '01.00 - 01.40' },
+                    { label: '5', key: 'P5', defTime: '01.40 - 02.30' },
+                    { label: 'Activity', key: 'ACT', isBreak: true, defTime: 'Activity' },
+                    { label: '6', key: 'P6', defTime: '02.30 - 03.20' },
+                    { label: '7', key: 'P7', defTime: '03.20 - 04.10' }
                 ];
                 let savedCols = null;
                 try {
                     savedCols = JSON.parse(localStorage.getItem('mc_tt_cols_' + sectionKey));
                 } catch (e) { }
 
-                if (savedCols && Array.isArray(savedCols) && savedCols.length > 0) {
+                if (savedCols && Array.isArray(savedCols) && savedCols.length > 0 && !_isLegacyStaleCollegeSchedule(savedCols)) {
                     mcTtColumns = savedCols;
                 } else {
                     mcTtColumns = defaultCols;
@@ -10058,19 +10348,133 @@ async function initSubstitutionModal() {
                 return '';
             }
 
+            window._exportRowsToExcel = function (headers, rows, sheetName, filePrefix, emptyLabel) {
+                if (typeof XLSX !== 'undefined' && XLSX.utils && XLSX.writeFile) {
+                    const ws = rows.length > 0
+                        ? XLSX.utils.json_to_sheet(rows, { header: headers })
+                        : XLSX.utils.aoa_to_sheet([headers]);
+                    ws['!cols'] = headers.map(h => ({ wch: Math.max(h.length + 4, 16) }));
+                    const wb = XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(wb, ws, sheetName || 'Sheet1');
+                    XLSX.writeFile(wb, `${filePrefix}.xlsx`);
+                } else {
+                    const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+                    const csvLines = [
+                        headers.map(escCsv).join(','),
+                        ...rows.map(r => headers.map(h => escCsv(r[h])).join(','))
+                    ];
+                    const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${filePrefix}.csv`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                }
+
+                if (typeof showToast === 'function') {
+                    const label = emptyLabel || 'record(s)';
+                    showToast(
+                        'Excel Downloaded',
+                        rows.length > 0
+                            ? `Downloaded ${rows.length} ${label} to ${filePrefix}.xlsx.`
+                            : `Downloaded template (${filePrefix}.xlsx).`,
+                        'success'
+                    );
+                }
+            };
+
+            window.downloadStudentExcel = async function () {
+                try {
+                    let students = [];
+                    if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
+                        const res = await apiFetch('/api/students');
+                        if (res && res.ok) {
+                            const apiList = await res.json().catch(() => []);
+                            if (Array.isArray(apiList) && apiList.length > 0) students = apiList;
+                        }
+                    }
+                    if (!students.length && Array.isArray(window.studentsRoster) && window.studentsRoster.length > 0) {
+                        students = window.studentsRoster;
+                    }
+
+                    const formatMeta = typeof window.formatStudentRecordForDisplay === 'function'
+                        ? window.formatStudentRecordForDisplay
+                        : (s) => ({
+                            deptDisplay: s.department ? (s.department.code || s.department.name || '') : '',
+                            classDisplay: s.course ? (s.course.code || s.course.name || '') : '',
+                            secDisplay: s.section ? (s.section.sectionName || '') : (s.sec || ''),
+                            semDisplay: s.semester || ''
+                        });
+
+                    const headers = [
+                        'First Name', 'Last Name', 'Register Number',
+                        'Personal Email', 'College Email', 'Mobile Number',
+                        'Parent 1 Mobile', 'Parent 2 Mobile', 'Resident Type',
+                        'Hostel Block', 'Room Number', 'Department',
+                        'Class', 'Section', 'Semester'
+                    ];
+
+                    const rows = students.map(s => {
+                        const meta = formatMeta(s);
+                        const rawName = String(s.firstName || s.name || '').trim();
+                        const nameParts = rawName.split(/\s+/);
+                        const fName = s.firstName || nameParts[0] || '';
+                        const lName = s.lastName || (nameParts.length > 1 ? nameParts.slice(1).join(' ') : '');
+                        const fullSec = s.section && s.section.sectionName ? s.section.sectionName : (s.sec || meta.secDisplay || '');
+                        return {
+                            'First Name': fName,
+                            'Last Name': lName,
+                            'Register Number': s.registerNumber || s.roll || '',
+                            'Personal Email': s.email || s.personalEmail || '',
+                            'College Email': s.collegeEmail || '',
+                            'Mobile Number': s.phone || '',
+                            'Parent 1 Mobile': s.parentPhone1 || '',
+                            'Parent 2 Mobile': s.parentPhone2 || '',
+                            'Resident Type': s.residentType || 'Day Scholar',
+                            'Hostel Block': s.hostelBlock || '',
+                            'Room Number': s.roomNumber || '',
+                            'Department': (meta.deptDisplay && meta.deptDisplay !== '-') ? meta.deptDisplay : '',
+                            'Class': (meta.classDisplay && meta.classDisplay !== '-') ? meta.classDisplay : '',
+                            'Section': (fullSec && fullSec !== '-') ? fullSec : '',
+                            'Semester': (meta.semDisplay && meta.semDisplay !== '-') ? meta.semDisplay : (s.semester || '')
+                        };
+                    });
+
+                    window._exportRowsToExcel(headers, rows, 'Students', 'students_list', 'student record(s)');
+                } catch (err) {
+                    console.error('Error exporting students Excel:', err);
+                    alert('Failed to download student Excel file: ' + (err.message || err));
+                }
+            };
+
             window.importStudentExcel = async function (event) {
                 const file = event.target.files?.[0];
                 if (!file) return;
                 try {
                     const rows = await _readExcelRows(file);
                     if (!rows.length) { alert('The selected file contains no student rows.'); return; }
-                    let added = 0, failed = 0;
+
+                    const existingByReg = new Map();
+                    const existRes = await apiFetch('/api/students').catch(() => null);
+                    if (existRes && existRes.ok) {
+                        const existList = await existRes.json().catch(() => []);
+                        (Array.isArray(existList) ? existList : []).forEach(s => {
+                            const key = String(s.registerNumber || '').trim().toUpperCase();
+                            if (key) existingByReg.set(key, s);
+                        });
+                    }
+
+                    let added = 0, updated = 0, failed = 0;
                     const reasons = [];
                     for (let idx = 0; idx < rows.length; idx++) {
                         const r = rows[idx];
                         const regNo = _pickCol(r, ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'registerNumber']);
-                        const rawName = _pickCol(r, ['First Name', 'firstName', 'Student Name', 'Full Name', 'Name']);
-                        const rawLast = _pickCol(r, ['Last Name', 'lastName']);
+                        const existing = regNo ? existingByReg.get(regNo.trim().toUpperCase()) : null;
+                        const rawName = _pickCol(r, ['First Name', 'firstName', 'Student Name', 'Full Name', 'Name']) || (existing ? existing.firstName : '');
+                        const rawLast = _pickCol(r, ['Last Name', 'lastName']) || (existing ? existing.lastName : '');
                         const { firstName, lastName } = _splitFullName(rawName, rawLast);
                         if (!regNo || !firstName) {
                             failed++;
@@ -10078,17 +10482,23 @@ async function initSubstitutionModal() {
                             continue;
                         }
 
-                        const dept = _pickCol(r, ['Department', 'Dept', 'Branch', 'department']) || 'CSE';
-                        const course = _pickCol(r, ['Course', 'Class', 'Program', 'Degree', 'course']) || ('BTECH-' + dept.toUpperCase());
-                        const rawSec = _pickCol(r, ['Section', 'Sec', 'Class Section', 'section']) || 'A';
-                        const sem = parseInt(_pickCol(r, ['Semester', 'Sem', 'semester']) || '3', 10) || 3;
+                        const dept = _pickCol(r, ['Department', 'Dept', 'Branch', 'department'])
+                            || (existing && existing.department ? (existing.department.code || existing.department.name) : '') || 'CSE';
+                        const course = _pickCol(r, ['Course', 'Class', 'Program', 'Degree', 'course'])
+                            || (existing && existing.course ? (existing.course.code || existing.course.name) : '') || ('BTECH-' + dept.toUpperCase());
+                        const rawSec = _pickCol(r, ['Section', 'Sec', 'Class Section', 'section'])
+                            || (existing && existing.section ? existing.section.sectionName : '') || 'A';
+                        const semRaw = _pickCol(r, ['Semester', 'Sem', 'semester']);
+                        const sem = parseInt(semRaw || (existing && existing.semester ? String(existing.semester) : '3'), 10) || 3;
                         const canonicalSec = typeof buildCanonicalStudentSection === 'function'
                             ? buildCanonicalStudentSection(course, dept, rawSec, sem)
                             : rawSec;
 
                         const safeRegSlug = regNo.toLowerCase().replace(/[^a-z0-9._-]/g, '');
-                        const email = _pickCol(r, ['Personal Email', 'Email', 'Mail', 'email']) || `${safeRegSlug}@example.com`;
-                        const collegeEmail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'collegeEmail']) || `${safeRegSlug}@sece.ac.in`;
+                        const email = _pickCol(r, ['Personal Email', 'Email', 'Mail', 'email'])
+                            || (existing ? existing.email : '') || `${safeRegSlug}@example.com`;
+                        const collegeEmail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'collegeEmail'])
+                            || (existing ? existing.collegeEmail : '') || `${safeRegSlug}@sece.ac.in`;
 
                         const payload = {
                             firstName,
@@ -10096,10 +10506,13 @@ async function initSubstitutionModal() {
                             registerNumber: regNo,
                             email,
                             collegeEmail,
-                            phone: _pickCol(r, ['Mobile Number', 'Mobile', 'Phone', 'Phone No', 'phone']) || '9999999999',
-                            parentPhone1: _pickCol(r, ['Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Parent Phone', 'parentPhone1']) || '9999999999',
+                            phone: _pickCol(r, ['Mobile Number', 'Mobile', 'Phone', 'Phone No', 'phone'])
+                                || (existing ? existing.phone : '') || '9999999999',
+                            parentPhone1: _pickCol(r, ['Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Parent Phone', 'parentPhone1'])
+                                || (existing ? existing.parentPhone1 : '') || '9999999999',
                             parentPhone2: _pickCol(r, ['Parent 2 Mobile', 'Parent Phone 2', 'Parent Mobile 2', 'parentPhone2']) || null,
-                            residentType: _pickCol(r, ['Resident Type', 'Hostel/Day Scholar', 'residentType']) || 'Day Scholar',
+                            residentType: _pickCol(r, ['Resident Type', 'Hostel/Day Scholar', 'residentType'])
+                                || (existing ? existing.residentType : '') || 'Day Scholar',
                             hostelBlock: _pickCol(r, ['Hostel Block', 'hostelBlock']) || null,
                             roomNumber: _pickCol(r, ['Room Number', 'Room No', 'roomNumber']) || null,
                             semester: sem,
@@ -10107,9 +10520,14 @@ async function initSubstitutionModal() {
                             course: { name: course },
                             section: { sectionName: canonicalSec }
                         };
-                        const res = await apiFetch('/api/students', { method: 'POST', body: JSON.stringify(payload) });
+                        const res = existing && existing.id
+                            ? await apiFetch(`/api/students/${existing.id}`, { method: 'PUT', body: JSON.stringify(payload) })
+                            : await apiFetch('/api/students', { method: 'POST', body: JSON.stringify(payload) });
                         if (res && res.ok) {
-                            added++;
+                            const savedStudent = await res.json().catch(() => null);
+                            if (savedStudent) existingByReg.set(regNo.trim().toUpperCase(), savedStudent);
+                            if (existing && existing.id) updated++;
+                            else added++;
                         } else {
                             failed++;
                             let msg = res ? `HTTP ${res.status}` : 'Network error';
@@ -10127,16 +10545,63 @@ async function initSubstitutionModal() {
                     if (typeof populateSectionSelects === 'function') await populateSectionSelects();
                     if (typeof window.loadAdvisorStudentSectionDetails === 'function') window.loadAdvisorStudentSectionDetails();
 
-                    const summary = `Imported ${added} student(s)${failed ? `, ${failed} skipped` : ''}.`;
-                    showToast('Student Import Complete', summary, added > 0 ? 'success' : 'warning');
+                    const totalOk = added + updated;
+                    const summary = `Added ${added}, updated ${updated} student(s) in database${failed ? `, ${failed} skipped` : ''}.`;
+                    showToast('Student Import Complete', summary, totalOk > 0 ? 'success' : 'warning');
                     if (failed && reasons.length) {
                         console.warn('Student Excel import skipped rows:', reasons);
-                        if (added === 0) alert(`${summary}\n\n${reasons.slice(0, 5).join('\n')}`);
+                        if (totalOk === 0) alert(`${summary}\n\n${reasons.slice(0, 5).join('\n')}`);
                     }
                 } catch (err) {
                     alert('Error importing students: ' + err.message);
                 } finally {
                     event.target.value = '';
+                }
+            };
+
+            window.downloadFacultyExcel = async function () {
+                try {
+                    let teachers = [];
+                    if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
+                        const res = await apiFetch('/api/teachers');
+                        if (res && res.ok) {
+                            const apiList = await res.json().catch(() => []);
+                            if (Array.isArray(apiList) && apiList.length > 0) teachers = apiList;
+                        }
+                    }
+                    if (!teachers.length && Array.isArray(window.staffDirectory) && window.staffDirectory.length > 0) {
+                        teachers = window.staffDirectory;
+                    }
+
+                    const headers = [
+                        'Employee ID', 'First Name', 'Last Name',
+                        'Personal Email', 'College Email', 'Mobile Number 1',
+                        'Mobile Number 2', 'Department', 'Subject Handling'
+                    ];
+
+                    const rows = teachers.map(t => {
+                        const rawName = String(t.firstName || t.name || t.displayName || '').trim();
+                        const nameParts = rawName.split(/\s+/);
+                        const fName = t.firstName || nameParts[0] || '';
+                        const lName = t.lastName || (nameParts.length > 1 ? nameParts.slice(1).join(' ') : '');
+                        const dept = t.department ? (t.department.code || t.department.name || '') : (t.dept || '');
+                        return {
+                            'Employee ID': t.employeeId || '',
+                            'First Name': fName,
+                            'Last Name': lName,
+                            'Personal Email': t.personalEmail || t.email || '',
+                            'College Email': t.collegeEmail || '',
+                            'Mobile Number 1': t.phone1 || t.phone || '',
+                            'Mobile Number 2': t.phone2 || '',
+                            'Department': dept,
+                            'Subject Handling': t.subjectHandling || t.subject || ''
+                        };
+                    });
+
+                    window._exportRowsToExcel(headers, rows, 'Faculty', 'faculty_list', 'faculty record(s)');
+                } catch (err) {
+                    console.error('Error exporting faculty Excel:', err);
+                    alert('Failed to download faculty Excel file: ' + (err.message || err));
                 }
             };
 
@@ -10147,24 +10612,64 @@ async function initSubstitutionModal() {
                 try {
                     const rows = await _readExcelRows(file);
                     if (!rows.length) { alert('The selected file contains no faculty rows.'); return; }
-                    let added = 0, failed = 0;
+
+                    const byEmpId = new Map();
+                    const byCollegeEmail = new Map();
+                    const byPersonalEmail = new Map();
+                    const byName = new Map();
+                    const indexTeacher = (t) => {
+                        if (!t) return;
+                        const emp = String(t.employeeId || '').trim().toUpperCase();
+                        const cEmail = String(t.collegeEmail || '').trim().toLowerCase();
+                        const pEmail = String(t.personalEmail || '').trim().toLowerCase();
+                        const fullName = `${t.firstName || ''} ${t.lastName || ''}`.trim().toLowerCase();
+                        if (emp) byEmpId.set(emp, t);
+                        if (cEmail) byCollegeEmail.set(cEmail, t);
+                        if (pEmail) byPersonalEmail.set(pEmail, t);
+                        if (fullName) byName.set(fullName, t);
+                    };
+
+                    const existRes = await apiFetch('/api/teachers').catch(() => null);
+                    if (existRes && existRes.ok) {
+                        const existList = await existRes.json().catch(() => []);
+                        (Array.isArray(existList) ? existList : []).forEach(indexTeacher);
+                    }
+
+                    let added = 0, updated = 0, failed = 0;
                     const reasons = [];
                     for (let idx = 0; idx < rows.length; idx++) {
                         const r = rows[idx];
+                        const rawEmpId = _pickCol(r, ['Employee ID', 'Faculty ID', 'Emp ID', 'ID', 'employeeId']);
+                        const rawCollegeEmail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'collegeEmail']);
+                        const rawPersonalEmail = _pickCol(r, ['Personal Email', 'Email', 'Mail', 'personalEmail']);
                         const rawName = _pickCol(r, ['First Name', 'firstName', 'Faculty Name', 'Full Name', 'Name']);
                         const rawLast = _pickCol(r, ['Last Name', 'lastName']);
-                        const { firstName, lastName } = _splitFullName(rawName, rawLast);
+
+                        let existing = rawEmpId ? byEmpId.get(rawEmpId.trim().toUpperCase()) : null;
+                        if (!existing && rawCollegeEmail) existing = byCollegeEmail.get(rawCollegeEmail.trim().toLowerCase());
+                        if (!existing && rawPersonalEmail) existing = byPersonalEmail.get(rawPersonalEmail.trim().toLowerCase());
+                        if (!existing && !rawEmpId && rawName) {
+                            const provisional = _splitFullName(rawName, rawLast);
+                            const fullKey = `${provisional.firstName} ${provisional.lastName}`.trim().toLowerCase();
+                            existing = byName.get(fullKey);
+                        }
+
+                        const { firstName, lastName } = _splitFullName(
+                            rawName || (existing ? existing.firstName : ''),
+                            rawLast || (existing ? existing.lastName : '')
+                        );
                         if (!firstName) {
                             failed++;
                             reasons.push(`Row ${idx + 2}: missing Faculty Name`);
                             continue;
                         }
 
-                        const dept = _pickCol(r, ['Department', 'Dept', 'Branch', 'department']) || 'CSE';
+                        const dept = _pickCol(r, ['Department', 'Dept', 'Branch', 'department'])
+                            || (existing && existing.department ? (existing.department.code || existing.department.name) : '') || 'CSE';
                         const safeSlug = firstName.toLowerCase().replace(/[^a-z0-9]/g, '') || ('fac' + idx);
-                        const personalEmail = _pickCol(r, ['Personal Email', 'Email', 'Mail', 'personalEmail']) || `${safeSlug}@example.com`;
-                        const collegeEmail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'collegeEmail']) || `${safeSlug}@sece.ac.in`;
-                        const employeeId = _pickCol(r, ['Employee ID', 'Faculty ID', 'Emp ID', 'ID', 'employeeId']) || ('EMP' + Date.now().toString().slice(-5) + idx);
+                        const personalEmail = rawPersonalEmail || (existing ? existing.personalEmail : '') || `${safeSlug}@example.com`;
+                        const collegeEmail = rawCollegeEmail || (existing ? existing.collegeEmail : '') || `${safeSlug}@sece.ac.in`;
+                        const employeeId = rawEmpId || (existing ? existing.employeeId : '') || ('EMP' + Date.now().toString().slice(-5) + idx);
 
                         const payload = {
                             employeeId,
@@ -10172,14 +10677,21 @@ async function initSubstitutionModal() {
                             lastName,
                             personalEmail,
                             collegeEmail,
-                            phone1: _pickCol(r, ['Mobile Number 1', 'Mobile 1', 'Mobile Number', 'Phone', 'phone1']) || '9999999999',
+                            phone1: _pickCol(r, ['Mobile Number 1', 'Mobile 1', 'Mobile Number', 'Phone', 'phone1'])
+                                || (existing ? existing.phone1 : '') || '9999999999',
                             phone2: _pickCol(r, ['Mobile Number 2', 'Mobile 2', 'phone2']) || '',
-                            subjectHandling: _pickCol(r, ['Subject Handling', 'Subject', 'Subjects', 'subjectHandling']) || 'General',
+                            subjectHandling: _pickCol(r, ['Subject Handling', 'Subject', 'Subjects', 'subjectHandling'])
+                                || (existing ? existing.subjectHandling : '') || 'General',
                             department: { code: dept.toUpperCase(), name: dept }
                         };
-                        const res = await apiFetch('/api/teachers', { method: 'POST', body: JSON.stringify(payload) });
+                        const res = existing && existing.id
+                            ? await apiFetch(`/api/teachers/${existing.id}`, { method: 'PUT', body: JSON.stringify(payload) })
+                            : await apiFetch('/api/teachers', { method: 'POST', body: JSON.stringify(payload) });
                         if (res && res.ok) {
-                            added++;
+                            const savedTeacher = await res.json().catch(() => null);
+                            if (savedTeacher) indexTeacher(savedTeacher);
+                            if (existing && existing.id) updated++;
+                            else added++;
                         } else {
                             failed++;
                             let msg = res ? `HTTP ${res.status}` : 'Network error';
@@ -10198,19 +10710,77 @@ async function initSubstitutionModal() {
                     if (window.renderManageClassAdvisors) window.renderManageClassAdvisors();
                     if (typeof window.invalidateTtSuggestionCatalog === 'function') window.invalidateTtSuggestionCatalog(true);
 
-                    const summary = `Imported ${added} faculty member(s)${failed ? `, ${failed} skipped` : ''}.`;
+                    const totalOk = added + updated;
+                    const summary = `Added ${added}, updated ${updated} faculty member(s) in database${failed ? `, ${failed} skipped` : ''}.`;
                     if (alertEl) {
-                        alertEl.innerHTML = `<div class="alert ${added > 0 ? 'alert-success' : 'alert-warning'} py-2 px-3 small mb-2">${escapeHtml(summary)}</div>`;
+                        alertEl.classList.remove('d-none');
+                        alertEl.innerHTML = `<div class="alert ${totalOk > 0 ? 'alert-success' : 'alert-warning'} py-2 px-3 small mb-2">${escapeHtml(summary)}</div>`;
                     }
-                    showToast('Faculty Import Complete', summary, added > 0 ? 'success' : 'warning');
+                    showToast('Faculty Import Complete', summary, totalOk > 0 ? 'success' : 'warning');
                     if (failed && reasons.length) {
                         console.warn('Faculty Excel import skipped rows:', reasons);
-                        if (added === 0) alert(`${summary}\n\n${reasons.slice(0, 5).join('\n')}`);
+                        if (totalOk === 0) alert(`${summary}\n\n${reasons.slice(0, 5).join('\n')}`);
                     }
                 } catch (err) {
                     alert('Error importing faculty: ' + err.message);
                 } finally {
                     event.target.value = '';
+                }
+            };
+
+            window.downloadTimetableExcel = function () {
+                try {
+                    loadBuilderTtColumns();
+                    const section = window.currentTimetableSection || (typeof currentSection !== 'undefined' ? currentSection : 'timetable');
+                    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                    const activeCols = builderTtColumns.filter(c => !c.isBreak || c.key === 'ACT');
+                    const headers = ['Day', ...activeCols.map(c => c.label || c.key)];
+
+                    const rows = days.map(day => {
+                        const row = { 'Day': day };
+                        activeCols.forEach(col => {
+                            const hLabel = col.label || col.key;
+                            const input = document.getElementById(`ttb_${day}_${col.key}`);
+                            row[hLabel] = input ? String(input.value || '').trim() : '';
+                        });
+                        return row;
+                    });
+
+                    const safePrefix = `${String(section).trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'section'}_timetable`;
+                    window._exportRowsToExcel(headers, rows, 'Timetable', safePrefix, 'timetable day row(s)');
+                } catch (err) {
+                    console.error('Error exporting builder timetable Excel:', err);
+                    alert('Failed to download timetable Excel file: ' + (err.message || err));
+                }
+            };
+
+            window.downloadFacultyTimetableExcel = function () {
+                try {
+                    let saved = {};
+                    try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch (e) { }
+                    loadFacultyTtColumns(saved);
+
+                    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                    const activeCols = facultyTtColumns.filter(c => !c.isBreak || c.key === 'ACT');
+                    const headers = ['Day', ...activeCols.map(c => c.label || c.key)];
+
+                    const rows = days.map(day => {
+                        const row = { 'Day': day };
+                        const daySaved = (saved && saved[day]) || {};
+                        activeCols.forEach(col => {
+                            const hLabel = col.label || col.key;
+                            const input = document.getElementById(`myTt_${day}_${col.key}`);
+                            const rawVal = input ? input.value : (daySaved[col.key] || '');
+                            row[hLabel] = String(rawVal || '').trim();
+                        });
+                        return row;
+                    });
+
+                    const uname = String(_getFacultyTTKey() || 'faculty').replace(/^sece_faculty_tt_/, '').replace(/[^a-zA-Z0-9_-]+/g, '_') || 'faculty';
+                    window._exportRowsToExcel(headers, rows, 'Faculty Timetable', `${uname}_faculty_timetable`, 'faculty timetable row(s)');
+                } catch (err) {
+                    console.error('Error exporting faculty timetable Excel:', err);
+                    alert('Failed to download faculty timetable Excel file: ' + (err.message || err));
                 }
             };
 
@@ -10399,14 +10969,14 @@ async function initSubstitutionModal() {
                 return [
                     { key: 'P1', label: 'Period 1', isBreak: false, defTime: '08.40 - 09.40' },
                     { key: 'P2', label: 'Period 2', isBreak: false, defTime: '09.40 - 10.40' },
+                    { key: 'TEA', label: 'Tea Break', isBreak: true, defTime: '10.40 - 11.00' },
                     { key: 'P3', label: 'Period 3', isBreak: false, defTime: '11.00 - 12.00' },
-                    { key: 'TEA', label: 'Tea Break', isBreak: true, defTime: '12.00 - 12.15' },
-                    { key: 'P4', label: 'Period 4', isBreak: false, defTime: '12.15 - 01.15' },
-                    { key: 'P5', label: 'Period 5', isBreak: false, defTime: '01.15 - 02.00' },
-                    { key: 'LUNCH', label: 'Lunch Break', isBreak: true, defTime: '02.00 - 02.40' },
-                    { key: 'ACT', label: 'Activity', isBreak: false, defTime: '02.40 - 03.30' },
-                    { key: 'P6', label: 'Period 6', isBreak: false, defTime: '03.30 - 04.20' },
-                    { key: 'P7', label: 'Period 7', isBreak: false, defTime: '04.20 - 05.10' }
+                    { key: 'P4', label: 'Period 4', isBreak: false, defTime: '12.00 - 01.00' },
+                    { key: 'LUNCH', label: 'Lunch Break', isBreak: true, defTime: '01.00 - 01.40' },
+                    { key: 'P5', label: 'Period 5', isBreak: false, defTime: '01.40 - 02.30' },
+                    { key: 'ACT', label: 'Activity', isBreak: false, defTime: 'Activity' },
+                    { key: 'P6', label: 'Period 6', isBreak: false, defTime: '02.30 - 03.20' },
+                    { key: 'P7', label: 'Period 7', isBreak: false, defTime: '03.20 - 04.10' }
                 ];
             }
 
@@ -10543,7 +11113,7 @@ async function initSubstitutionModal() {
                         if (col.isBreak && col.key !== 'ACT') {
                             bodyHtml += `<td class="align-middle text-muted small text-center">${col.label.toUpperCase()}</td>`;
                         } else {
-                            bodyHtml += `<td><input type="text" id="adminFacTt_${day}_${col.key}" class="form-control form-control-sm bg-dark text-white border-secondary text-center" value="${esc(d[col.key])}" placeholder="FREE" /></td>`;
+                            bodyHtml += `<td><input type="text" autocomplete="off" id="adminFacTt_${day}_${col.key}" class="form-control form-control-sm bg-dark text-white border-secondary text-center" value="${esc(d[col.key])}" placeholder="FREE" /></td>`;
                         }
                     });
                     bodyHtml += '</tr>';
@@ -10677,23 +11247,46 @@ async function initSubstitutionModal() {
                 const manualNotifyDay = notifyDayEl ? notifyDayEl.value : 'AUTO';
 
                 const data = _collectAdminFacTtData();
+                if (typeof window._findInvalidFacultyCells === 'function') {
+                    const invalidCells = window._findInvalidFacultyCells(data, _adminFacTtColumns);
+                    if (invalidCells.length > 0) {
+                        const first = invalidCells[0];
+                        const warnMsg = `${first.day} ${first.colLabel} ("${first.rawVal}") is missing the Subject name for ${first.classStr || 'that class'}. Please select which subject is handled for that class.`;
+                        if (alertBox) {
+                            alertBox.className = 'alert alert-warning small py-2 mb-2';
+                            alertBox.innerText = warnMsg;
+                        }
+                        alert(warnMsg);
+                        const badInput = document.getElementById(`adminFacTt_${first.day}_${first.colKey}`);
+                        if (badInput) badInput.focus();
+                        return;
+                    }
+                }
+                if (typeof window._normalizeFacultyGridBeforeSave === 'function') {
+                    window._normalizeFacultyGridBeforeSave(data, _adminFacTtColumns, 'adminFacTt');
+                }
                 const jsonStr = JSON.stringify(data);
-                localStorage.setItem('faculty_personal_tt_' + uname, jsonStr);
                 localStorage.setItem('faculty_tt_cols_faculty_personal_tt_' + uname, JSON.stringify(_adminFacTtColumns));
 
+                let saveRes;
                 try {
-                    const res = await apiFetch(`/api/operations/faculty-timetables/${encodeURIComponent(uname)}`, {
-                        method: 'POST',
-                        body: JSON.stringify({ dataJson: jsonStr })
-                    });
-                    if (!res.ok) throw new Error('Failed to save timetable on server.');
+                    saveRes = await window._persistFacultyTimetableWithSync(uname, jsonStr, 'faculty_personal_tt_' + uname);
                 } catch (err) {
+                    saveRes = { ok: false, error: err.message || 'Failed to save timetable on server.' };
+                }
+                if (!saveRes || !saveRes.ok) {
                     if (alertBox) {
                         alertBox.className = 'alert alert-danger small py-2 mb-2';
-                        alertBox.innerText = 'Error saving timetable: ' + err.message;
+                        alertBox.innerText = 'Error saving timetable: ' + (saveRes ? saveRes.error : 'Server error');
+                    }
+                    if (saveRes && saveRes.status === 409) {
+                        alert(saveRes.error);
                     }
                     return;
                 }
+                const adminSyncInfo = (saveRes.data && saveRes.data.studentSync && Array.isArray(saveRes.data.studentSync.affectedSections) && saveRes.data.studentSync.affectedSections.length > 0)
+                    ? ` Synced Student TT: ${saveRes.data.studentSync.affectedSections.join(', ')}.`
+                    : '';
 
                 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                 const changedDays = [];
@@ -10742,9 +11335,9 @@ async function initSubstitutionModal() {
                 if (noteEl) noteEl.value = '';
                 if (notifyDayEl) notifyDayEl.value = 'AUTO';
 
-                const notifiedText = changedDays.length > 0
+                const notifiedText = (changedDays.length > 0
                     ? `Saved timetable for ${dispName} and notified for: ${changedDays.map(c => c.day).join(', ')}.`
-                    : `Saved timetable for ${dispName}. (No day changes detected to notify.)`;
+                    : `Saved timetable for ${dispName}. (No day changes detected to notify.)`) + adminSyncInfo;
 
                 if (alertBox) {
                     alertBox.className = 'alert alert-success small py-2 mb-2';
@@ -11634,55 +12227,562 @@ async function initSubstitutionModal() {
                 }
             };
 
-            function _renderClassDocsList(docs, canDelete, sectionLabel) {
-                if (!Array.isArray(docs) || docs.length === 0) {
-                    return `<div class="text-muted small py-2">No PDF or image files published for ${sectionLabel || 'this class'} yet.</div>`;
+            function _renderClassDocsList(docs, canDelete, sectionLabel, listElId, viewScope) {
+                const countId = listElId ? listElId.replace(/_list$/, '_count') : '';
+                const countEl = countId ? document.getElementById(countId) : null;
+                if (countEl) countEl.textContent = String(Array.isArray(docs) ? docs.length : 0);
+
+                const delAllBtnId = listElId ? listElId.replace(/_list$/, '_delAllBtn') : '';
+                const delAllBtn = delAllBtnId ? document.getElementById(delAllBtnId) : null;
+                if (delAllBtn) {
+                    const showDelAll = Boolean(canDelete && viewScope !== 'ALL' && Array.isArray(docs) && docs.length > 0);
+                    delAllBtn.classList.toggle('d-none', !showDelAll);
                 }
+
+                if (!Array.isArray(docs) || docs.length === 0) {
+                    return `<div class="text-muted small py-2">${viewScope === 'ALL' ? 'No PDF or image files published across any class yet.' : `No PDF or image files published for ${sectionLabel || 'this class'} yet.`}</div>`;
+                }
+                const prefixFromList = listElId ? listElId.replace(/_list$/, '') : '';
+                const listState = prefixFromList && window._publishWidgetState ? window._publishWidgetState[prefixFromList] : null;
+                const effRoleNow = (typeof getEffectiveRole === 'function'
+                    ? getEffectiveRole()
+                    : (typeof currentUserRole !== 'undefined' ? currentUserRole : localStorage.getItem('user_role')) || '').toUpperCase();
+                const isAdminNow = Boolean(listState ? listState.isAdminView : (effRoleNow === 'ADMIN' || window.location.pathname.includes('/admin')));
                 const esc = v => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
                 const escJs = v => String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                const targetListArg = listElId ? `'${escJs(listElId)}'` : 'null';
                 return `<div class="list-group list-group-flush">${docs.map(d => {
                     const isPdf = String(d.contentType || '').includes('pdf') || String(d.fileName || '').toLowerCase().endsWith('.pdf');
+                    const isBroadcastDoc = String(d.sectionName || '').trim().toUpperCase() === 'ALL CLASSES';
                     const icon = isPdf ? '<i class="fa-solid fa-file-pdf text-danger me-2 fs-5"></i>' : '<i class="fa-solid fa-file-image text-info me-2 fs-5"></i>';
                     const dateStr = d.createdAt ? String(d.createdAt).replace('T', ' ').slice(0, 16) : '';
+                    const secBadge = isBroadcastDoc
+                        ? '<span class="badge bg-warning text-dark ms-2">All Classes</span>'
+                        : `<span class="badge bg-secondary ms-2">${esc(d.sectionName)}</span>`;
+                    const allowDel = Boolean(canDelete && (!isBroadcastDoc || isAdminNow));
                     return `<div class="list-group-item bg-dark text-white border-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div>
-                <div class="d-flex align-items-center">${icon}<strong>${esc(d.title)}</strong> <span class="badge bg-secondary ms-2">${esc(d.sectionName)}</span></div>
-                <div class="small text-muted">${esc(d.fileName)}${d.note ? ' &bull; ' + esc(d.note) : ''}${d.publishedBy ? ' &bull; By ' + esc(d.publishedBy) : ''}${dateStr ? ' &bull; ' + dateStr : ''}</div>
+                <div class="d-flex align-items-center">${icon}<strong>${esc(d.title)}</strong> ${secBadge}</div>
+                <div class="small text-muted">${esc(d.fileName)}${d.note ? ' &bull; ' + esc(d.note) : ''}${d.publishedBy ? ' &bull; Sent by <span class="text-info">' + esc(d.publishedBy) + '</span>' : ''}${dateStr ? ' &bull; ' + dateStr : ''}</div>
             </div>
             <div class="d-flex align-items-center gap-1">
                 <button type="button" class="btn btn-sm btn-outline-info py-0 px-2" onclick="window.previewClassDocument(${d.id}, '${escJs(d.title)}', '${escJs(d.contentType)}', '${escJs(d.fileName)}')">
                     <i class="fa-solid fa-eye me-1"></i> View
                 </button>
                 <button type="button" class="btn btn-sm btn-outline-success py-0 px-2" onclick="window.downloadClassDocument(${d.id}, '${escJs(d.fileName)}')">
-                    <i class="fa-solid fa-download"></i>
+                    <i class="fa-solid fa-download me-1"></i> Download
                 </button>
-                ${canDelete ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="window.deleteClassAdvisorDocument(${d.id}, '${escJs(d.sectionName)}')" title="Delete file"><i class="fa-solid fa-trash"></i></button>` : ''}
+                ${allowDel ? `<button type="button" class="btn btn-sm btn-danger py-0 px-2" onclick="window.deleteClassAdvisorDocument(${d.id}, '${escJs(d.sectionName)}', ${targetListArg})" title="Delete previously published file"><i class="fa-solid fa-trash me-1"></i> Delete</button>` : ''}
             </div>
         </div>`;
                 }).join('')}</div>`;
             }
 
-            window.publishClassAdvisorDocument = async function (e) {
+            window._publishWidgetState = window._publishWidgetState || {};
+
+            function _romanYearFromVal(yearVal, semVal, fallback) {
+                const toRoman = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV', 'I': 'I', 'II': 'II', 'III': 'III', 'IV': 'IV' };
+                if (yearVal !== null && yearVal !== undefined && String(yearVal).trim() !== '') {
+                    const y = toRoman[String(yearVal).trim().toUpperCase()];
+                    if (y) return y;
+                }
+                if (semVal !== null && semVal !== undefined && !isNaN(Number(semVal))) {
+                    const sem = parseInt(semVal, 10);
+                    if (sem >= 1 && sem <= 8) return toRoman[String(Math.ceil(sem / 2))] || 'II';
+                }
+                return fallback || 'II';
+            }
+
+            function _parseSectionToClassSelectors(rawSection) {
+                const clean = String(rawSection || '').trim().replace(/\s+/g, ' ');
+                const m = clean.match(/^(I|II|III|IV|[1-4])\s+([A-Za-z&.-]+)\s+([A-Za-z0-9]+)$/i);
+                if (m) {
+                    return {
+                        cls: '',
+                        year: _romanYearFromVal(m[1], null, 'II'),
+                        dept: m[2].toUpperCase(),
+                        sec: m[3].toUpperCase()
+                    };
+                }
+                return { cls: '', year: '', dept: '', sec: '' };
+            }
+
+            async function _fetchLiveAcademicCatalogForPublish() {
+                const records = [];
+                const seenSec = new Set();
+                const standaloneDepts = new Set();
+                const yearOrder = { 'I': 1, 'II': 2, 'III': 3, 'IV': 4 };
+
+                const addRecord = (cls, dept, year, sec, sectionName) => {
+                    const cleanSecName = String(sectionName || '').trim().replace(/\s+/g, ' ');
+                    if (!cleanSecName || /^\d+\s+CSE\s+II\s+CSE/i.test(cleanSecName)) return;
+                    const key = cleanSecName.toUpperCase();
+                    if (seenSec.has(key)) return;
+                    seenSec.add(key);
+
+                    const parsed = _parseSectionToClassSelectors(cleanSecName);
+                    const finalDept = String(dept || parsed.dept || '').trim().toUpperCase();
+                    const finalYear = _romanYearFromVal(year, null, parsed.year);
+                    const finalSec = String(sec || parsed.sec || cleanSecName).trim().toUpperCase();
+                    const finalCls = String(cls || (finalDept ? `BTECH-${finalDept}` : '')).trim();
+                    records.push({ cls: finalCls, dept: finalDept, year: finalYear, sec: finalSec, sectionName: cleanSecName });
+                };
+
+                if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
+                    const [secRes, deptRes, stuRes] = await Promise.all([
+                        apiFetch('/api/sections').catch(() => null),
+                        apiFetch('/api/departments').catch(() => null),
+                        apiFetch('/api/students').catch(() => null)
+                    ]);
+
+                    if (deptRes && deptRes.ok) {
+                        const dList = await deptRes.json().catch(() => []);
+                        (Array.isArray(dList) ? dList : []).forEach(d => {
+                            const code = String(d.code || d.name || '').trim().toUpperCase();
+                            if (code) standaloneDepts.add(code);
+                        });
+                    }
+
+                    if (secRes && secRes.ok) {
+                        const sList = await secRes.json().catch(() => []);
+                        (Array.isArray(sList) ? sList : []).forEach(s => {
+                            const secName = String(s.sectionName || '').trim();
+                            const parsed = _parseSectionToClassSelectors(secName);
+                            const deptCode = s.course?.department?.code || s.course?.department?.name || parsed.dept;
+                            const yr = _romanYearFromVal(s.year, s.semester, parsed.year);
+                            const cls = s.course?.code || s.course?.name || (deptCode ? `BTECH-${deptCode}` : '');
+                            const secId = s.sectionIdentifier || parsed.sec;
+                            addRecord(cls, deptCode, yr, secId, secName);
+                        });
+                    }
+
+                    if (stuRes && stuRes.ok) {
+                        const stList = await stuRes.json().catch(() => []);
+                        (Array.isArray(stList) ? stList : []).forEach(st => {
+                            const secName = st.section?.sectionName || '';
+                            const deptCode = st.department?.code || st.department?.name || '';
+                            const cls = st.course?.code || st.course?.name || (deptCode ? `BTECH-${deptCode}` : '');
+                            const yr = _romanYearFromVal(null, st.semester, '');
+                            addRecord(cls, deptCode, yr, '', secName);
+                        });
+                    }
+                }
+
+                records.sort((a, b) =>
+                    (yearOrder[a.year] || 9) - (yearOrder[b.year] || 9)
+                    || a.dept.localeCompare(b.dept)
+                    || a.sec.localeCompare(b.sec)
+                );
+                return { records, standaloneDepts: Array.from(standaloneDepts).sort() };
+            }
+
+            window._syncPublishDropdownOptions = function (prefix, changedField) {
+                const state = window._publishWidgetState && window._publishWidgetState[prefix];
+                if (!state) return;
+                const esc = v => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+                const rows = state.dbCatalog?.records || [];
+                const extraDepts = state.dbCatalog?.standaloneDepts || [];
+
+                const clsEl = document.getElementById(`${prefix}_cls`);
+                const deptEl = document.getElementById(`${prefix}_dept`);
+                const yearEl = document.getElementById(`${prefix}_year`);
+                const secEl = document.getElementById(`${prefix}_sec`);
+                if (!clsEl || !deptEl || !yearEl || !secEl) return;
+
+                let selCls = clsEl.value;
+                let selDept = deptEl.value;
+                let selYear = yearEl.value;
+                let selSec = secEl.value;
+
+                // All unique values stored in DB
+                const allClasses = [...new Set(rows.map(r => r.cls).filter(Boolean))];
+                if (!allClasses.includes(selCls)) selCls = allClasses[0] || '';
+
+                if (changedField === 'cls' && selCls) {
+                    const clsRows = rows.filter(r => r.cls === selCls);
+                    if (clsRows.length) {
+                        if (!clsRows.some(r => r.dept === selDept)) selDept = clsRows[0].dept;
+                        if (!clsRows.some(r => r.dept === selDept && r.year === selYear)) {
+                            const match = clsRows.find(r => r.dept === selDept) || clsRows[0];
+                            selYear = match.year;
+                        }
+                    }
+                }
+
+                const deptsPool = [...new Set([...rows.map(r => r.dept), ...extraDepts].filter(Boolean))].sort();
+                if (!deptsPool.includes(selDept)) selDept = deptsPool[0] || '';
+
+                if (changedField === 'dept' && selDept) {
+                    const deptRows = rows.filter(r => r.dept === selDept);
+                    if (deptRows.length) {
+                        if (!deptRows.some(r => r.cls === selCls)) selCls = deptRows[0].cls;
+                        if (!deptRows.some(r => r.year === selYear)) selYear = deptRows[0].year;
+                    }
+                }
+
+                const yearOrder = { 'I': 1, 'II': 2, 'III': 3, 'IV': 4 };
+                const deptFiltered = rows.filter(r => (!selDept || r.dept === selDept));
+                const yearsPool = [...new Set((deptFiltered.length ? deptFiltered : rows).map(r => r.year).filter(Boolean))]
+                    .sort((a, b) => (yearOrder[a] || 9) - (yearOrder[b] || 9));
+                if (!yearsPool.includes(selYear)) selYear = yearsPool[0] || '';
+
+                const secFiltered = rows.filter(r =>
+                    (!selDept || r.dept === selDept) &&
+                    (!selYear || r.year === selYear) &&
+                    (!selCls || r.cls === selCls || !rows.some(x => x.cls === selCls && x.dept === selDept))
+                );
+                const secsPool = [...new Set((secFiltered.length ? secFiltered : deptFiltered).map(r => r.sec).filter(Boolean))].sort();
+                if (!secsPool.includes(selSec)) selSec = secsPool[0] || '';
+
+                clsEl.innerHTML = allClasses.length
+                    ? allClasses.map(c => `<option value="${esc(c)}" ${c === selCls ? 'selected' : ''}>${esc(c)}</option>`).join('')
+                    : '<option value="">No Class in DB</option>';
+                deptEl.innerHTML = deptsPool.length
+                    ? deptsPool.map(d => `<option value="${esc(d)}" ${d === selDept ? 'selected' : ''}>${esc(d)}</option>`).join('')
+                    : '<option value="">No Dept in DB</option>';
+                yearEl.innerHTML = yearsPool.length
+                    ? yearsPool.map(y => `<option value="${esc(y)}" ${y === selYear ? 'selected' : ''}>${esc(y)} Year</option>`).join('')
+                    : '<option value="">No Year in DB</option>';
+                secEl.innerHTML = secsPool.length
+                    ? secsPool.map(s => `<option value="${esc(s)}" ${s === selSec ? 'selected' : ''}>${esc(s)}</option>`).join('')
+                    : '<option value="">No Section in DB</option>';
+            };
+
+            window._getPublishTargetSection = function (prefix) {
+                const state = window._publishWidgetState && window._publishWidgetState[prefix];
+                if (state && state.isAdminView && state.publishTargetMode === 'ALL_CLASSES') {
+                    return 'ALL CLASSES';
+                }
+                const rows = state?.dbCatalog?.records || [];
+                const cls = String(document.getElementById(`${prefix}_cls`)?.value || '').trim();
+                const yr = String(document.getElementById(`${prefix}_year`)?.value || '').trim().toUpperCase();
+                const dept = String(document.getElementById(`${prefix}_dept`)?.value || '').trim().toUpperCase();
+                const sec = String(document.getElementById(`${prefix}_sec`)?.value || '').trim().toUpperCase();
+
+                const exact = rows.find(r =>
+                    (!yr || r.year === yr) &&
+                    (!dept || r.dept === dept) &&
+                    (!sec || r.sec === sec) &&
+                    (!cls || r.cls === cls)
+                ) || rows.find(r => (!yr || r.year === yr) && (!dept || r.dept === dept) && (!sec || r.sec === sec));
+                if (exact && exact.sectionName) return exact.sectionName;
+                return [yr, dept, sec].filter(Boolean).join(' ');
+            };
+
+            window.setPublishTargetMode = function (prefix, mode) {
+                const state = window._publishWidgetState && window._publishWidgetState[prefix];
+                if (!state || !state.isAdminView) return;
+                state.publishTargetMode = mode === 'ALL_CLASSES' ? 'ALL_CLASSES' : 'CLASS';
+                const isAll = state.publishTargetMode === 'ALL_CLASSES';
+
+                const btnClass = document.getElementById(`${prefix}_targetClassBtn`);
+                const btnAll = document.getElementById(`${prefix}_targetAllBtn`);
+                if (btnClass) btnClass.className = `btn btn-sm ${!isAll ? 'btn-info text-dark fw-bold' : 'btn-outline-secondary'}`;
+                if (btnAll) btnAll.className = `btn btn-sm ${isAll ? 'btn-warning text-dark fw-bold' : 'btn-outline-warning'}`;
+
+                const selectorsWrap = document.getElementById(`${prefix}_selectorsWrap`);
+                if (selectorsWrap) selectorsWrap.classList.toggle('opacity-50', isAll);
+                ['cls', 'year', 'dept', 'sec'].forEach(f => {
+                    const el = document.getElementById(`${prefix}_${f}`);
+                    if (el) {
+                        el.disabled = isAll;
+                        el.required = !isAll;
+                    }
+                });
+
+                const submitBtn = document.getElementById(`${prefix}_submitBtn`);
+                if (submitBtn) {
+                    submitBtn.className = `btn btn-sm ${isAll ? 'btn-warning text-dark' : 'btn-info text-dark'} fw-bold`;
+                    submitBtn.innerHTML = isAll
+                        ? '<i class="fa-solid fa-bullhorn me-1"></i> Publish to All Classes'
+                        : '<i class="fa-solid fa-upload me-1"></i> Publish';
+                }
+
+                const headSuffix = document.getElementById(`${prefix}_headSuffix`);
+                if (headSuffix) headSuffix.textContent = isAll ? '' : ' Only';
+
+                window.onPublishClassTargetChange(prefix, null);
+            };
+
+            window.onPublishClassTargetChange = function (prefix, changedField) {
+                const state = window._publishWidgetState && window._publishWidgetState[prefix];
+                const isAll = Boolean(state && state.isAdminView && state.publishTargetMode === 'ALL_CLASSES');
+                if (changedField && !isAll) {
+                    window._syncPublishDropdownOptions(prefix, changedField);
+                }
+                const targetSection = window._getPublishTargetSection(prefix);
+                const badgeEl = document.getElementById(`${prefix}_targetBadge`);
+                const headSecEl = document.getElementById(`${prefix}_headSection`);
+                if (badgeEl) {
+                    if (isAll) {
+                        badgeEl.className = 'badge bg-warning text-dark';
+                        badgeEl.textContent = 'Visible to ALL classes (all students)';
+                    } else {
+                        badgeEl.className = 'badge bg-secondary';
+                        badgeEl.textContent = targetSection ? `Visible only to ${targetSection} students` : 'No matching DB section';
+                    }
+                }
+                if (headSecEl) headSecEl.textContent = isAll ? 'All Classes' : (targetSection || 'Class');
+                window.loadCaPublishedDocuments?.(targetSection, `${prefix}_list`);
+            };
+
+            window.setPublishDocsViewScope = function (prefix, scope) {
+                const state = window._publishWidgetState && window._publishWidgetState[prefix];
+                if (!state) return;
+                state.viewScope = scope === 'ALL' ? 'ALL' : 'CLASS';
+                const btnClass = document.getElementById(`${prefix}_scopeClassBtn`);
+                const btnAll = document.getElementById(`${prefix}_scopeAllBtn`);
+                if (btnClass) btnClass.className = `btn btn-sm ${state.viewScope === 'CLASS' ? 'btn-info text-dark fw-bold' : 'btn-outline-secondary'}`;
+                if (btnAll) btnAll.className = `btn btn-sm ${state.viewScope === 'ALL' ? 'btn-info text-dark fw-bold' : 'btn-outline-secondary'}`;
+                const targetSection = window._getPublishTargetSection(prefix);
+                window.loadCaPublishedDocuments?.(targetSection, `${prefix}_list`);
+            };
+
+            window.refreshPublishClassFilesCatalog = async function () {
+                for (const prefix of ['facultyPublishDocsBody', 'caPublishWidgetMount']) {
+                    const host = document.getElementById(prefix);
+                    const state = window._publishWidgetState && window._publishWidgetState[prefix];
+                    if (host && host.innerHTML.trim() && state && document.getElementById(`${prefix}_cls`)) {
+                        const catalog = await _fetchLiveAcademicCatalogForPublish();
+                        state.dbCatalog = catalog;
+                        window._syncPublishDropdownOptions(prefix, null);
+                        window.onPublishClassTargetChange(prefix, null);
+                    }
+                }
+            };
+
+            window.renderPublishClassFilesWidget = async function (containerId, initialSection, facultyObj, isAdvisorContext) {
+                const host = document.getElementById(containerId);
+                if (!host) return;
+                const esc = v => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+                const dbCatalog = await _fetchLiveAcademicCatalogForPublish();
+                const rows = dbCatalog.records || [];
+
+                const parsedInit = _parseSectionToClassSelectors(initialSection || (typeof currentSection !== 'undefined' ? currentSection : ''));
+                const matchedInit = rows.find(r =>
+                    (initialSection && r.sectionName.toLowerCase() === String(initialSection).trim().toLowerCase()) ||
+                    (parsedInit.year && r.year === parsedInit.year && r.dept === parsedInit.dept && r.sec === parsedInit.sec)
+                ) || rows[0] || { cls: '', dept: '', year: '', sec: '', sectionName: '' };
+
+                const effRole = (typeof getEffectiveRole === 'function'
+                    ? getEffectiveRole()
+                    : (typeof currentUserRole !== 'undefined' ? currentUserRole : localStorage.getItem('user_role')) || '').toUpperCase();
+                const isAdminView = !isAdvisorContext && (effRole === 'ADMIN' || window.location.pathname.includes('/admin'));
+
+                let senderDisplay = '';
+                if (facultyObj) {
+                    const baseName = facultyObj.displayName || facultyObj.name || `${facultyObj.firstName || ''} ${facultyObj.lastName || ''}`.trim();
+                    const subj = String(facultyObj.subjectHandling || '').trim();
+                    if (baseName) {
+                        senderDisplay = isAdvisorContext
+                            ? `${baseName} (Class Advisor${subj ? ' / ' + subj : ''})`
+                            : (subj ? `${baseName} (${subj})` : baseName);
+                    }
+                } else if (isAdminView) {
+                    senderDisplay = 'Admin';
+                }
+
+                window._publishWidgetState[containerId] = {
+                    senderDisplay,
+                    isAdvisorContext: Boolean(isAdvisorContext),
+                    isAdminView,
+                    publishTargetMode: 'CLASS',
+                    dbCatalog,
+                    viewScope: 'CLASS'
+                };
+
+                const adminBroadcastToggleHtml = isAdminView ? `
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2 p-2 rounded border border-warning bg-dark bg-opacity-50">
+                        <span class="small text-warning fw-semibold">
+                            <i class="fa-solid fa-bullhorn me-1"></i>Admin Publish Scope:
+                        </span>
+                        <div class="btn-group btn-group-sm" role="group">
+                            <button type="button" id="${containerId}_targetClassBtn" class="btn btn-sm btn-info text-dark fw-bold" onclick="window.setPublishTargetMode('${containerId}', 'CLASS')">
+                                <i class="fa-solid fa-users-rectangle me-1"></i>Selected Class Only
+                            </button>
+                            <button type="button" id="${containerId}_targetAllBtn" class="btn btn-sm btn-outline-warning" onclick="window.setPublishTargetMode('${containerId}', 'ALL_CLASSES')">
+                                <i class="fa-solid fa-globe me-1"></i>Publish to All Classes
+                            </button>
+                        </div>
+                    </div>` : '';
+
+                const initialTarget = matchedInit.sectionName || '';
+                host.innerHTML = `
+            <div class="p-3 rounded border border-info bg-secondary bg-opacity-10">
+                <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                    <h6 class="fw-bold text-info mb-0">
+                        <i class="fa-solid fa-file-arrow-up me-1"></i>
+                        Publish PDF / Image File for <span id="${containerId}_headSection" class="text-warning">${esc(initialTarget || 'Selected Class')}</span><span id="${containerId}_headSuffix"> Only</span>
+                    </h6>
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        ${senderDisplay ? `<span class="badge bg-info text-dark">Sender: ${esc(senderDisplay)}</span>` : ''}
+                        <span id="${containerId}_targetBadge" class="badge bg-secondary">${initialTarget ? `Visible only to ${esc(initialTarget)} students` : 'No classes enrolled in DB yet'}</span>
+                        <button type="button" class="btn btn-sm btn-outline-light py-0 px-2" onclick="window.refreshPublishClassFilesCatalog()" title="Sync Class, Year, Dept & Section from database">
+                            <i class="fa-solid fa-rotate me-1"></i> Sync DB
+                        </button>
+                    </div>
+                </div>
+                ${adminBroadcastToggleHtml}
+                <form onsubmit="window.publishClassAdvisorDocument(event, '${containerId}')">
+                    <div id="${containerId}_selectorsWrap" class="row g-2 mb-2">
+                        <div class="col-md-3 col-6">
+                            <label class="form-label small text-muted mb-1">Class (DB) *</label>
+                            <select id="${containerId}_cls" class="form-select form-select-sm bg-dark text-white border-secondary" onchange="window.onPublishClassTargetChange('${containerId}', 'cls')" required></select>
+                        </div>
+                        <div class="col-md-3 col-6">
+                            <label class="form-label small text-muted mb-1">Year (DB) *</label>
+                            <select id="${containerId}_year" class="form-select form-select-sm bg-dark text-white border-secondary" onchange="window.onPublishClassTargetChange('${containerId}', 'year')" required></select>
+                        </div>
+                        <div class="col-md-3 col-6">
+                            <label class="form-label small text-muted mb-1">Dept (DB) *</label>
+                            <select id="${containerId}_dept" class="form-select form-select-sm bg-dark text-white border-secondary" onchange="window.onPublishClassTargetChange('${containerId}', 'dept')" required></select>
+                        </div>
+                        <div class="col-md-3 col-6">
+                            <label class="form-label small text-muted mb-1">Section (DB) *</label>
+                            <select id="${containerId}_sec" class="form-select form-select-sm bg-dark text-white border-secondary" onchange="window.onPublishClassTargetChange('${containerId}', 'sec')" required></select>
+                        </div>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-3">
+                            <label class="form-label small text-muted mb-1">File Title *</label>
+                            <input type="text" id="${containerId}_title" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Unit 3 Notes / Circular" required />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small text-muted mb-1">Note / Subject / Description</label>
+                            <input type="text" id="${containerId}_note" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="Optional subject or note for students" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small text-muted mb-1">PDF or Image File *</label>
+                            <input type="file" id="${containerId}_file" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif" class="form-control form-control-sm bg-dark text-white border-secondary" required />
+                        </div>
+                        <div class="col-md-2 d-grid">
+                            <button type="submit" id="${containerId}_submitBtn" class="btn btn-sm btn-info text-dark fw-bold">
+                                <i class="fa-solid fa-upload me-1"></i> Publish
+                            </button>
+                        </div>
+                    </div>
+                </form>
+                <div id="${containerId}_alert" class="alert d-none small py-2 mt-2 mb-0"></div>
+
+                <div class="mt-3 pt-2 border-top border-secondary">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <div class="small fw-bold text-light">
+                            <i class="fa-solid fa-folder-open text-warning me-1"></i>
+                            Previously Published Files (<span id="${containerId}_count">0</span>)
+                        </div>
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <div class="btn-group btn-group-sm" role="group">
+                                <button type="button" id="${containerId}_scopeClassBtn" class="btn btn-sm btn-info text-dark fw-bold" onclick="window.setPublishDocsViewScope('${containerId}', 'CLASS')">Selected Class</button>
+                                <button type="button" id="${containerId}_scopeAllBtn" class="btn btn-sm btn-outline-secondary" onclick="window.setPublishDocsViewScope('${containerId}', 'ALL')">All Classes</button>
+                            </div>
+                            <button type="button" id="${containerId}_delAllBtn" class="btn btn-sm btn-outline-danger d-none" onclick="window.deleteAllClassDocumentsForSection('${containerId}')">
+                                <i class="fa-solid fa-trash-can me-1"></i> Delete All for Class
+                            </button>
+                        </div>
+                    </div>
+                    <div id="${containerId}_list" class="small text-muted">Loading published files...</div>
+                </div>
+            </div>
+        `;
+                // Pre-populate dropdowns with initial matched DB values then trigger filter sync
+                const clsEl = document.getElementById(`${containerId}_cls`);
+                const deptEl = document.getElementById(`${containerId}_dept`);
+                const yearEl = document.getElementById(`${containerId}_year`);
+                const secEl = document.getElementById(`${containerId}_sec`);
+                if (clsEl && matchedInit.cls) clsEl.innerHTML = `<option value="${esc(matchedInit.cls)}">${esc(matchedInit.cls)}</option>`;
+                if (deptEl && matchedInit.dept) deptEl.innerHTML = `<option value="${esc(matchedInit.dept)}">${esc(matchedInit.dept)}</option>`;
+                if (yearEl && matchedInit.year) yearEl.innerHTML = `<option value="${esc(matchedInit.year)}">${esc(matchedInit.year)} Year</option>`;
+                if (secEl && matchedInit.sec) secEl.innerHTML = `<option value="${esc(matchedInit.sec)}">${esc(matchedInit.sec)}</option>`;
+                window._syncPublishDropdownOptions(containerId, null);
+
+                const resolvedTarget = window._getPublishTargetSection(containerId);
+                window.onPublishClassTargetChange(containerId, null);
+                await window.loadCaPublishedDocuments?.(resolvedTarget, `${containerId}_list`);
+            };
+
+            window.openPublishClassFilesModal = async function () {
+                let profile = window._myTeacherProfile || null;
+                const effRole = (typeof getEffectiveRole === 'function'
+                    ? getEffectiveRole()
+                    : (typeof currentUserRole !== 'undefined' ? currentUserRole : localStorage.getItem('user_role')) || '').toUpperCase();
+                const isAdminView = effRole === 'ADMIN' || window.location.pathname.includes('/admin');
+
+                if (!profile && !isAdminView && typeof apiFetch === 'function') {
+                    try {
+                        const res = await apiFetch('/api/teachers/me');
+                        if (res && res.ok) {
+                            profile = await res.json();
+                            window._myTeacherProfile = profile;
+                        }
+                    } catch (_) { }
+                }
+
+                const titleEl = document.querySelector('#publishClassFilesModal .modal-title');
+                const subEl = document.getElementById('publishClassFilesSubtitle');
+                if (titleEl) {
+                    titleEl.innerHTML = isAdminView
+                        ? '<i class="fa-solid fa-file-arrow-up me-2"></i>Publish PDF / Image File to Students (Class or All Classes)'
+                        : '<i class="fa-solid fa-file-arrow-up me-2"></i>Publish PDF / Image File to Students (Class Only)';
+                }
+                if (subEl) {
+                    subEl.textContent = isAdminView
+                        ? 'Admin can publish PDFs/images to a selected Class, Year, Dept & Section or broadcast to All Classes.'
+                        : 'Any subject-handling faculty or Class Advisor can publish PDFs/images to a selected Class, Year, Dept & Section.';
+                }
+
+                const defaultSec = (profile && profile.classAdvisorFor) || (typeof currentSection !== 'undefined' ? currentSection : '') || '';
+                await window.renderPublishClassFilesWidget('facultyPublishDocsBody', defaultSec, isAdminView ? null : profile, false);
+            };
+
+            window.publishClassAdvisorDocument = async function (e, prefix) {
                 e.preventDefault();
-                const section = window._caCurrentSection;
-                const faculty = window._caCurrentFaculty;
-                const alertBox = document.getElementById('caDocAlert');
-                const title = String(document.getElementById('caDocTitle')?.value || '').trim();
-                const note = String(document.getElementById('caDocNote')?.value || '').trim();
-                const fileInput = document.getElementById('caDocFile');
+                const pid = prefix || 'caPublishWidgetMount';
+                const hasSelector = Boolean(document.getElementById(`${pid}_year`));
+                const widgetMeta = (window._publishWidgetState && window._publishWidgetState[pid]) || {};
+                const isPublishAll = Boolean(widgetMeta.isAdminView && widgetMeta.publishTargetMode === 'ALL_CLASSES');
+                const section = isPublishAll
+                    ? 'ALL CLASSES'
+                    : (hasSelector ? window._getPublishTargetSection(pid) : window._caCurrentSection);
+                const clsLabel = isPublishAll ? '' : String(document.getElementById(`${pid}_cls`)?.value || '').trim();
+                const faculty = window._caCurrentFaculty || window._myTeacherProfile;
+                const alertBox = document.getElementById(`${pid}_alert`) || document.getElementById('caDocAlert');
+                const title = String((document.getElementById(`${pid}_title`) || document.getElementById('caDocTitle'))?.value || '').trim();
+                const rawNote = String((document.getElementById(`${pid}_note`) || document.getElementById('caDocNote'))?.value || '').trim();
+                const fileInput = document.getElementById(`${pid}_file`) || document.getElementById('caDocFile');
                 const file = fileInput?.files?.[0];
 
                 if (!section || !file) {
-                    alert('Please select a PDF or image file to publish.');
+                    alert(isPublishAll
+                        ? 'Please choose a PDF or image file to publish to All Classes.'
+                        : 'Please ensure a valid Class, Year, Dept & Section from DB is selected and choose a PDF or image file.');
                     return;
+                }
+
+                const note = isPublishAll
+                    ? (rawNote || 'All Classes Circular / Notice (Admin)')
+                    : ((clsLabel && rawNote && !rawNote.includes(clsLabel))
+                        ? `${clsLabel} - ${rawNote}`
+                        : (rawNote || (clsLabel ? `${clsLabel} Class Material / Notice` : '')));
+
+                let publishedBy = widgetMeta.senderDisplay || '';
+                if (!publishedBy && !isPublishAll && faculty) {
+                    const baseName = faculty.displayName || faculty.name || `${faculty.firstName || ''} ${faculty.lastName || ''}`.trim();
+                    const subj = String(faculty.subjectHandling || '').trim();
+                    publishedBy = subj ? `${baseName} (${subj})` : baseName;
+                }
+                if (!publishedBy) {
+                    publishedBy = widgetMeta.isAdminView ? 'Admin' : 'Faculty';
                 }
 
                 const fd = new FormData();
                 fd.append('file', file);
                 fd.append('sectionName', section);
+                if (isPublishAll) {
+                    fd.append('publishAllClasses', 'true');
+                }
                 fd.append('title', title || file.name);
                 fd.append('note', note);
-                fd.append('publishedBy', (faculty && (faculty.displayName || faculty.name)) || 'Class Advisor');
+                fd.append('publishedBy', publishedBy);
 
                 try {
                     const token = localStorage.getItem('jwt_token') || '';
@@ -11696,14 +12796,21 @@ async function initSubstitutionModal() {
 
                     if (alertBox) {
                         alertBox.className = 'alert alert-success small py-2 mt-2 mb-0';
-                        alertBox.innerText = `Published "${data.title || file.name}" to ${section} students only.`;
+                        alertBox.innerText = isPublishAll
+                            ? `Published "${data.title || file.name}" to All Classes (visible to all students).`
+                            : `Published "${data.title || file.name}" to ${section} students (${clsLabel || 'Class Only'}).`;
                     }
-                    if (document.getElementById('caDocTitle')) document.getElementById('caDocTitle').value = '';
-                    if (document.getElementById('caDocNote')) document.getElementById('caDocNote').value = '';
+                    const titleEl = document.getElementById(`${pid}_title`) || document.getElementById('caDocTitle');
+                    const noteEl = document.getElementById(`${pid}_note`) || document.getElementById('caDocNote');
+                    if (titleEl) titleEl.value = '';
+                    if (noteEl) noteEl.value = '';
                     if (fileInput) fileInput.value = '';
 
-                    await window.loadCaPublishedDocuments(section);
-                    showToast('File Published to Class', `${file.name} is now visible to ${section} students only.`);
+                    await window.loadCaPublishedDocuments(section, `${pid}_list`);
+                    showToast(
+                        isPublishAll ? 'File Published to All Classes' : 'File Published to Class',
+                        isPublishAll ? `${file.name} is now visible to all classes' students.` : `${file.name} is now visible to ${section} students.`
+                    );
                 } catch (err) {
                     if (alertBox) {
                         alertBox.className = 'alert alert-danger small py-2 mt-2 mb-0';
@@ -11712,27 +12819,55 @@ async function initSubstitutionModal() {
                 }
             };
 
-            window.loadCaPublishedDocuments = async function (section) {
-                const listEl = document.getElementById('caPublishedDocsList');
-                if (!listEl || !section) return;
+            window.loadCaPublishedDocuments = async function (section, listElId) {
+                const targetId = listElId || 'caPublishWidgetMount_list';
+                const prefix = targetId.replace(/_list$/, '');
+                const state = window._publishWidgetState && window._publishWidgetState[prefix];
+                const viewScope = state?.viewScope || 'CLASS';
+                const listEl = document.getElementById(targetId) || document.getElementById('caPublishedDocsList');
+                if (!listEl) return;
+                if (viewScope !== 'ALL' && !section) {
+                    listEl.innerHTML = _renderClassDocsList([], true, 'this class', targetId, viewScope);
+                    return;
+                }
                 try {
-                    const res = await apiFetch('/api/class-documents?section=' + encodeURIComponent(section));
+                    const url = viewScope === 'ALL'
+                        ? '/api/class-documents?all=true'
+                        : '/api/class-documents?section=' + encodeURIComponent(section);
+                    const res = await apiFetch(url);
                     if (!res || !res.ok) throw new Error('Load failed');
                     const docs = await res.json();
-                    listEl.innerHTML = _renderClassDocsList(docs, true, section);
+                    listEl.innerHTML = _renderClassDocsList(docs, true, section, targetId, viewScope);
                 } catch (_) {
                     listEl.innerHTML = '<div class="text-danger small">Could not load published files.</div>';
                 }
             };
 
-            window.deleteClassAdvisorDocument = async function (docId, section) {
-                if (!confirm('Delete this published class file?')) return;
+            window.deleteClassAdvisorDocument = async function (docId, section, listElId) {
+                if (!confirm('Delete this published PDF / image file? Students in that class will no longer see it.')) return;
                 try {
                     const res = await apiFetch('/api/class-documents/' + docId, { method: 'DELETE' });
                     if (res && res.ok) {
-                        await window.loadCaPublishedDocuments(section || window._caCurrentSection);
-                        showToast('File Deleted', 'Removed published class file.');
+                        const prefix = listElId ? listElId.replace(/_list$/, '') : 'caPublishWidgetMount';
+                        const activeSec = document.getElementById(`${prefix}_cls`) ? window._getPublishTargetSection(prefix) : (section || window._caCurrentSection);
+                        await window.loadCaPublishedDocuments(activeSec, listElId);
+                        showToast('File Deleted', 'Removed previously published class file.');
                     }
+                } catch (err) {
+                    alert('Delete failed: ' + err.message);
+                }
+            };
+
+            window.deleteAllClassDocumentsForSection = async function (prefix) {
+                const section = window._getPublishTargetSection(prefix);
+                if (!section) return;
+                if (!confirm(`Delete ALL previously published PDF/image files for ${section}? This cannot be undone.`)) return;
+                try {
+                    const res = await apiFetch('/api/class-documents/section?sectionName=' + encodeURIComponent(section), { method: 'DELETE' });
+                    const data = res ? await res.json().catch(() => ({})) : {};
+                    if (!res || !res.ok) throw new Error(data.error || 'Failed to delete class files.');
+                    await window.loadCaPublishedDocuments(section, `${prefix}_list`);
+                    showToast('Class Files Deleted', `Deleted ${data.deletedCount || 0} published file(s) for ${section}.`);
                 } catch (err) {
                     alert('Delete failed: ' + err.message);
                 }
@@ -12022,7 +13157,248 @@ async function initSubstitutionModal() {
                         targetSection: (year && dept && secCode) ? `${year} ${dept} ${secCode}` : ''
                     };
                 }
+                const myMatch = input.id.match(/^myTt_([A-Za-z]+)_(.+)$/);
+                if (myMatch) {
+                    return {
+                        prefix: 'myTt',
+                        day: myMatch[1],
+                        slotNumber: _resolveClientSlotNumFromKey(myMatch[2]),
+                        targetSection: ''
+                    };
+                }
+                const adminFacMatch = input.id.match(/^adminFacTt_([A-Za-z]+)_(.+)$/);
+                if (adminFacMatch) {
+                    return {
+                        prefix: 'adminFacTt',
+                        day: adminFacMatch[1],
+                        slotNumber: _resolveClientSlotNumFromKey(adminFacMatch[2]),
+                        targetSection: ''
+                    };
+                }
                 return { day: '', slotNumber: 0, targetSection: '', prefix: '' };
+            }
+
+            const _FACULTY_SECTION_PATTERN = /^(I|II|III|IV|[1-4])\s+([A-Za-z&.-]{2,10})\s+([A-Za-z0-9]{1,4})$/i;
+            const _PURE_ROOM_CODE_PATTERN = /^(?:FF|SF|TF|GF|LH|CR|LAB)\s*-?\s*\d+[A-Z]?$/i;
+            const _CAMPUS_VENUES_LOWER = new Set([
+                'fs lab', 'full stack lab', 'cloud lab', 'cloud & devops lab',
+                'intel ai lab', 'coe lab', '1cloudhub', 'library', 'tba', 'seminar hall', 'auditorium'
+            ]);
+
+            function _looksLikeSectionToken(tok, cat) {
+                if (!tok) return false;
+                const clean = String(tok).trim().replace(/\s+/g, ' ');
+                if (!clean) return false;
+                if (_FACULTY_SECTION_PATTERN.test(clean)) return true;
+                const list = (cat && Array.isArray(cat.sections)) ? cat.sections : [];
+                return list.some(s => String(s.sectionName || '').trim().toLowerCase() === clean.toLowerCase());
+            }
+
+            function _isKnownVenueTokenClient(tok, cat) {
+                if (!tok) return false;
+                const clean = String(tok).trim();
+                const low = clean.toLowerCase();
+                if (!low || low === 'free' || low === '-') return false;
+                if (_PURE_ROOM_CODE_PATTERN.test(clean)) return true;
+                if (_CAMPUS_VENUES_LOWER.has(low)) return true;
+                const venues = (cat && Array.isArray(cat.venues)) ? cat.venues : [];
+                return venues.some(v => String(v.label || '').trim().toLowerCase() === low);
+            }
+
+            function _isPureVenueOrCorruptSubjectLabel(label, cat) {
+                const clean = String(label || '').trim();
+                if (!clean) return true;
+                if (_PURE_ROOM_CODE_PATTERN.test(clean)) return true;
+                if (_CAMPUS_VENUES_LOWER.has(clean.toLowerCase())) return true;
+                if (_looksLikeSectionToken(clean, cat)) return true;
+                return false;
+            }
+
+            window._parseFacultyCellTokens = function (rawVal) {
+                const cat = window._ttSuggestionCatalog || {};
+                const raw = String(rawVal || '').trim();
+                if (!raw || /^(FREE|BREAK|TEA BREAK|LUNCH BREAK|-)$/i.test(raw)) {
+                    return { subject: '', classStr: '', venue: '', dept: '', year: '', section: '', hasSection: false };
+                }
+                const firstSeg = raw.split('|')[0].trim();
+                const parts = firstSeg.split(',').map(s => s.trim()).filter(Boolean);
+                let secIdx = parts.findIndex(p => _looksLikeSectionToken(p, cat));
+                let classStr = secIdx >= 0 ? parts[secIdx] : '';
+                let subject = '';
+                let venue = '';
+
+                if (secIdx >= 0) {
+                    const rem = parts.filter((_, idx) => idx !== secIdx);
+                    if (rem.length >= 2) {
+                        const r0IsVenue = _isKnownVenueTokenClient(rem[0], cat);
+                        const r1IsVenue = _isKnownVenueTokenClient(rem[1], cat);
+                        if (r0IsVenue && !r1IsVenue) {
+                            venue = rem[0];
+                            subject = rem[1];
+                        } else {
+                            subject = rem[0];
+                            venue = rem.slice(1).join(', ');
+                        }
+                    } else if (rem.length === 1) {
+                        if (_isKnownVenueTokenClient(rem[0], cat)) {
+                            venue = rem[0];
+                        } else {
+                            subject = rem[0];
+                        }
+                    }
+                } else {
+                    if (parts.length >= 3) {
+                        subject = parts[0];
+                        classStr = parts[1];
+                        venue = parts.slice(2).join(', ');
+                    } else if (parts.length === 2) {
+                        if (_isKnownVenueTokenClient(parts[0], cat) && !_isKnownVenueTokenClient(parts[1], cat)) {
+                            venue = parts[0];
+                            subject = parts[1];
+                        } else {
+                            subject = parts[0];
+                            venue = _isKnownVenueTokenClient(parts[1], cat) ? parts[1] : '';
+                            if (!venue) classStr = parts[1];
+                        }
+                    } else if (parts.length === 1) {
+                        if (_isKnownVenueTokenClient(parts[0], cat)) venue = parts[0];
+                        else subject = parts[0];
+                    }
+                }
+
+                let dept = '', year = '', section = '';
+                const clsMatch = classStr.match(_FACULTY_SECTION_PATTERN);
+                if (clsMatch) {
+                    const yrMap = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV' };
+                    year = yrMap[clsMatch[1]] || clsMatch[1].toUpperCase();
+                    dept = clsMatch[2].toUpperCase();
+                    section = clsMatch[3].toUpperCase();
+                    classStr = `${year} ${dept} ${section}`;
+                }
+                return { subject, classStr, venue, dept, year, section, hasSection: Boolean(classStr) };
+            };
+
+            window._findInvalidFacultyCells = function (gridData, columns) {
+                const invalid = [];
+                if (!gridData || typeof gridData !== 'object') return invalid;
+                const cols = Array.isArray(columns) ? columns : [];
+                const colLabelByKey = {};
+                cols.forEach(c => { if (c && c.key) colLabelByKey[c.key] = c.label || c.key; });
+                const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                days.forEach(day => {
+                    const row = gridData[day];
+                    if (!row || typeof row !== 'object') return;
+                    Object.entries(row).forEach(([colKey, rawVal]) => {
+                        const clean = String(rawVal || '').trim();
+                        if (!clean || /^(FREE|BREAK|TEA BREAK|LUNCH BREAK|-)$/i.test(clean)) return;
+                        const segments = clean.split('|').map(s => s.trim()).filter(Boolean);
+                        for (const seg of segments) {
+                            const parsed = window._parseFacultyCellTokens(seg);
+                            if (parsed.hasSection && !parsed.subject) {
+                                invalid.push({
+                                    day,
+                                    colKey,
+                                    colLabel: colLabelByKey[colKey] || colKey,
+                                    rawVal: clean,
+                                    classStr: parsed.classStr,
+                                    venue: parsed.venue
+                                });
+                                break;
+                            }
+                        }
+                    });
+                });
+                return invalid;
+            };
+
+            window._normalizeFacultyGridBeforeSave = function (gridData, columns, inputPrefix) {
+                if (!gridData || typeof gridData !== 'object') return;
+                const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                days.forEach(day => {
+                    const row = gridData[day];
+                    if (!row || typeof row !== 'object') return;
+                    Object.keys(row).forEach(colKey => {
+                        const clean = String(row[colKey] || '').trim();
+                        if (!clean || /^(FREE|BREAK|TEA BREAK|LUNCH BREAK|-)$/i.test(clean)) return;
+                        const normSegs = clean.split('|').map(s => s.trim()).filter(Boolean).map(seg => {
+                            const p = window._parseFacultyCellTokens(seg);
+                            if (p.subject && p.classStr) {
+                                return [p.subject, p.classStr, p.venue].filter(Boolean).join(', ');
+                            }
+                            return seg;
+                        });
+                        const nextVal = normSegs.join(' | ');
+                        if (nextVal !== clean) {
+                            row[colKey] = nextVal;
+                            if (inputPrefix) {
+                                const inp = document.getElementById(`${inputPrefix}_${day}_${colKey}`);
+                                if (inp) inp.value = nextVal;
+                            }
+                        }
+                    });
+                });
+            };
+
+            function _getActiveFacultyContextForInput(input, cat) {
+                const staffList = (cat && Array.isArray(cat.staff)) ? cat.staff : [];
+                let targetUsername = '';
+                let targetDisplay = '';
+                if (input && input.closest('#adminFacTtBody')) {
+                    const sel = document.getElementById('adminFacTtSelect');
+                    targetUsername = (sel && sel.value) ? sel.value.trim().toLowerCase() : '';
+                } else {
+                    targetUsername = String(localStorage.getItem('sece_logged_in_user') || '').trim().toLowerCase();
+                    targetDisplay = String(window.currentUserDisplayName || localStorage.getItem('user_name') || '').trim();
+                }
+                let matched = null;
+                if (targetUsername) {
+                    matched = staffList.find(t =>
+                        (t.employeeId && t.employeeId.toLowerCase() === targetUsername) ||
+                        (t.label && _facultyNamesMatchClient(targetUsername, { teacherDisplayName: t.label, teacherName: t.label }))
+                    );
+                }
+                if (!matched && targetDisplay) {
+                    matched = staffList.find(t => _facultyNamesMatchClient(targetDisplay, { teacherDisplayName: t.label, teacherName: t.label }));
+                }
+                if (!matched && input && !input.closest('#adminFacTtBody') && typeof window.staffDirectory !== 'undefined' && Array.isArray(window.staffDirectory)) {
+                    const sd = window.staffDirectory.find(s =>
+                        (s.username && s.username.toLowerCase() === targetUsername) ||
+                        (targetDisplay && s.name && _facultyNamesMatchClient(targetDisplay, { teacherName: s.name }))
+                    );
+                    if (sd) matched = { label: sd.name, dept: sd.dept || '', subjectHandling: sd.subjectHandling || '' };
+                }
+                return {
+                    username: targetUsername,
+                    displayName: (matched && matched.label) || targetDisplay || targetUsername || 'Faculty',
+                    dept: (matched && matched.dept) || '',
+                    subjectHandling: (matched && matched.subjectHandling) || ''
+                };
+            }
+
+            function _findClassSlotOwnerConflict(sectionName, day, slotNumber, facCtx) {
+                if (!sectionName || !day || !slotNumber) return null;
+                const cat = window._ttSuggestionCatalog || {};
+                const list = Array.isArray(cat.assignments) ? cat.assignments : [];
+                const cleanSec = String(sectionName).trim().toLowerCase();
+                const cleanDay = String(day).trim().toLowerCase();
+                const slotInt = parseInt(slotNumber, 10);
+                for (const a of list) {
+                    if (!a || String(a.sectionName || '').trim().toLowerCase() !== cleanSec) continue;
+                    if (String(a.day || '').trim().toLowerCase() !== cleanDay) continue;
+                    if (parseInt(a.slotNumber || 0, 10) !== slotInt) continue;
+                    const ownMatch = (facCtx && facCtx.username && a.teacherUsername && a.teacherUsername.toLowerCase() === facCtx.username.toLowerCase()) ||
+                        (facCtx && facCtx.displayName && _facultyNamesMatchClient(facCtx.displayName, a));
+                    if (!ownMatch) {
+                        const owner = a.teacherDisplayName || a.teacherName || 'Another faculty';
+                        return {
+                            owner,
+                            subjectName: a.subjectName || '',
+                            venue: a.venue || '',
+                            message: `${sectionName} already has ${owner}${a.subjectName ? ` (${a.subjectName})` : ''} on ${a.day} Period ${slotInt}.`
+                        };
+                    }
+                }
+                return null;
             }
 
             window.findFacultyClassConflict = function (facultyText, day, slotNumber, targetSectionName) {
@@ -12177,7 +13553,11 @@ async function initSubstitutionModal() {
                     st.filterText = '';
                     if (kind === 'subject') {
                         st.subject = val;
-                        st.step = st.mode === 'CLASS' ? 'staff' : 'dept';
+                        if (st.mode === 'CLASS') {
+                            st.step = 'staff';
+                        } else {
+                            st.step = st.classStr ? (!st.venue ? 'venue' : 'dept') : 'dept';
+                        }
                         _commitSmartTtStateToInput(false);
                     } else if (kind === 'staff') {
                         const ctx = _extractSlotContextFromInput(st.activeInput);
@@ -12206,11 +13586,19 @@ async function initSubstitutionModal() {
                     } else if (kind === 'section') {
                         st.section = val;
                         st.classStr = pickBtn.getAttribute('data-full-sec') || [st.year, st.dept, st.section].filter(Boolean).join(' ');
-                        st.step = 'venue';
+                        st.step = !st.subject ? 'subject' : 'venue';
                         _commitSmartTtStateToInput(false);
                     } else if (kind === 'venue') {
                         st.venue = val;
-                        _commitSmartTtStateToInput(true);
+                        if (st.mode === 'FACULTY' && !st.subject) {
+                            st.step = st.classStr ? 'subject' : 'dept';
+                            _commitSmartTtStateToInput(false);
+                        } else if (st.mode === 'FACULTY' && !st.classStr) {
+                            st.step = 'dept';
+                            _commitSmartTtStateToInput(false);
+                        } else {
+                            _commitSmartTtStateToInput(true);
+                        }
                     }
                     return;
                 }
@@ -12266,30 +13654,23 @@ async function initSubstitutionModal() {
                     st.classStr = '';
                     st.step = !st.subject ? 'subject' : (!st.staff ? 'staff' : (!st.venue ? 'venue' : 'subject'));
                 } else {
-                    st.subject = '';
+                    const parsed = window._parseFacultyCellTokens(raw);
+                    st.subject = parsed.subject || '';
                     st.staff = '';
-                    const classRegex = /^(I|II|III|IV)\s+(\S+)\s+(.+)$/i;
-                    let clsMatch = parts[0] ? parts[0].match(classRegex) : null;
-                    if (clsMatch) {
-                        st.classStr = parts[0];
-                        st.venue = parts[1] || '';
-                    } else if (parts[1] && (clsMatch = parts[1].match(classRegex))) {
-                        st.classStr = parts[1];
-                        st.venue = parts[2] || '';
+                    st.classStr = parsed.classStr || '';
+                    st.venue = parsed.venue || '';
+                    st.dept = parsed.dept || '';
+                    st.year = parsed.year || '';
+                    st.section = parsed.section || '';
+                    if (!st.subject) {
+                        st.step = 'subject';
+                    } else if (!st.classStr) {
+                        st.step = 'dept';
+                    } else if (!st.venue) {
+                        st.step = 'venue';
                     } else {
-                        st.classStr = '';
-                        st.venue = '';
+                        st.step = 'subject';
                     }
-                    if (clsMatch) {
-                        st.year = clsMatch[1].toUpperCase();
-                        st.dept = clsMatch[2].toUpperCase();
-                        st.section = clsMatch[3].toUpperCase();
-                    } else {
-                        st.year = '';
-                        st.dept = '';
-                        st.section = '';
-                    }
-                    st.step = !st.classStr ? 'dept' : (!st.venue ? 'venue' : 'dept');
                 }
             }
 
@@ -12306,6 +13687,7 @@ async function initSubstitutionModal() {
                 } else {
                     const cls = st.classStr || ((st.year && st.dept && st.section) ? `${st.year} ${st.dept} ${st.section}` : '');
                     st.classStr = cls;
+                    if (st.subject) pieces.push(st.subject);
                     if (cls) pieces.push(cls);
                     if (st.venue) pieces.push(st.venue);
                 }
@@ -12336,9 +13718,9 @@ async function initSubstitutionModal() {
             function _positionSmartTtPopover(pop, input) {
                 if (!pop || !input) return;
                 const rect = input.getBoundingClientRect();
-                const popW = Math.min(360, window.innerWidth - 16);
+                const popW = Math.min(380, window.innerWidth - 16);
                 pop.style.width = popW + 'px';
-                const popH = Math.min(pop.offsetHeight || 280, 340);
+                const popH = Math.min(pop.offsetHeight || 290, 350);
 
                 let top = rect.bottom + 6;
                 if (top + popH > window.innerHeight - 10 && rect.top - popH - 6 > 10) {
@@ -12372,10 +13754,11 @@ async function initSubstitutionModal() {
                         { id: 'venue', label: '3. Venue', val: st.venue }
                     ]
                     : [
-                        { id: 'dept', label: '1. Dept', val: st.dept },
-                        { id: 'year', label: '2. Year', val: st.year },
-                        { id: 'section', label: '3. Sec', val: st.section },
-                        { id: 'venue', label: '4. Venue', val: st.venue }
+                        { id: 'subject', label: '1. Subject', val: st.subject },
+                        { id: 'dept', label: '2. Dept', val: st.dept },
+                        { id: 'year', label: '3. Year', val: st.year },
+                        { id: 'section', label: '4. Sec', val: st.section },
+                        { id: 'venue', label: '5. Venue', val: st.venue }
                     ];
 
                 const tabsHtml = steps.map(s => {
@@ -12392,109 +13775,190 @@ async function initSubstitutionModal() {
                 let hintText = '';
 
                 if (st.step === 'subject') {
-                    hintText = 'Pick a stored Subject (auto-advances to next step):';
-                    const list = (cat.subjects || []).filter(s =>
-                        !q || s.label.toLowerCase().includes(q) || (s.title || '').toLowerCase().includes(q) || (s.code || '').toLowerCase().includes(q)
-                    );
-                    itemsHtml = list.length ? list.map(s => {
-                        const meta = [s.code && s.code !== s.label ? s.code : '', s.faculty, s.venue].filter(Boolean).join(' • ');
-                    return `<button type="button" class="btn btn-sm btn-outline-info tt-pop-item text-start d-flex flex-column py-1 px-2" style="max-width:100%;" data-tt-pick="subject" data-val="${esc(s.label)}">
+                    if (st.mode === 'FACULTY') {
+                        const facCtx = _getActiveFacultyContextForInput(input, cat);
+                        const slotCtx = _extractSlotContextFromInput(input);
+                        if (st.classStr && slotCtx.day && slotCtx.slotNumber) {
+                            const secConflict = _findClassSlotOwnerConflict(st.classStr, slotCtx.day, slotCtx.slotNumber, facCtx);
+                            if (secConflict) {
+                                quickHtml += `<div class="alert alert-danger py-1 px-2 mb-2" style="font-size:0.72rem;">
+                    <i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Slot Occupied:</strong> ${esc(secConflict.message)}
+                </div>`;
+                            }
+                        }
+                        hintText = st.classStr
+                            ? `Select Subject handled by ${esc(facCtx.displayName)} for <strong>${esc(st.classStr)}</strong> (next: Venue):`
+                            : `Select Subject handled by ${esc(facCtx.displayName)} (next: Dept → Year → Section):`;
+
+                        const handledTokens = String(facCtx.subjectHandling || '')
+                            .split(/[,/|]+/)
+                            .map(s => s.trim())
+                            .filter(s => s && !_isPureVenueOrCorruptSubjectLabel(s, cat));
+
+                        const mergedSubjects = new Map();
+                        handledTokens.forEach(tok => {
+                            const k = tok.toUpperCase();
+                            mergedSubjects.set(k, { label: tok, code: '', faculty: facCtx.displayName, venue: '', dept: facCtx.dept || '', isOwn: true });
+                        });
+
+                        (cat.subjects || []).forEach(s => {
+                            if (_isPureVenueOrCorruptSubjectLabel(s.label, cat)) return;
+                            const k = String(s.label || '').trim().toUpperCase();
+                            const facMatches = (s.faculty && facCtx.displayName && _facultyNamesMatchClient(facCtx.displayName, { teacherDisplayName: s.faculty, teacherName: s.faculty }))
+                                || handledTokens.some(tok => tok.toUpperCase() === k || (s.code && s.code.toUpperCase() === tok.toUpperCase()));
+                            const existing = mergedSubjects.get(k);
+                            if (existing) {
+                                mergedSubjects.set(k, {
+                                    ...s,
+                                    isOwn: true,
+                                    faculty: s.faculty || existing.faculty
+                                });
+                            } else {
+                                mergedSubjects.set(k, { ...s, isOwn: Boolean(facMatches) });
+                            }
+                        });
+
+                        const list = Array.from(mergedSubjects.values())
+                            .filter(s => !q || s.label.toLowerCase().includes(q) || (s.title || '').toLowerCase().includes(q) || (s.code || '').toLowerCase().includes(q))
+                            .sort((a, b) => {
+                                if (a.isOwn !== b.isOwn) return a.isOwn ? -1 : 1;
+                                const aDept = st.dept && a.dept === st.dept ? 1 : 0;
+                                const bDept = st.dept && b.dept === st.dept ? 1 : 0;
+                                if (aDept !== bDept) return bDept - aDept;
+                                return String(a.label).localeCompare(String(b.label));
+                            });
+
+                        itemsHtml = list.length ? list.map(s => {
+                            const meta = [s.isOwn ? 'You handle' : '', s.dept, s.venue].filter(Boolean).join(' • ');
+                            return `<button type="button" class="btn btn-sm ${s.isOwn ? 'btn-outline-warning' : 'btn-outline-info'} tt-pop-item text-start d-flex flex-column py-1 px-2" style="max-width:100%;" data-tt-pick="subject" data-val="${esc(s.label)}">
+                <span class="fw-bold tt-pop-item-title" style="font-size:0.78rem;">${esc(s.label)}</span>
+                ${meta ? `<span class="tt-pop-item-meta text-truncate" style="font-size:0.66rem; max-width:165px;">${esc(meta)}</span>` : ''}
+            </button>`;
+                        }).join('') : '<div class="text-muted small py-2">No matching subjects. Type Subject, Class, Venue manually or add in Manage Resources.</div>';
+                    } else {
+                        hintText = 'Pick a stored Subject (auto-advances to next step):';
+                        const list = (cat.subjects || []).filter(s =>
+                            !_isPureVenueOrCorruptSubjectLabel(s.label, cat) &&
+                            (!q || s.label.toLowerCase().includes(q) || (s.title || '').toLowerCase().includes(q) || (s.code || '').toLowerCase().includes(q))
+                        );
+                        itemsHtml = list.length ? list.map(s => {
+                            const meta = [s.code && s.code !== s.label ? s.code : '', s.faculty, s.venue].filter(Boolean).join(' • ');
+                            return `<button type="button" class="btn btn-sm btn-outline-info tt-pop-item text-start d-flex flex-column py-1 px-2" style="max-width:100%;" data-tt-pick="subject" data-val="${esc(s.label)}">
                 <span class="fw-bold tt-pop-item-title" style="font-size:0.78rem;">${esc(s.label)}</span>
                 ${meta ? `<span class="tt-pop-item-meta text-truncate" style="font-size:0.66rem; max-width:155px;">${esc(meta)}</span>` : ''}
             </button>`;
-                }).join('') : '<div class="text-muted small py-2">No matching subjects. Type any custom subject or add in Manage Resources.</div>';
-            } else if (st.step === 'staff') {
-                hintText = 'Pick Staff / Faculty (auto-advances to Venue):';
-                const slotCtx = _extractSlotContextFromInput(input);
-                const selectedConflict = (slotCtx.day && slotCtx.slotNumber && st.staff)
-                    ? window.findFacultyClassConflict(st.staff, slotCtx.day, slotCtx.slotNumber, slotCtx.targetSection)
-                    : null;
-                if (selectedConflict) {
-                    quickHtml += `<div class="alert alert-danger py-1 px-2 mb-2" style="font-size:0.72rem;">
+                        }).join('') : '<div class="text-muted small py-2">No matching subjects. Type any custom subject or add in Manage Resources.</div>';
+                    }
+                } else if (st.step === 'staff') {
+                    hintText = 'Pick Staff / Faculty (auto-advances to Venue):';
+                    const slotCtx = _extractSlotContextFromInput(input);
+                    const selectedConflict = (slotCtx.day && slotCtx.slotNumber && st.staff)
+                        ? window.findFacultyClassConflict(st.staff, slotCtx.day, slotCtx.slotNumber, slotCtx.targetSection)
+                        : null;
+                    if (selectedConflict) {
+                        quickHtml += `<div class="alert alert-danger py-1 px-2 mb-2" style="font-size:0.72rem;">
                 <i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Already Assigned:</strong> ${esc(selectedConflict.message)}
             </div>`;
-                }
-                const subMatch = (cat.subjects || []).find(s => s.label.toUpperCase() === st.subject.toUpperCase());
-                if (subMatch && subMatch.faculty) {
-                    const defFull = [st.subject, subMatch.faculty, subMatch.venue || ''].filter(Boolean).join(', ');
-                    const mappedConflict = (slotCtx.day && slotCtx.slotNumber)
-                        ? window.findFacultyClassConflict(subMatch.faculty, slotCtx.day, slotCtx.slotNumber, slotCtx.targetSection)
-                        : null;
-                    quickHtml += `<div class="mb-2">
+                    }
+                    const subMatch = (cat.subjects || []).find(s => s.label.toUpperCase() === st.subject.toUpperCase());
+                    if (subMatch && subMatch.faculty) {
+                        const defFull = [st.subject, subMatch.faculty, subMatch.venue || ''].filter(Boolean).join(', ');
+                        const mappedConflict = (slotCtx.day && slotCtx.slotNumber)
+                            ? window.findFacultyClassConflict(subMatch.faculty, slotCtx.day, slotCtx.slotNumber, slotCtx.targetSection)
+                            : null;
+                        quickHtml += `<div class="mb-2">
                 <button type="button" class="btn btn-sm ${mappedConflict ? 'btn-warning text-dark' : 'btn-success'} w-100 text-start py-1 px-2" style="font-size:0.74rem;" data-tt-quick="${esc(defFull)}">
                     <i class="fa-solid ${mappedConflict ? 'fa-triangle-exclamation' : 'fa-bolt'} me-1"></i>Use Stored Mapping: <strong>${esc(subMatch.faculty)}</strong>${subMatch.venue ? ` (${esc(subMatch.venue)})` : ''}${mappedConflict ? ` <span class="badge bg-danger text-white ms-1">Already in ${esc(mappedConflict.existingSection)}</span>` : ''}
                 </button>
             </div>`;
-                }
-                const list = (cat.staff || []).filter(t =>
-                    !q || t.label.toLowerCase().includes(q) || (t.dept || '').toLowerCase().includes(q) || (t.employeeId || '').toLowerCase().includes(q)
-                );
-                itemsHtml = list.length ? list.map(t => {
-                    const busy = (slotCtx.day && slotCtx.slotNumber)
-                        ? window.findFacultyClassConflict(t.label, slotCtx.day, slotCtx.slotNumber, slotCtx.targetSection)
-                        : null;
-                    const meta = [t.dept, t.subjectHandling].filter(Boolean).join(' • ');
-                    return `<button type="button" class="btn btn-sm ${busy ? 'btn-outline-danger' : 'btn-outline-warning'} tt-pop-item text-start d-flex flex-column py-1 px-2" data-tt-pick="staff" data-val="${esc(t.label)}">
+                    }
+                    const list = (cat.staff || []).filter(t =>
+                        !q || t.label.toLowerCase().includes(q) || (t.dept || '').toLowerCase().includes(q) || (t.employeeId || '').toLowerCase().includes(q)
+                    );
+                    itemsHtml = list.length ? list.map(t => {
+                        const busy = (slotCtx.day && slotCtx.slotNumber)
+                            ? window.findFacultyClassConflict(t.label, slotCtx.day, slotCtx.slotNumber, slotCtx.targetSection)
+                            : null;
+                        const meta = [t.dept, t.subjectHandling].filter(Boolean).join(' • ');
+                        return `<button type="button" class="btn btn-sm ${busy ? 'btn-outline-danger' : 'btn-outline-warning'} tt-pop-item text-start d-flex flex-column py-1 px-2" data-tt-pick="staff" data-val="${esc(t.label)}">
                 <span class="fw-semibold tt-pop-item-title" style="font-size:0.76rem;">${esc(t.label)}</span>
                 ${busy ? `<span class="badge bg-danger text-white mt-1" style="font-size:0.62rem;">Already in ${esc(busy.existingSection)} (${esc(busy.existingSubject)})</span>` : (meta ? `<span class="tt-pop-item-meta text-truncate" style="font-size:0.66rem; max-width:155px;">${esc(meta)}</span>` : '')}
             </button>`;
-                }).join('') : '<div class="text-muted small py-2">No matching staff found. Add faculty in Manage Faculty Details to see them here.</div>';
-            } else if (st.step === 'venue') {
-                hintText = 'Pick Venue / Room / Lab to finish:';
-                const list = (cat.venues || []).filter(v =>
-                    !q || v.label.toLowerCase().includes(q) || (v.building || '').toLowerCase().includes(q) || (v.type || '').toLowerCase().includes(q)
-                );
-                itemsHtml = list.length ? list.map(v => {
-                    const meta = [v.type, v.building].filter(Boolean).join(' • ');
-                    return `<button type="button" class="btn btn-sm btn-outline-success tt-pop-item text-start d-flex flex-column py-1 px-2" data-tt-pick="venue" data-val="${esc(v.label)}">
+                    }).join('') : '<div class="text-muted small py-2">No matching staff found. Add faculty in Manage Faculty Details to see them here.</div>';
+                } else if (st.step === 'venue') {
+                    hintText = (st.mode === 'FACULTY' && !st.subject)
+                        ? 'Pick Venue (note: Subject is still required next):'
+                        : 'Pick Venue / Room / Lab to finish:';
+                    if (st.mode === 'FACULTY' && st.subject) {
+                        const subMatch = (cat.subjects || []).find(s => s.label.toUpperCase() === st.subject.toUpperCase());
+                        if (subMatch && subMatch.venue) {
+                            quickHtml += `<div class="mb-2">
+                <button type="button" class="btn btn-sm btn-success w-100 text-start py-1 px-2" style="font-size:0.74rem;" data-tt-pick="venue" data-val="${esc(subMatch.venue)}">
+                    <i class="fa-solid fa-bolt me-1"></i>Use Stored Venue for ${esc(st.subject)}: <strong>${esc(subMatch.venue)}</strong>
+                </button>
+            </div>`;
+                        }
+                    }
+                    const list = (cat.venues || []).filter(v =>
+                        !q || v.label.toLowerCase().includes(q) || (v.building || '').toLowerCase().includes(q) || (v.type || '').toLowerCase().includes(q)
+                    );
+                    itemsHtml = list.length ? list.map(v => {
+                        const meta = [v.type, v.building].filter(Boolean).join(' • ');
+                        return `<button type="button" class="btn btn-sm btn-outline-success tt-pop-item text-start d-flex flex-column py-1 px-2" data-tt-pick="venue" data-val="${esc(v.label)}">
                 <span class="fw-bold tt-pop-item-title" style="font-size:0.76rem;">${esc(v.label)}</span>
                 ${meta ? `<span class="tt-pop-item-meta" style="font-size:0.65rem;">${esc(meta)}</span>` : ''}
             </button>`;
-                }).join('') : '<div class="text-muted small py-2">No matching venues found. Add venues in Manage Venues / Resources.</div>';
-            } else if (st.step === 'dept') {
-                hintText = 'Select Department (next: Year → Section):';
-                const list = (cat.departments || []).filter(d =>
-                    !q || d.code.toLowerCase().includes(q) || (d.name || '').toLowerCase().includes(q)
-                );
-                itemsHtml = list.length ? list.map(d =>
-                    `<button type="button" class="btn btn-sm ${st.dept === d.code ? 'tt-pop-tab-active' : 'btn-outline-info tt-pop-item tt-pop-item-title'} py-1 px-2" data-tt-pick="dept" data-val="${esc(d.code)}">
+                    }).join('') : '<div class="text-muted small py-2">No matching venues found. Add venues in Manage Venues / Resources.</div>';
+                } else if (st.step === 'dept') {
+                    hintText = 'Select Department (next: Year → Section):';
+                    const list = (cat.departments || []).filter(d =>
+                        !q || d.code.toLowerCase().includes(q) || (d.name || '').toLowerCase().includes(q)
+                    );
+                    itemsHtml = list.length ? list.map(d =>
+                        `<button type="button" class="btn btn-sm ${st.dept === d.code ? 'tt-pop-tab-active' : 'btn-outline-info tt-pop-item tt-pop-item-title'} py-1 px-2" data-tt-pick="dept" data-val="${esc(d.code)}">
                 ${esc(d.code)}${d.name && d.name !== d.code ? ` <small class="opacity-75">(${esc(d.name)})</small>` : ''}
             </button>`
-                ).join('') : '<div class="text-muted small py-2">No departments found.</div>';
-            } else if (st.step === 'year') {
-                hintText = `Select Year${st.dept ? ` for ${esc(st.dept)}` : ''} (next: Section):`;
-                const yrs = new Set(['I', 'II', 'III', 'IV']);
-                (cat.sections || []).forEach(s => {
-                    if (!st.dept || s.dept === st.dept) yrs.add(s.year || 'II');
-                });
-                const order = ['I', 'II', 'III', 'IV'];
-                const list = Array.from(yrs).sort((a, b) => order.indexOf(a) - order.indexOf(b));
-                itemsHtml = list.map(y => {
-                    const count = (cat.sections || []).filter(s => (!st.dept || s.dept === st.dept) && s.year === y).length;
-                    return `<button type="button" class="btn btn-sm ${st.year === y ? 'tt-pop-tab-active' : 'btn-outline-info tt-pop-item tt-pop-item-title'} py-1 px-3" data-tt-pick="year" data-val="${esc(y)}">
+                    ).join('') : '<div class="text-muted small py-2">No departments found.</div>';
+                } else if (st.step === 'year') {
+                    hintText = `Select Year${st.dept ? ` for ${esc(st.dept)}` : ''} (next: Section):`;
+                    const yrs = new Set(['I', 'II', 'III', 'IV']);
+                    (cat.sections || []).forEach(s => {
+                        if (!st.dept || s.dept === st.dept) yrs.add(s.year || 'II');
+                    });
+                    const order = ['I', 'II', 'III', 'IV'];
+                    const list = Array.from(yrs).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+                    itemsHtml = list.map(y => {
+                        const count = (cat.sections || []).filter(s => (!st.dept || s.dept === st.dept) && s.year === y).length;
+                        return `<button type="button" class="btn btn-sm ${st.year === y ? 'tt-pop-tab-active' : 'btn-outline-info tt-pop-item tt-pop-item-title'} py-1 px-3" data-tt-pick="year" data-val="${esc(y)}">
                 ${esc(y)} Year ${count ? `<span class="badge bg-secondary ms-1">${count}</span>` : ''}
             </button>`;
-                }).join('');
-            } else if (st.step === 'section') {
-                const ctxLabel = [st.year, st.dept].filter(Boolean).join(' ') || 'Class';
-                hintText = `Select Section for ${esc(ctxLabel)} (next: Venue):`;
-                const matching = (cat.sections || []).filter(s =>
-                    (!st.dept || s.dept === st.dept) &&
-                    (!st.year || s.year === st.year) &&
-                    (!q || s.sectionCode.toLowerCase().includes(q) || s.sectionName.toLowerCase().includes(q))
-                );
-                const shownCodes = new Set();
-                const buttons = [];
-                matching.forEach(s => {
-                    shownCodes.add(s.sectionCode);
-                    buttons.push(`<button type="button" class="btn btn-sm btn-outline-warning tt-pop-item tt-pop-item-title fw-semibold py-1 px-2" data-tt-pick="section" data-val="${esc(s.sectionCode)}" data-full-sec="${esc(s.sectionName)}">
-                ${esc(s.sectionCode)} <small class="tt-pop-item-meta">(${esc(s.sectionName)})</small>
+                    }).join('');
+                } else if (st.step === 'section') {
+                    const ctxLabel = [st.year, st.dept].filter(Boolean).join(' ') || 'Class';
+                    hintText = `Select Section for ${esc(ctxLabel)} (next: ${!st.subject ? 'Subject' : 'Venue'}):`;
+                    const slotCtx = _extractSlotContextFromInput(input);
+                    const facCtx = _getActiveFacultyContextForInput(input, cat);
+                    const matching = (cat.sections || []).filter(s =>
+                        (!st.dept || s.dept === st.dept) &&
+                        (!st.year || s.year === st.year) &&
+                        (!q || s.sectionCode.toLowerCase().includes(q) || s.sectionName.toLowerCase().includes(q))
+                    );
+                    const shownCodes = new Set();
+                    const buttons = [];
+                    matching.forEach(s => {
+                        shownCodes.add(s.sectionCode);
+                        const occupied = (slotCtx.day && slotCtx.slotNumber)
+                            ? _findClassSlotOwnerConflict(s.sectionName, slotCtx.day, slotCtx.slotNumber, facCtx)
+                            : null;
+                        buttons.push(`<button type="button" class="btn btn-sm ${occupied ? 'btn-outline-danger' : 'btn-outline-warning'} tt-pop-item tt-pop-item-title fw-semibold py-1 px-2 text-start" data-tt-pick="section" data-val="${esc(s.sectionCode)}" data-full-sec="${esc(s.sectionName)}">
+                <span>${esc(s.sectionCode)} <small class="tt-pop-item-meta">(${esc(s.sectionName)})</small></span>
+                ${occupied ? `<div class="badge bg-danger text-white mt-1 d-block" style="font-size:0.6rem;">Taken: ${esc(occupied.owner)}</div>` : ''}
             </button>`);
-                });
-                itemsHtml = buttons.length ? buttons.join('') : '<div class="text-muted small py-2">No sections stored for this Dept & Year yet. Create a section in Manage Sections to see it here.</div>';
-            }
+                    });
+                    itemsHtml = buttons.length ? buttons.join('') : '<div class="text-muted small py-2">No sections stored for this Dept & Year yet. Create a section in Manage Sections to see it here.</div>';
+                }
 
-            pop.innerHTML = `
+                pop.innerHTML = `
         <div class="d-flex justify-content-between align-items-center mb-2 pb-1 border-bottom border-secondary">
             <span class="fw-bold text-info" style="font-size:0.75rem;">
                 <i class="fa-solid fa-wand-magic-sparkles me-1"></i>${st.mode === 'FACULTY' ? 'Faculty TT Quick Assign' : 'Period Quick Assign'}
@@ -12510,73 +13974,78 @@ async function initSubstitutionModal() {
         <div class="d-flex flex-wrap gap-1" style="max-height:190px; overflow-y:auto;">${itemsHtml}</div>
     `;
 
-            pop.style.display = 'block';
-            _positionSmartTtPopover(pop, input);
-        };
-
-        function _detectTtCellMode(el) {
-            if (!el || el.tagName !== 'INPUT' || el.type !== 'text') return null;
-            if (el.closest('#ttBuilderGrid') || el.closest('#uatGridBody')) return 'CLASS';
-            if (el.closest('#myTimetableBody') || el.closest('#adminFacTtBody')) return 'FACULTY';
-            return null;
-        }
-
-        (function _initSmartTtSuggestionDelegation() {
-            if (window._smartTtDelegationBound) return;
-            window._smartTtDelegationBound = true;
-
-            const openForInput = (el) => {
-                const mode = _detectTtCellMode(el);
-                if (!mode) return;
-                const alreadyOpen = window._smartTtState.activeInput === el;
-                window._smartTtState.activeInput = el;
-                if (!alreadyOpen) _parseSmartTtInputIntoState(el, mode);
-                window.refreshTtSuggestionCatalog(false);
-                window._renderSmartTtPopover();
+                pop.style.display = 'block';
+                _positionSmartTtPopover(pop, input);
             };
 
-            document.addEventListener('focusin', (e) => {
-                const el = e.target;
-                if (_detectTtCellMode(el)) openForInput(el);
-            });
+            function _detectTtCellMode(el) {
+                if (!el || el.tagName !== 'INPUT' || el.type !== 'text') return null;
+                if (el.closest('#ttBuilderGrid') || el.closest('#uatGridBody')) return 'CLASS';
+                if (el.closest('#myTimetableBody') || el.closest('#adminFacTtBody')) return 'FACULTY';
+                return null;
+            }
 
-            document.addEventListener('click', (e) => {
-                const el = e.target;
-                const mode = _detectTtCellMode(el);
-                if (mode) {
-                    openForInput(el);
-                    return;
-                }
-                const pop = document.getElementById('smartTtSuggestionPopover');
-                if (pop && pop.style.display === 'block' && !pop.contains(el)) {
-                    window.closeSmartTtPopover();
-                }
-            });
+            (function _initSmartTtSuggestionDelegation() {
+                if (window._smartTtDelegationBound) return;
+                window._smartTtDelegationBound = true;
 
-            document.addEventListener('input', (e) => {
-                if (window._smartTtInternalSync) return;
-                const el = e.target;
-                const mode = _detectTtCellMode(el);
-                if (!mode || window._smartTtState.activeInput !== el) return;
-                const val = String(el.value || '');
-                const segs = val.split(',');
-                const segIdx = Math.min(segs.length - 1, mode === 'CLASS' ? 2 : 1);
-                window._smartTtState.filterText = (segs[segIdx] || '').trim();
-                if (mode === 'CLASS') {
-                    window._smartTtState.subject = (segs[0] || '').trim();
-                    window._smartTtState.staff = (segs[1] || '').trim();
-                    window._smartTtState.venue = (segs[2] || '').trim();
-                    const ctx = _extractSlotContextFromInput(el);
-                    if (ctx.day && ctx.slotNumber && window._smartTtState.staff) {
-                        const conflict = window.findFacultyClassConflict(window._smartTtState.staff, ctx.day, ctx.slotNumber, ctx.targetSection);
-                        _notifyInputSlotConflict(el, conflict);
+                const openForInput = (el) => {
+                    const mode = _detectTtCellMode(el);
+                    if (!mode) return;
+                    const alreadyOpen = window._smartTtState.activeInput === el;
+                    window._smartTtState.activeInput = el;
+                    if (!alreadyOpen) _parseSmartTtInputIntoState(el, mode);
+                    window.refreshTtSuggestionCatalog(false);
+                    window._renderSmartTtPopover();
+                };
+
+                document.addEventListener('focusin', (e) => {
+                    const el = e.target;
+                    if (_detectTtCellMode(el)) openForInput(el);
+                });
+
+                document.addEventListener('click', (e) => {
+                    const el = e.target;
+                    const mode = _detectTtCellMode(el);
+                    if (mode) {
+                        openForInput(el);
+                        return;
                     }
-                } else {
-                    window._smartTtState.classStr = (segs[0] || '').trim();
-                    window._smartTtState.venue = (segs[1] || '').trim();
-                }
-                window._renderSmartTtPopover();
-            });
+                    const pop = document.getElementById('smartTtSuggestionPopover');
+                    if (pop && pop.style.display === 'block' && !pop.contains(el)) {
+                        window.closeSmartTtPopover();
+                    }
+                });
+
+                document.addEventListener('input', (e) => {
+                    if (window._smartTtInternalSync) return;
+                    const el = e.target;
+                    const mode = _detectTtCellMode(el);
+                    if (!mode || window._smartTtState.activeInput !== el) return;
+                    const val = String(el.value || '');
+                    const segs = val.split(',');
+                    const segIdx = Math.min(segs.length - 1, 2);
+                    window._smartTtState.filterText = (segs[segIdx] || '').trim();
+                    if (mode === 'CLASS') {
+                        window._smartTtState.subject = (segs[0] || '').trim();
+                        window._smartTtState.staff = (segs[1] || '').trim();
+                        window._smartTtState.venue = (segs[2] || '').trim();
+                        const ctx = _extractSlotContextFromInput(el);
+                        if (ctx.day && ctx.slotNumber && window._smartTtState.staff) {
+                            const conflict = window.findFacultyClassConflict(window._smartTtState.staff, ctx.day, ctx.slotNumber, ctx.targetSection);
+                            _notifyInputSlotConflict(el, conflict);
+                        }
+                    } else {
+                        const parsed = window._parseFacultyCellTokens(val);
+                        window._smartTtState.subject = parsed.subject || '';
+                        window._smartTtState.classStr = parsed.classStr || '';
+                        window._smartTtState.venue = parsed.venue || '';
+                        window._smartTtState.dept = parsed.dept || window._smartTtState.dept;
+                        window._smartTtState.year = parsed.year || window._smartTtState.year;
+                        window._smartTtState.section = parsed.section || window._smartTtState.section;
+                    }
+                    window._renderSmartTtPopover();
+                });
 
             document.addEventListener('keydown', (e) => {
                 if (e.key === 'Escape') window.closeSmartTtPopover();

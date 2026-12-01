@@ -62,26 +62,7 @@ public class StudentController {
                         return ResponseEntity.status(403).body((Student) null);
                     }
                     
-                    existing.setFirstName(studentDetails.getFirstName());
-                    existing.setLastName(studentDetails.getLastName());
-                    existing.setEmail(studentDetails.getEmail());
-                    existing.setCollegeEmail(studentDetails.getCollegeEmail());
-                    existing.setPhone(studentDetails.getPhone());
-                    existing.setParentPhone1(studentDetails.getParentPhone1());
-                    existing.setParentPhone2(studentDetails.getParentPhone2());
-                    existing.setResidentType(studentDetails.getResidentType());
-                    existing.setHostelBlock(studentDetails.getHostelBlock());
-                    existing.setRoomNumber(studentDetails.getRoomNumber());
-                    // Students shouldn't change their semester/section, only Admin/Faculty
-                    if (!isStudent) {
-                        if (studentDetails.getSemester() != null) {
-                            existing.setSemester(studentDetails.getSemester());
-                        }
-                        if (studentDetails.getSection() != null) {
-                            existing.setSection(studentDetails.getSection());
-                        }
-                    }
-                    return ResponseEntity.ok(studentService.saveStudent(existing));
+                    return ResponseEntity.ok(studentService.updateStudentDetails(existing, studentDetails, !isStudent));
                 })
                 .orElse(ResponseEntity.notFound().build());
     }

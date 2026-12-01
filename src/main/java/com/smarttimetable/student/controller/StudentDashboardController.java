@@ -70,9 +70,7 @@ public class StudentDashboardController {
         
         LocalTime currentTime = LocalTime.now(temporaryTimetableService.getCollegeZone());
 
-        List<TimeSlot> allSlots = timeSlotRepository.findAll();
-        // Sort by parsed start time
-        allSlots.sort(Comparator.comparing(slot -> parseTime(slot.getStartTime())));
+        List<TimeSlot> rawSlots = timeSlotRepository.findAll();
 
         Integer targetSem = student.getSemester() != null ? student.getSemester() : section.getSemester();
         List<TimetableEntry> sectionEntries = timetableRepository.findBySectionId(section.getId()).stream()
@@ -115,6 +113,8 @@ public class StudentDashboardController {
         response.put("effectiveSlots", effectiveSlots);
         response.put("upcomingTemporaryChanges", effectiveToday.getOrDefault("upcomingChanges", List.of()));
         response.put("overrideCount", effectiveToday.getOrDefault("overrideCount", 0));
+
+        List<TimeSlot> allSlots = selectActiveStudentSlots(rawSlots, todayEntries, effByPeriod);
 
         if (today.getDayOfWeek().name().equals("SUNDAY")) {
             response.put("status", "HOLIDAY");
@@ -189,19 +189,85 @@ public class StudentDashboardController {
         return ResponseEntity.ok(response);
     }
 
+    private List<TimeSlot> selectActiveStudentSlots(
+            List<TimeSlot> rawSlots,
+            List<TimetableEntry> todayEntries,
+            Map<Integer, Map<String, Object>> effByPeriod) {
+        if (rawSlots == null || rawSlots.isEmpty()) return Collections.emptyList();
+
+        // Collect unique slots by slotNumber (1..7 always included as official college timetable grid)
+        Map<Integer, TimeSlot> byNum = new LinkedHashMap<>();
+        List<TimeSlot> sortedRaw = new ArrayList<>(rawSlots);
+        sortedRaw.sort(Comparator.comparing(s -> s.getSlotNumber() != null ? s.getSlotNumber() : 999));
+
+        List<TimeSlot> selected = new ArrayList<>();
+        for (TimeSlot s : sortedRaw) {
+            Integer num = s.getSlotNumber();
+            if (num == null || byNum.containsKey(num)) continue;
+            if (num >= 1 && num <= 7) {
+                byNum.put(num, s);
+                selected.add(s);
+            }
+        }
+
+        // Only include extra slots (8 = ACT, 9+) if scheduled for this student today AND non-overlapping with P1..P7
+        for (TimeSlot s : sortedRaw) {
+            Integer num = s.getSlotNumber();
+            if (num == null || num < 8 || byNum.containsKey(num)) continue;
+
+            boolean hasScheduledClass = todayEntries.stream().anyMatch(e ->
+                    e.getTimeSlot() != null && Objects.equals(e.getTimeSlot().getId(), s.getId())
+                            && e.getSubject() != null
+                            && !"FREE".equalsIgnoreCase(String.valueOf(e.getSubject().getSubjectName()).trim()));
+            boolean hasTempOverride = effByPeriod != null && effByPeriod.containsKey(num)
+                    && Boolean.TRUE.equals(effByPeriod.get(num).get("isTemporaryOverride"));
+            if (!hasScheduledClass && !hasTempOverride) continue;
+
+            LocalTime st = parseTime(s.getStartTime());
+            LocalTime en = parseTime(s.getEndTime());
+            boolean overlapsCore = selected.stream().anyMatch(core -> {
+                LocalTime cst = parseTime(core.getStartTime());
+                LocalTime cen = parseTime(core.getEndTime());
+                return st.isBefore(cen) && en.isAfter(cst);
+            });
+            if (!overlapsCore) {
+                byNum.put(num, s);
+                selected.add(s);
+            }
+        }
+
+        selected.sort(Comparator.comparing(slot -> parseTime(slot.getStartTime())));
+        return selected;
+    }
+
     private LocalTime parseTime(String timeStr) {
         if (timeStr == null) return LocalTime.MIN;
-        timeStr = timeStr.trim().replace(".", ":").toUpperCase();
+        String cleaned = timeStr.trim().replace(".", ":").toUpperCase(Locale.US);
         try {
-            if (timeStr.contains("AM") || timeStr.contains("PM")) {
-                DateTimeFormatter formatter = DateTimeFormatter.ofPattern("hh:mm a", java.util.Locale.US);
-                return LocalTime.parse(timeStr, formatter);
+            if (cleaned.contains("AM") || cleaned.contains("PM")) {
+                DateTimeFormatter fmt = DateTimeFormatter.ofPattern("h:mm a", Locale.US);
+                return LocalTime.parse(cleaned, fmt);
             } else {
-                return LocalTime.parse(timeStr);
+                DateTimeFormatter fmt24 = DateTimeFormatter.ofPattern("H:mm", Locale.US);
+                return LocalTime.parse(cleaned, fmt24);
             }
-        } catch (java.time.format.DateTimeParseException e) {
+        } catch (DateTimeParseException e) {
             return LocalTime.MIN;
         }
+    }
+
+    private String formatDisplayTime(String rawTime) {
+        LocalTime t = parseTime(rawTime);
+        if (t.equals(LocalTime.MIN) && (rawTime == null || !rawTime.contains("00:00"))) {
+            return rawTime != null ? rawTime : "--:--";
+        }
+        return t.format(DateTimeFormatter.ofPattern("hh:mm a", Locale.US));
+    }
+
+    private String slotDisplayName(TimeSlot slot) {
+        if (slot == null || slot.getSlotNumber() == null) return "Period";
+        if (slot.getSlotNumber() == 8) return "Activity (ACT)";
+        return "Period " + slot.getSlotNumber();
     }
 
     private String determineBreakName(LocalTime breakStart, LocalTime breakEnd) {
@@ -218,9 +284,9 @@ public class StudentDashboardController {
         Map<String, Object> eff = effByPeriod != null ? effByPeriod.get(slot.getSlotNumber()) : null;
         if (eff != null && Boolean.TRUE.equals(eff.get("isTemporaryOverride"))) {
             Map<String, Object> period = new HashMap<>();
-            period.put("name", "Period " + slot.getSlotNumber());
-            period.put("startTime", eff.getOrDefault("startTime", slot.getStartTime()));
-            period.put("endTime", eff.getOrDefault("endTime", slot.getEndTime()));
+            period.put("name", slotDisplayName(slot));
+            period.put("startTime", formatDisplayTime(String.valueOf(eff.getOrDefault("startTime", slot.getStartTime()))));
+            period.put("endTime", formatDisplayTime(String.valueOf(eff.getOrDefault("endTime", slot.getEndTime()))));
             period.put("subject", eff.getOrDefault("effectiveSubject", "FREE"));
             period.put("faculty", eff.getOrDefault("effectiveFaculty", "-"));
             period.put("room", eff.getOrDefault("effectiveVenue", "-"));
@@ -229,9 +295,9 @@ public class StudentDashboardController {
             return period;
         }
         Map<String, Object> period = new HashMap<>();
-        period.put("name", "Period " + slot.getSlotNumber());
-        period.put("startTime", slot.getStartTime());
-        period.put("endTime", slot.getEndTime());
+        period.put("name", slotDisplayName(slot));
+        period.put("startTime", formatDisplayTime(slot.getStartTime()));
+        period.put("endTime", formatDisplayTime(slot.getEndTime()));
         
         TimetableEntry entry = entries.stream()
             .filter(e -> e.getTimeSlot().getId().equals(slot.getId()))

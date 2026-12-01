@@ -60,44 +60,15 @@ public class StudentService {
                 throw new IllegalArgumentException("A student with Register Number " + student.getRegisterNumber() + " already exists!");
             }
         }
-        if (student.getDepartment() != null && student.getDepartment().getId() == null && student.getDepartment().getName() != null) {
-            student.setDepartment(departmentRepository.findByCode(student.getDepartment().getName())
-                    .orElseGet(() -> departmentRepository.findByName(student.getDepartment().getName())
-                    .orElseGet(() -> {
-                        com.smarttimetable.admin.entity.Department d = new com.smarttimetable.admin.entity.Department();
-                        d.setName(student.getDepartment().getName());
-                        d.setCode(student.getDepartment().getName().toUpperCase());
-                        return departmentRepository.save(d);
-                    })));
-        }
-        if (student.getCourse() != null && student.getCourse().getId() == null && student.getCourse().getName() != null) {
-            student.setCourse(courseRepository.findByCode(student.getCourse().getName())
-                    .orElseGet(() -> courseRepository.findByName(student.getCourse().getName())
-                    .orElseGet(() -> {
-                        com.smarttimetable.admin.entity.Course c = new com.smarttimetable.admin.entity.Course();
-                        c.setName(student.getCourse().getName());
-                        c.setCode(student.getCourse().getName().toUpperCase());
-                        c.setDepartment(student.getDepartment());
-                        return courseRepository.save(c);
-                    })));
-        }
-        if (student.getSection() != null && student.getSection().getSectionName() != null) {
-            String normalizedSec = normalizeSectionName(
-                    student.getSection().getSectionName(),
-                    student.getDepartment() != null ? student.getDepartment().getCode() : null,
-                    student.getSemester()
-            );
-            student.setSection(sectionRepository.findAll().stream()
-                    .filter(s -> s.getSectionName() != null && s.getSectionName().equalsIgnoreCase(normalizedSec))
-                    .findFirst()
-                    .orElseGet(() -> {
-                        com.smarttimetable.advisor.entity.Section s = new com.smarttimetable.advisor.entity.Section();
-                        s.setSectionName(normalizedSec);
-                        s.setCourse(student.getCourse());
-                        s.setSemester(student.getSemester() != null ? student.getSemester() : 3);
-                        return sectionRepository.save(s);
-                    }));
-        }
+        com.smarttimetable.admin.entity.Department resolvedDept = resolveOrCreateDepartment(student.getDepartment());
+        if (resolvedDept != null) student.setDepartment(resolvedDept);
+
+        com.smarttimetable.admin.entity.Course resolvedCourse = resolveOrCreateCourse(student.getCourse(), student.getDepartment());
+        if (resolvedCourse != null) student.setCourse(resolvedCourse);
+
+        com.smarttimetable.advisor.entity.Section resolvedSec = resolveOrCreateSection(
+                student.getSection(), student.getDepartment(), student.getCourse(), student.getSemester());
+        if (resolvedSec != null) student.setSection(resolvedSec);
 
         if (student.getId() == null && student.getSection() != null && student.getSection().getId() != null) {
             long currentCount = studentRepository.countBySectionId(student.getSection().getId());
@@ -138,6 +109,104 @@ public class StudentService {
         }
         
         return studentRepository.save(student);
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public Student updateStudentDetails(Student existing, Student studentDetails, boolean allowAcademicUpdate) {
+        existing.setFirstName(studentDetails.getFirstName());
+        existing.setLastName(studentDetails.getLastName());
+        existing.setEmail(studentDetails.getEmail());
+        existing.setCollegeEmail(studentDetails.getCollegeEmail());
+        existing.setPhone(studentDetails.getPhone());
+        existing.setParentPhone1(studentDetails.getParentPhone1());
+        existing.setParentPhone2(studentDetails.getParentPhone2());
+        existing.setResidentType(studentDetails.getResidentType());
+        existing.setHostelBlock(studentDetails.getHostelBlock());
+        existing.setRoomNumber(studentDetails.getRoomNumber());
+
+        if (allowAcademicUpdate) {
+            if (studentDetails.getSemester() != null) {
+                existing.setSemester(studentDetails.getSemester());
+            }
+            com.smarttimetable.admin.entity.Department resolvedDept = resolveOrCreateDepartment(studentDetails.getDepartment());
+            if (resolvedDept != null) existing.setDepartment(resolvedDept);
+
+            com.smarttimetable.admin.entity.Course resolvedCourse = resolveOrCreateCourse(studentDetails.getCourse(), existing.getDepartment());
+            if (resolvedCourse != null) existing.setCourse(resolvedCourse);
+
+            com.smarttimetable.advisor.entity.Section resolvedSec = resolveOrCreateSection(
+                    studentDetails.getSection(), existing.getDepartment(), existing.getCourse(), existing.getSemester());
+            if (resolvedSec != null) existing.setSection(resolvedSec);
+        }
+
+        if (existing.getUser() != null) {
+            String syncedEmail = (studentDetails.getEmail() != null && !studentDetails.getEmail().isBlank())
+                    ? studentDetails.getEmail()
+                    : studentDetails.getCollegeEmail();
+            if (syncedEmail != null && !syncedEmail.isBlank()) {
+                existing.getUser().setEmail(syncedEmail);
+            }
+        }
+        return studentRepository.save(existing);
+    }
+
+    private com.smarttimetable.admin.entity.Department resolveOrCreateDepartment(com.smarttimetable.admin.entity.Department dept) {
+        if (dept == null) return null;
+        if (dept.getId() != null) return dept;
+        String key = (dept.getCode() != null && !dept.getCode().isBlank()) ? dept.getCode().trim() : dept.getName();
+        if (key == null || key.isBlank()) return null;
+        String cleanKey = key.trim();
+        return departmentRepository.findByCode(cleanKey)
+                .or(() -> departmentRepository.findByCode(cleanKey.toUpperCase()))
+                .or(() -> departmentRepository.findByName(cleanKey))
+                .orElseGet(() -> {
+                    com.smarttimetable.admin.entity.Department d = new com.smarttimetable.admin.entity.Department();
+                    d.setName(dept.getName() != null && !dept.getName().isBlank() ? dept.getName().trim() : cleanKey);
+                    d.setCode(cleanKey.toUpperCase());
+                    return departmentRepository.save(d);
+                });
+    }
+
+    private com.smarttimetable.admin.entity.Course resolveOrCreateCourse(com.smarttimetable.admin.entity.Course course, com.smarttimetable.admin.entity.Department dept) {
+        if (course == null) return null;
+        if (course.getId() != null) return course;
+        String key = (course.getCode() != null && !course.getCode().isBlank()) ? course.getCode().trim() : course.getName();
+        if (key == null || key.isBlank()) return null;
+        String cleanKey = key.trim();
+        return courseRepository.findByCode(cleanKey)
+                .or(() -> courseRepository.findByCode(cleanKey.toUpperCase()))
+                .or(() -> courseRepository.findByName(cleanKey))
+                .orElseGet(() -> {
+                    com.smarttimetable.admin.entity.Course c = new com.smarttimetable.admin.entity.Course();
+                    c.setName(course.getName() != null && !course.getName().isBlank() ? course.getName().trim() : cleanKey);
+                    c.setCode(cleanKey.toUpperCase());
+                    c.setDepartment(dept);
+                    return courseRepository.save(c);
+                });
+    }
+
+    private com.smarttimetable.advisor.entity.Section resolveOrCreateSection(
+            com.smarttimetable.advisor.entity.Section sec,
+            com.smarttimetable.admin.entity.Department dept,
+            com.smarttimetable.admin.entity.Course course,
+            Integer semester) {
+        if (sec == null || sec.getSectionName() == null || sec.getSectionName().isBlank()) return null;
+        if (sec.getId() != null) return sec;
+        String normalizedSec = normalizeSectionName(
+                sec.getSectionName(),
+                dept != null ? dept.getCode() : null,
+                semester
+        );
+        return sectionRepository.findAll().stream()
+                .filter(s -> s.getSectionName() != null && s.getSectionName().equalsIgnoreCase(normalizedSec))
+                .findFirst()
+                .orElseGet(() -> {
+                    com.smarttimetable.advisor.entity.Section s = new com.smarttimetable.advisor.entity.Section();
+                    s.setSectionName(normalizedSec);
+                    s.setCourse(course);
+                    s.setSemester(semester != null ? semester : 3);
+                    return sectionRepository.save(s);
+                });
     }
 
     private String normalizeSectionName(String raw, String deptCode, Integer semester) {

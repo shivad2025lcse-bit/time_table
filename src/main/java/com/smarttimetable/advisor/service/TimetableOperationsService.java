@@ -120,6 +120,36 @@ public class TimetableOperationsService {
     }
 
     public CustomSubject saveCustomSubject(CustomSubject sub) {
+        if (sub == null) return null;
+        String codeKey = sub.getSubjectCode() != null ? sub.getSubjectCode().trim() : "";
+        String shortKey = sub.getShortName() != null ? sub.getShortName().trim() : codeKey;
+        if (shortKey.isEmpty() && !codeKey.isEmpty()) shortKey = codeKey;
+        sub.setShortName(shortKey);
+        sub.setSubjectCode(codeKey.isEmpty() ? shortKey : codeKey);
+
+        CustomSubject existing = null;
+        if (sub.getId() != null) {
+            existing = subjectRepo.findById(sub.getId()).orElse(null);
+        }
+        if (existing == null) {
+            final String targetCode = sub.getSubjectCode();
+            final String targetShort = sub.getShortName();
+            existing = subjectRepo.findAll().stream()
+                    .filter(s -> (targetCode != null && !targetCode.isEmpty() && s.getSubjectCode() != null
+                                    && s.getSubjectCode().trim().equalsIgnoreCase(targetCode))
+                            || (targetShort != null && !targetShort.isEmpty() && s.getShortName() != null
+                                    && s.getShortName().trim().equalsIgnoreCase(targetShort)))
+                    .findFirst().orElse(null);
+        }
+        if (existing != null) {
+            existing.setShortName(sub.getShortName());
+            existing.setSubjectCode(sub.getSubjectCode());
+            existing.setTitle(sub.getTitle());
+            existing.setFaculty(sub.getFaculty());
+            existing.setCategory(sub.getCategory());
+            existing.setVenue(sub.getVenue());
+            return subjectRepo.save(existing);
+        }
         return subjectRepo.save(sub);
     }
 
@@ -133,6 +163,26 @@ public class TimetableOperationsService {
     }
 
     public CustomVenue saveCustomVenue(CustomVenue venue) {
+        if (venue == null) return null;
+        String cleanName = venue.getName() != null ? venue.getName().trim() : "";
+        venue.setName(cleanName);
+
+        CustomVenue existing = null;
+        if (venue.getId() != null) {
+            existing = venueRepo.findById(venue.getId()).orElse(null);
+        }
+        if (existing == null && !cleanName.isEmpty()) {
+            existing = venueRepo.findAll().stream()
+                    .filter(v -> v.getName() != null && v.getName().trim().equalsIgnoreCase(cleanName))
+                    .findFirst().orElse(null);
+        }
+        if (existing != null) {
+            existing.setName(cleanName);
+            existing.setVenueType(venue.getVenueType());
+            existing.setBlock(venue.getBlock());
+            existing.setCapacity(venue.getCapacity());
+            return venueRepo.save(existing);
+        }
         return venueRepo.save(venue);
     }
 
@@ -233,7 +283,9 @@ public class TimetableOperationsService {
             String rawLabel = (s.getSubjectName() != null && !s.getSubjectName().isBlank())
                     ? s.getSubjectName().trim()
                     : (s.getSubjectCode() != null ? s.getSubjectCode().trim() : "");
-            if (rawLabel.isEmpty() || rawLabel.equalsIgnoreCase("FREE"))
+            if (rawLabel.isEmpty() || rawLabel.equalsIgnoreCase("FREE")
+                    || rawLabel.matches("(?i)^(?:ff|sf|tf|gf|lh|cr|lab)\\s*-?\\s*\\d+[a-z]?$")
+                    || rawLabel.equalsIgnoreCase("TBA"))
                 continue;
             String deptCode = (s.getDepartment() != null && s.getDepartment().getCode() != null)
                     ? s.getDepartment().getCode().trim().toUpperCase()

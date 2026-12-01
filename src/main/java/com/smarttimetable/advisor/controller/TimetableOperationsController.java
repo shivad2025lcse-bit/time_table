@@ -208,6 +208,12 @@ public class TimetableOperationsController {
                 return service.saveCustomSubject(sub);
         }
 
+        @PutMapping("/custom-subjects/{id}")
+        public CustomSubject updateCustomSubject(@PathVariable Long id, @RequestBody CustomSubject sub) {
+                sub.setId(id);
+                return service.saveCustomSubject(sub);
+        }
+
         @DeleteMapping("/custom-subjects/{id}")
         public void deleteCustomSubject(@PathVariable Long id) {
                 service.deleteCustomSubject(id);
@@ -221,6 +227,12 @@ public class TimetableOperationsController {
 
         @PostMapping("/custom-venues")
         public CustomVenue saveCustomVenue(@RequestBody CustomVenue venue) {
+                return service.saveCustomVenue(venue);
+        }
+
+        @PutMapping("/custom-venues/{id}")
+        public CustomVenue updateCustomVenue(@PathVariable Long id, @RequestBody CustomVenue venue) {
+                venue.setId(id);
                 return service.saveCustomVenue(venue);
         }
 
@@ -288,12 +300,14 @@ public class TimetableOperationsController {
                                         .body(java.util.Map.of("error", "Faculty can only edit their own timetable."));
                 }
                 String dataJson = payload.getOrDefault("dataJson", "{}");
-                FacultyTimetable saved = service.saveFacultyTimetable(username, dataJson, actor);
-                return ResponseEntity.ok(java.util.Map.of(
-                                "username", saved.getUsername(),
-                                "dataJson", saved.getDataJson(),
-                                "updatedBy", saved.getUpdatedBy() != null ? saved.getUpdatedBy() : "",
-                                "updatedAt", saved.getUpdatedAt() != null ? saved.getUpdatedAt().toString() : ""));
+                try {
+                        Map<String, Object> result = facultyTimetableSyncService.saveAndSyncFacultyTimetable(username, dataJson, actor);
+                        return ResponseEntity.ok(result);
+                } catch (FacultyTimetableSyncService.FacultyConflictException conflictEx) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT).body(java.util.Map.of(
+                                        "error", conflictEx.getMessage(),
+                                        "conflicts", conflictEx.getConflicts()));
+                }
         }
 
         @PostMapping("/sync-faculty-timetables")

@@ -1083,7 +1083,8 @@ public class TemporaryTimetableService {
             case 5 -> new String[]{"13:40", "14:30"};
             case 6 -> new String[]{"14:30", "15:20"};
             case 7 -> new String[]{"15:20", "16:10"};
-            default -> new String[]{"16:15", "17:05"};
+            case 8 -> new String[]{"16:10", "17:00"};
+            default -> new String[]{"17:00", "17:50"};
         };
     }
 

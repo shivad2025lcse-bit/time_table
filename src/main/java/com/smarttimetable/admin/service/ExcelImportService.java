@@ -586,8 +586,8 @@ public class ExcelImportService {
                 return s;
             }
         }
-        String start = periodIdx == 8 ? "14:40" : String.format("%02d:00", Math.min(20, 8 + periodIdx));
-        String end = periodIdx == 8 ? "15:30" : String.format("%02d:50", Math.min(20, 8 + periodIdx));
+        String start = periodIdx == 8 ? "16:10" : String.format("%02d:00", Math.min(20, 8 + periodIdx));
+        String end = periodIdx == 8 ? "17:00" : String.format("%02d:50", Math.min(20, 8 + periodIdx));
         TimeSlot created = timeSlotRepository.save(new TimeSlot(periodIdx, start, end));
         slots.add(created);
         return created;
@@ -602,8 +602,7 @@ public class ExcelImportService {
                 {"12:00", "13:00"},
                 {"13:40", "14:30"},
                 {"14:30", "15:20"},
-                {"15:20", "16:10"},
-                {"14:40", "15:30"}
+                {"15:20", "16:10"}
         };
         for (int i = 0; i < defaults.length; i++) {
             final int num = i + 1;
