@@ -621,9 +621,40 @@
             position:absolute; right:10px; top:50%; transform:translateY(-50%);
             border:0; background:transparent; color:#94a3b8; cursor:pointer;
         }
-        #loginScreen input.form-control:-webkit-autofill,
-        #loginScreen input.form-control:-webkit-autofill:hover,
-        #loginScreen input.form-control:-webkit-autofill:focus {
+        body[data-theme="light"] #loginScreen .login-form-card .form-control,
+        html[data-theme="light"] #loginScreen .login-form-card .form-control {
+            background-color: #ffffff !important;
+            color: #0f172a !important;
+            border-color: #cbd5e1 !important;
+            caret-color: #0f172a !important;
+        }
+        body[data-theme="light"] #loginScreen .login-form-card .form-control::placeholder,
+        html[data-theme="light"] #loginScreen .login-form-card .form-control::placeholder {
+            color: #94a3b8 !important;
+        }
+        body[data-theme="light"] .password-wrap .toggle-password,
+        html[data-theme="light"] .password-wrap .toggle-password {
+            color: #475569 !important;
+        }
+        body[data-theme="light"] input.form-control:-webkit-autofill,
+        body[data-theme="light"] input.form-control:-webkit-autofill:hover,
+        body[data-theme="light"] input.form-control:-webkit-autofill:focus,
+        body[data-theme="light"] input.form-control:-webkit-autofill:active,
+        html[data-theme="light"] input.form-control:-webkit-autofill,
+        html[data-theme="light"] input.form-control:-webkit-autofill:hover,
+        html[data-theme="light"] input.form-control:-webkit-autofill:focus,
+        html[data-theme="light"] input.form-control:-webkit-autofill:active {
+            -webkit-text-fill-color: #0f172a !important;
+            -webkit-box-shadow: 0 0 0 1000px #ffffff inset !important;
+            background-color: #ffffff !important;
+            color: #0f172a !important;
+            caret-color: #0f172a !important;
+            transition: background-color 5000s ease-in-out 0s;
+        }
+        body:not([data-theme="light"]) #loginScreen input.form-control:-webkit-autofill,
+        body:not([data-theme="light"]) #loginScreen input.form-control:-webkit-autofill:hover,
+        body:not([data-theme="light"]) #loginScreen input.form-control:-webkit-autofill:focus,
+        body:not([data-theme="light"]) #loginScreen input.form-control:-webkit-autofill:active {
             -webkit-text-fill-color: #f8fafc !important;
             -webkit-box-shadow: 0 0 0 1000px #1e293b inset !important;
             transition: background-color 5000s ease-in-out 0s;
