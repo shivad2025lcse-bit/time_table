@@ -902,7 +902,8 @@ async function operationsApiRequest(path, options = {}) {
         throw new Error(message || `Request failed (${response.status})`);
     }
     if (response.status === 204) return null;
-    return response.json();
+    const body = await response.text();
+    return body.trim() ? JSON.parse(body) : null;
 }
 
 async function syncStaffDirectoryFromBackend() {
@@ -1475,6 +1476,9 @@ async function handleArrangeSubstitution(e) {
     }
     substitutions[key] = substitution;
     saveSubstitutions();
+    renderCoverageRequests();
+    renderAdminLeaveNotifications();
+    window.updateAnnouncementTicker?.();
 
     await savePeriodNotificationToAPI({
         date: subNotifDate,
@@ -1609,6 +1613,7 @@ async function cancelSubstitution(key) {
     }
     renderTimetableGrid();
     renderTodaysSubstitutions();
+    window.updateAnnouncementTicker?.();
     showToast('Substitution Cancelled', 'Reverted back to the original scheduled faculty for that period.');
 }
 
@@ -2042,6 +2047,7 @@ async function requestToCover(key) {
     }
     saveCoverageRequests();
     renderCoverageRequests();
+    window.updateAnnouncementTicker?.();
     showToast('Request Sent', `Your request to cover ${req.subject} (Period ${req.pIdx + 1}, ${req.section}) was sent to ${req.absentStaff}. Waiting for their confirmation.`);
 }
 
@@ -2124,6 +2130,8 @@ async function respondToCoverageRequest(key, accept) {
         renderCoverageRequests();
         renderTimetableGrid();
         renderTodaysSubstitutions();
+        renderAdminLeaveNotifications();
+        window.updateAnnouncementTicker?.();
     }
 
     function renderCoverageRequests() {
@@ -2141,10 +2149,13 @@ async function respondToCoverageRequest(key, accept) {
         list.innerHTML = todays.map(([key, r]) => {
             const isMyLeave = isMatchingFaculty(r.absentStaff, { name: myName, displayName: myName });
             const isAdmin = currentUserRole === 'ADMIN';
+            const substitution = substitutions[key];
+            const coveredBy = substitution?.substituteFaculty || (r.status === 'ACCEPTED' ? r.requestedBy : '');
+            const isCovered = Boolean(substitution || r.status === 'ACCEPTED');
             let actions = '';
-            if (r.status === 'OPEN' && !isMyLeave) {
+            if (r.status === 'OPEN' && !isMyLeave && !isCovered) {
                 actions = `<button class="btn btn-sm btn-outline-success py-0" onclick="requestToCover('${key}')">Request to Cover</button>`;
-            } else if (r.status === 'REQUESTED' && (isMyLeave || isAdmin)) {
+            } else if (r.status === 'REQUESTED' && !isCovered && (isMyLeave || isAdmin)) {
                 actions = `<button class="btn btn-sm btn-success py-0 me-1" onclick="respondToCoverageRequest('${key}', true)">Accept</button>
                        <button class="btn btn-sm btn-outline-danger py-0" onclick="respondToCoverageRequest('${key}', false)">Decline</button>`;
             }
@@ -2159,15 +2170,21 @@ async function respondToCoverageRequest(key, accept) {
                 REQUESTED: `<span class="badge bg-info text-dark">Requested by ${r.requestedBy}</span>`,
                 ACCEPTED: `<span class="badge bg-success">Covered by ${r.requestedBy}</span>`
             }[r.status] || '';
+            const coverageStatusBadge = isCovered
+                ? `<span class="badge bg-success">${coveredBy ? `Covered by ${coveredBy}` : 'Covered'}</span>`
+                : statusBadge;
+            const leavePeriodMessage = isCovered
+                ? `<strong>${r.absentStaff}</strong> is on leave &mdash; Period ${r.pIdx + 1} ${coveredBy ? `is covered by <strong>${coveredBy}</strong>` : 'is covered'}`
+                : `<strong>${r.absentStaff}</strong> is on leave &mdash; Period ${r.pIdx + 1}`;
             const rowHighlight = isMyLeave ? 'border-start border-3 border-warning' : '';
             return `<li class="list-group-item bg-dark text-white small ${rowHighlight}">
             <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
                 <div>
                     ${isMyLeave ? '<span class="badge bg-warning text-dark me-1">You</span>' : ''}
-                    <strong>${r.absentStaff}</strong> is on leave - Period ${r.pIdx + 1} (${r.subject}), ${r.section}, ${r.venue}.
+                    ${leavePeriodMessage} (${r.subject}), ${r.section}, ${r.venue}.
                     ${r.reason ? '<br><span class="text-muted">Reason: ' + r.reason + '</span>' : ''}
                 </div>
-                <div class="text-end">${statusBadge}<br>${actions}${cancelBtn}</div>
+                <div class="text-end">${coverageStatusBadge}<br>${actions}${cancelBtn}</div>
             </div>
         </li>`;
         }).join('');
@@ -2260,9 +2277,25 @@ async function initSubstitutionModal() {
     }
 }
 
-        function renderAdminLeaveNotifications() {
+        async function renderAdminLeaveNotifications() {
             const list = document.getElementById('adminAbsentNotifList');
             if (!list) return;
+
+            list.innerHTML = '<div class="text-muted small">Refreshing leave and substitution status...</div>';
+            try {
+                await Promise.all([
+                    syncSubstitutionsFromBackend(),
+                    syncCoverageRequestsFromBackend(),
+                    fetchPeriodNotificationsFromAPI()
+                ]);
+            } catch (error) {
+                console.error('Unable to refresh leave and substitution notifications:', error);
+                const errorMessage = document.createElement('div');
+                errorMessage.className = 'alert alert-danger small mb-0';
+                errorMessage.textContent = `Could not refresh leave and substitution notifications: ${error.message || 'request failed'}`;
+                list.replaceChildren(errorMessage);
+                return;
+            }
 
             const dateStr = todayDateStr();
             const todaysLeaves = {};
@@ -2287,38 +2320,36 @@ async function initSubstitutionModal() {
                 const notifs = loadPeriodNotifications().filter(n => n.date === dateStr);
                 notifs.forEach(n => {
                     if (n.source !== 'leave') return;
+                    const pIdxVal = parseInt(n.period) - 1;
+                    const periodDay = n.day || getTodayDayName();
+                    const matchingSubstitution = n.section && periodDay
+                        ? substitutions[substitutionKey(n.date, n.section, periodDay, pIdxVal)]
+                        : null;
+                    const substituteFaculty = matchingSubstitution?.substituteFaculty
+                        || (n.staff && n.staff.trim().toLowerCase() !== 'coverage pending' ? n.staff : '');
                     // Even if originalFaculty is missing (e.g. manual entry without absent staff), we want to show it.
                     let fac = n.originalFaculty;
                     if (!fac || fac.trim() === '') {
-                        const pIdx = parseInt(n.period) - 1;
                         const sec = n.section || (typeof currentSection !== 'undefined' ? currentSection : 'II CSE C');
-                        let dayName = n.day;
-                        if (!dayName) {
-                            const daysArr = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-                            const dObj = new Date(n.date);
-                            if (!isNaN(dObj.getTime())) dayName = daysArr[dObj.getDay()];
-                        }
-
-                        if (sec && dayName && timetableData[sec] && timetableData[sec][dayName] && timetableData[sec][dayName][pIdx]) {
-                            fac = timetableData[sec][dayName][pIdx].faculty;
+                        if (sec && periodDay && timetableData[sec] && timetableData[sec][periodDay] && timetableData[sec][periodDay][pIdxVal]) {
+                            fac = timetableData[sec][periodDay][pIdxVal].faculty;
                         }
                         if (!fac || fac.trim() === '' || fac === '-') {
                             fac = 'Unknown/Vacant Faculty';
                         }
                     }
                     if (!todaysLeaves[fac]) todaysLeaves[fac] = [];
-                    const pIdxVal = parseInt(n.period) - 1;
                     const exists = todaysLeaves[fac].find(r => parseInt(r.pIdx) === pIdxVal && (r.section === n.section || !n.section));
                     if (!exists) {
                         todaysLeaves[fac].push({
                             pIdx: pIdxVal,
                             section: n.section || 'All',
-                            status: n.staff ? 'ACCEPTED' : 'OPEN',
-                            requestedBy: n.staff
+                            status: substituteFaculty ? 'ACCEPTED' : 'OPEN',
+                            requestedBy: substituteFaculty || null
                         });
-                    } else if (n.staff) {
+                    } else if (substituteFaculty) {
                         exists.status = 'ACCEPTED';
-                        exists.requestedBy = n.staff;
+                        exists.requestedBy = substituteFaculty;
                     }
                 });
             }
@@ -7678,6 +7709,36 @@ async function initSubstitutionModal() {
                     const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : '';
                     const today = typeof todayDateStr === 'function' ? todayDateStr() : new Date().toISOString().split('T')[0];
                     const allNotifs = loadPeriodNotifications().filter(n => n.date === today);
+                    const tickerPeriodKey = n =>
+                        `${n.date}__${n.section || ''}__${n.day || getTodayDayName()}__${Number(n.period) - 1}`;
+                    const leavePeriodKeys = new Set(
+                        allNotifs.filter(n => n.source === 'leave').map(tickerPeriodKey)
+                    );
+                    const tickerNotificationText = n => {
+                        const periodKey = tickerPeriodKey(n);
+                        const coverage = coverageRequests[periodKey];
+                        const substitution = substitutions[periodKey];
+                        const substituteFaculty = substitution?.substituteFaculty
+                            || (coverage?.status === 'ACCEPTED' ? coverage.requestedBy : '')
+                            || (n.staff && n.staff.trim().toLowerCase() !== 'coverage pending' ? n.staff : '');
+                        const periodLabel = `Period ${n.period} (${n.section})`;
+
+                        if (n.source === 'leave') {
+                            const facultyStatus = n.originalFaculty ? `Faculty ${n.originalFaculty} is on leave. ` : '';
+                            if (substituteFaculty) return `${facultyStatus}${periodLabel} is covered by ${substituteFaculty}.`;
+                            if (coverage?.status === 'REQUESTED' && coverage.requestedBy) {
+                                return `${facultyStatus}${periodLabel} coverage requested by ${coverage.requestedBy}.`;
+                            }
+                            return `${facultyStatus}${periodLabel} is open for coverage.`;
+                        }
+                        if (n.source === 'substitution') {
+                            return `${periodLabel} is covered by ${substituteFaculty || n.staff}.`;
+                        }
+                        if (n.source === 'auto') {
+                            return `${periodLabel} assignment updated to ${n.staff}.`;
+                        }
+                        return `${periodLabel} handled by ${n.staff}.`;
+                    };
 
                     if (role === 'STUDENT') {
                         let studentSec = window.currentSection;
@@ -7691,21 +7752,19 @@ async function initSubstitutionModal() {
                         badgeCount = classNotifs.length;
 
                         // For the marquee: only show specific class substitutions
-                        const exactClassNotifs = allNotifs.filter(n => n.section === window.currentSection);
+                        const exactClassNotifs = allNotifs.filter(n =>
+                            n.section === window.currentSection
+                            && !(n.source === 'substitution' && leavePeriodKeys.has(tickerPeriodKey(n)))
+                        );
                         exactClassNotifs.forEach(n => {
-                            const facultyStatus = n.source === 'leave' && n.originalFaculty
-                                ? `Faculty ${n.originalFaculty} is on leave. `
-                                : '';
-                            const msg = `${facultyStatus}Period ${n.period} will be handled by ${n.staff}.`;
-                            announcements.push({ text: msg });
+                            announcements.push({ text: tickerNotificationText(n) });
                         });
                     } else if (role === 'ADMIN' || role === 'FACULTY') {
-                        allNotifs.filter(n => n.source !== 'admin_faculty_tt_change').forEach(n => {
-                            const leaveStatus = n.source === 'leave' && n.originalFaculty
-                                ? `Faculty ${n.originalFaculty} is on leave. `
-                                : '';
-                            const msg = `${leaveStatus}Period ${n.period} (${n.section}) handled by ${n.staff}.`;
-                            announcements.push({ text: msg });
+                        allNotifs.filter(n =>
+                            n.source !== 'admin_faculty_tt_change'
+                            && !(n.source === 'substitution' && leavePeriodKeys.has(tickerPeriodKey(n)))
+                        ).forEach(n => {
+                            announcements.push({ text: tickerNotificationText(n) });
                         });
 
                         // Count only leave records and coverage requests in the leave notification badge.

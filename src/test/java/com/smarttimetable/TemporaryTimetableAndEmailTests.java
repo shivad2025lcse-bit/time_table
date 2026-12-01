@@ -54,6 +54,7 @@ class TemporaryTimetableAndEmailTests {
     @Autowired private FacultyLeaveRepository facultyLeaveRepo;
     @Autowired private CoverageRequestRepository coverageRequestRepo;
     @Autowired private SubstitutionRepository substitutionRepo;
+    @Autowired private PeriodNotificationRepository periodNotificationRepo;
     @Autowired private ClassroomRepository classroomRepo;
     @Autowired private TimeSlotRepository slotRepo;
     @Autowired private TimetableRepository timetableRepo;
@@ -650,6 +651,29 @@ class TemporaryTimetableAndEmailTests {
                 assertThat(request.getAbsentStaff()).isEqualTo("Mr. Kumar"));
         assertThat(substitutionRepo.findAll()).anySatisfy(substitution ->
                 assertThat(substitution.getOriginalFaculty()).isEqualTo("Mr. Kumar"));
+
+        Long substitutionId = substitutionRepo.findByDateAndSectionName(nextMonday, secA.getSectionName()).get(0).getId();
+        mockMvc.perform(delete("/api/operations/substitutions/" + substitutionId)
+                        .header("Authorization", "Bearer " + fac2Jwt))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete("/api/operations/substitutions/" + substitutionId)
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isNoContent());
+        assertThat(substitutionRepo.findByDateAndSectionName(nextMonday, secA.getSectionName())).isEmpty();
+
+        PeriodNotification periodNotification = new PeriodNotification();
+        periodNotification.setDate(nextMonday);
+        periodNotification.setDay("Monday");
+        periodNotification.setPeriodIndex(2);
+        periodNotification.setSectionName(secA.getSectionName());
+        periodNotification.setOriginalFaculty("Mr. Kumar");
+        periodNotification.setStaff("Ms. Priya");
+        periodNotification.setSource("substitution");
+        periodNotification = periodNotificationRepo.save(periodNotification);
+        mockMvc.perform(delete("/api/operations/period-notifications/" + periodNotification.getId())
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isNoContent());
+        assertThat(periodNotificationRepo.findById(periodNotification.getId())).isEmpty();
 
         Long leaveId = facultyLeaveRepo.findByDate(nextMonday).get(0).getId();
         mockMvc.perform(delete("/api/faculty-leaves/" + leaveId)

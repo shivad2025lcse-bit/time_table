@@ -244,8 +244,9 @@ public class TimetableOperationsController {
         }
 
         @DeleteMapping("/period-notifications/{id}")
-        public void deletePeriodNotification(@PathVariable Long id) {
+        public ResponseEntity<Void> deletePeriodNotification(@PathVariable Long id) {
                 service.deletePeriodNotification(id);
+                return ResponseEntity.noContent().build();
         }
 
         // Faculty Personal Timetables (viewable/editable by Admin and the owning
