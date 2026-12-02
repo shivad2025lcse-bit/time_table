@@ -58,14 +58,27 @@ public class ExcelImportService {
         return importTimetableExcel(file, sectionName, null);
     }
 
+    private static final Set<String> FOREIGN_TIMETABLE_HEADERS = Set.of(
+            "employeeid", "facultyid", "empid", "facultyname", "subjecthandling",
+            "registernumber", "regno", "rollno", "registerno", "regnum", "studentname",
+            "parent1mobile", "parentphone1", "parentmobile1", "residenttype", "hostelblock",
+            "venuename", "venuetype", "capacity", "seats",
+            "subjectcode", "coursecode", "subjecttitle", "subjectname", "shortname", "facultyincharge",
+            "personalemail", "collegeemail", "officialemail"
+    );
+
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importTimetableExcel(MultipartFile file, String sectionName, Integer explicitSemester) throws Exception {
         if (file == null || file.isEmpty()) {
-            throw new Exception("Excel/CSV file is empty");
+            throw new IllegalArgumentException("Excel/CSV file is empty");
+        }
+        String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase(Locale.ROOT) : "";
+        if (!(originalFilename.endsWith(".xlsx") || originalFilename.endsWith(".xls") || originalFilename.endsWith(".csv"))) {
+            throw new IllegalArgumentException("Invalid file uploaded for Timetable. Please upload a valid .xlsx, .xls, or .csv file.");
         }
         String cleanSection = sectionName != null ? sectionName.trim() : "";
         if (cleanSection.isEmpty()) {
-            throw new Exception("Target section name is required");
+            throw new IllegalArgumentException("Target section name is required");
         }
 
         Section section = sectionRepository.findBySectionName(cleanSection).orElse(null);
@@ -79,7 +92,18 @@ public class ExcelImportService {
 
         List<List<String>> rows = readTabularRows(file);
         if (rows.isEmpty()) {
-            throw new Exception("Uploaded file has no readable rows");
+            throw new IllegalArgumentException("Uploaded file has no readable rows");
+        }
+
+        // Reject spreadsheets belonging to Faculty, Students, Subjects, or Venues
+        for (int r = 0; r < Math.min(rows.size(), 3); r++) {
+            for (String cell : rows.get(r)) {
+                String norm = cell == null ? "" : cell.replaceAll("[\\uFEFF*_:\\s-]+", "").toLowerCase(Locale.ROOT);
+                if (FOREIGN_TIMETABLE_HEADERS.contains(norm)) {
+                    throw new IllegalArgumentException(
+                            "Invalid file uploaded for Timetable. Expected Day and Period columns (e.g., Day, Period 1..7), not a different sheet type.");
+                }
+            }
         }
 
         // Detect header row & map columns to periods P1..P7 (skipping Tea/Lunch Break/Activity columns)
@@ -97,8 +121,13 @@ public class ExcelImportService {
             }
         }
         if (colToPeriod.isEmpty()) {
-            // Positional fallback: col 0 = Day, cols 1..7 = P1..P7 (skipping header row if row 0 says Day)
-            if (!rows.get(0).isEmpty() && rows.get(0).get(0).toLowerCase().contains("day")) {
+            boolean row0HasDayHeader = !rows.get(0).isEmpty() && rows.get(0).get(0).toLowerCase(Locale.ROOT).contains("day");
+            boolean row0IsWeekday = !rows.get(0).isEmpty() && normalizeDayName(rows.get(0).get(0)) != null;
+            if (!row0HasDayHeader && !row0IsWeekday) {
+                throw new IllegalArgumentException(
+                        "Invalid file uploaded for Timetable. Ensure columns include Day and Period 1..7 (or P1..P7).");
+            }
+            if (row0HasDayHeader) {
                 headerIdx = 1;
             }
             for (int p = 1; p <= 7; p++) {
@@ -107,12 +136,26 @@ public class ExcelImportService {
         }
 
         Map<String, Map<String, String>> gridData = new LinkedHashMap<>();
+        Set<String> seenDaysInFile = new HashSet<>();
+        int skippedDuplicates = 0;
         int nonEmptyCells = 0;
         for (int r = headerIdx; r < rows.size(); r++) {
             List<String> row = rows.get(r);
             if (row == null || dayCol >= row.size()) continue;
             String day = normalizeDayName(row.get(dayCol));
             if (day == null) continue;
+
+            if (!seenDaysInFile.add(day)) {
+                for (Integer colIdx : colToPeriod.keySet()) {
+                    String dupVal = colIdx < row.size() && row.get(colIdx) != null ? row.get(colIdx).trim() : "";
+                    String dupUpper = dupVal.toUpperCase(Locale.ROOT);
+                    if (!dupVal.isEmpty() && !dupUpper.equals("FREE") && !dupUpper.equals("BREAK")
+                            && !dupUpper.equals("TEA BREAK") && !dupUpper.equals("LUNCH BREAK") && !dupVal.equals("-")) {
+                        skippedDuplicates++;
+                    }
+                }
+                continue;
+            }
 
             Map<String, String> dayGrid = gridData.computeIfAbsent(day, k -> new LinkedHashMap<>());
             for (Map.Entry<Integer, Integer> mapping : colToPeriod.entrySet()) {
@@ -133,19 +176,75 @@ public class ExcelImportService {
             }
         }
 
-        if (gridData.isEmpty() || nonEmptyCells == 0) {
+        if (gridData.isEmpty() || (nonEmptyCells == 0 && skippedDuplicates == 0)) {
             throw new Exception("No valid timetable day/period entries found. Ensure columns include Day and P1..P7 (or Period 1..7).");
         }
 
-        int savedCount = replaceSectionTimetableFromGrid(section, semester, gridData);
+        // Skip slots that already exist in DB for this section+semester and upload only remaining new slots
+        List<TimetableEntry> existingForSec = timetableRepository.findBySectionId(section.getId()).stream()
+                .filter(e -> e.getSemester() == null || Objects.equals(e.getSemester(), semester))
+                .toList();
+        Map<String, TimetableEntry> existingByDaySlot = new LinkedHashMap<>();
+        for (TimetableEntry e : existingForSec) {
+            String d = normalizeDayName(e.getDay());
+            Integer sn = e.getTimeSlot() != null ? e.getTimeSlot().getSlotNumber() : null;
+            if (d != null && sn != null) {
+                existingByDaySlot.putIfAbsent(d + "|" + sn, e);
+            }
+        }
+
+        int skippedExisting = 0;
+        Map<String, Map<String, String>> newOnlyGrid = new LinkedHashMap<>();
+        Map<String, Map<String, String>> effectiveGrid = new LinkedHashMap<>();
+
+        for (Map.Entry<String, Map<String, String>> dayEntry : gridData.entrySet()) {
+            String day = dayEntry.getKey();
+            Map<String, String> periods = dayEntry.getValue();
+            Map<String, String> effRow = effectiveGrid.computeIfAbsent(day, k -> new LinkedHashMap<>());
+            Map<String, String> newRow = newOnlyGrid.computeIfAbsent(day, k -> new LinkedHashMap<>());
+            for (Map.Entry<String, String> cellEntry : periods.entrySet()) {
+                String pKey = cellEntry.getKey();
+                String val = cellEntry.getValue();
+                Integer sn = FacultyTimetableSyncService.resolveSlotNumberForGridKey(pKey);
+                if (val == null || val.isEmpty() || sn == null) {
+                    effRow.putIfAbsent(pKey, "");
+                    continue;
+                }
+                TimetableEntry existingEntry = existingByDaySlot.get(day + "|" + sn);
+                if (existingEntry != null) {
+                    skippedExisting++;
+                    effRow.put(pKey, formatTimetableEntryCell(existingEntry));
+                } else {
+                    newRow.put(pKey, val);
+                    effRow.put(pKey, val);
+                }
+            }
+        }
+        for (Map.Entry<String, TimetableEntry> eEntry : existingByDaySlot.entrySet()) {
+            TimetableEntry ex = eEntry.getValue();
+            String d = normalizeDayName(ex.getDay());
+            Integer sn = ex.getTimeSlot() != null ? ex.getTimeSlot().getSlotNumber() : null;
+            if (d != null && sn != null) {
+                String pKey = sn == 8 ? "ACT" : ("P" + sn);
+                effectiveGrid.computeIfAbsent(d, k -> new LinkedHashMap<>())
+                        .putIfAbsent(pKey, formatTimetableEntryCell(ex));
+            }
+        }
+
+        int savedCount = insertSectionTimetableFromGrid(section, semester, newOnlyGrid);
 
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("message", "Imported " + savedCount + " periods for " + section.getSectionName() + " (Sem " + semester + ") into the database.");
+        int totalRemoved = skippedDuplicates + skippedExisting;
+        String msg = "Imported " + savedCount + " new period(s) for " + section.getSectionName() + " (Sem " + semester + ") into the database"
+                + (totalRemoved > 0 ? " (removed/skipped " + skippedDuplicates + " duplicate and " + skippedExisting + " already-existing)." : ".");
+        response.put("message", msg);
         response.put("entriesSaved", savedCount);
+        response.put("skippedDuplicates", skippedDuplicates);
+        response.put("skippedExisting", skippedExisting);
         response.put("sectionName", section.getSectionName());
         response.put("sectionId", section.getId());
         response.put("semester", semester);
-        response.put("grid", gridData);
+        response.put("grid", effectiveGrid);
         return response;
     }
 
@@ -497,6 +596,42 @@ public class ExcelImportService {
         return response;
     }
 
+    private String formatTimetableEntryCell(TimetableEntry e) {
+        if (e == null || e.getSubject() == null) return "";
+        String sub = e.getSubject().getSubjectName() != null && !e.getSubject().getSubjectName().isBlank()
+                ? e.getSubject().getSubjectName().trim()
+                : (e.getSubject().getSubjectCode() != null ? e.getSubject().getSubjectCode().trim() : "");
+        String fac = e.getAssignedFaculty() != null && !e.getAssignedFaculty().isBlank()
+                ? e.getAssignedFaculty().trim()
+                : (e.getTeacher() != null ? ((e.getTeacher().getDisplayName() != null && !e.getTeacher().getDisplayName().isBlank())
+                        ? e.getTeacher().getDisplayName().trim() : e.getTeacher().getName().trim()) : "");
+        String ven = e.getAssignedVenue() != null && !e.getAssignedVenue().isBlank()
+                ? e.getAssignedVenue().trim()
+                : (e.getClassroom() != null ? e.getClassroom().getRoomNumber()
+                        : (e.getLaboratory() != null ? e.getLaboratory().getLabName() : ""));
+        List<String> parts = new ArrayList<>();
+        if (!sub.isEmpty()) parts.add(sub);
+        if (!fac.isEmpty()) parts.add(fac);
+        if (ven != null && !ven.isEmpty()) parts.add(ven);
+        return String.join(", ", parts);
+    }
+
+    private int insertSectionTimetableFromGrid(Section section, int semester, Map<String, Map<String, String>> gridData) {
+        boolean hasNew = gridData != null && gridData.values().stream()
+                .filter(Objects::nonNull)
+                .flatMap(m -> m.values().stream())
+                .anyMatch(v -> v != null && !v.trim().isEmpty() && !v.trim().equalsIgnoreCase("FREE") && !v.trim().equals("-"));
+        if (!hasNew) {
+            return 0;
+        }
+        List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
+                section != null ? section.getSectionName() : "", semester, gridData);
+        if (!conflicts.isEmpty()) {
+            throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
+        }
+        return persistGridEntries(section, semester, gridData);
+    }
+
     private int replaceSectionTimetableFromGrid(Section section, int semester, Map<String, Map<String, String>> gridData) {
         List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
                 section != null ? section.getSectionName() : "", semester, gridData);
@@ -510,6 +645,10 @@ public class ExcelImportService {
         if (!existing.isEmpty()) {
             timetableRepository.deleteAll(existing);
         }
+        return persistGridEntries(section, semester, gridData);
+    }
+
+    private int persistGridEntries(Section section, int semester, Map<String, Map<String, String>> gridData) {
 
         List<TimeSlot> slots = ensureTimeSlots();
         List<Subject> allSubjects = subjectRepository.findAll();

@@ -20,6 +20,7 @@ import org.springframework.web.multipart.MultipartFile;
 import javax.imageio.ImageIO;
 import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.*;
@@ -38,6 +39,96 @@ public class AiTimetableParserService {
             "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
     );
 
+    public static final String INVALID_TIMETABLE_MSG =
+            "Not a valid timetable file or supported timetable format. Please upload a valid timetable PDF or image.";
+
+    private static final Pattern DAY_WORD_PATTERN = Pattern.compile(
+            "\\b(mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\\b",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern TIMETABLE_SIGNAL_PATTERN = Pattern.compile(
+            "\\b(timetable|time\\s*table|day\\s*order|period|periods|lunch\\s*break|tea\\s*break|break|faculty|venue|subject|class\\s*advisor)\\b|\\b\\d{1,2}[:.]\\d{2}\\b",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static boolean isSupportedUpload(String originalName, String contentType) {
+        if (contentType.contains("pdf") || originalName.endsWith(".pdf")) {
+            return true;
+        }
+        if (contentType.startsWith("image/")) {
+            return contentType.contains("png") || contentType.contains("jpeg")
+                    || contentType.contains("jpg") || contentType.contains("webp")
+                    || contentType.contains("gif");
+        }
+        return originalName.endsWith(".png") || originalName.endsWith(".jpg")
+                || originalName.endsWith(".jpeg") || originalName.endsWith(".webp")
+                || originalName.endsWith(".gif");
+    }
+
+    private static boolean isValidImageBytes(byte[] bytes, String originalName, String contentType) {
+        if (bytes == null || bytes.length < 12) {
+            return false;
+        }
+        boolean isWebp = contentType.contains("webp") || originalName.endsWith(".webp");
+        if (isWebp) {
+            return bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                    && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
+        }
+        try {
+            BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytes));
+            return img != null && img.getWidth() > 20 && img.getHeight() > 20;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static boolean looksLikeTimetableText(String rawText) {
+        if (rawText == null || rawText.trim().isEmpty()) {
+            return false;
+        }
+        Set<String> matchedDays = new HashSet<>();
+        Matcher dayMatcher = DAY_WORD_PATTERN.matcher(rawText);
+        while (dayMatcher.find()) {
+            matchedDays.add(dayMatcher.group(1).toLowerCase().substring(0, 3));
+        }
+        if (matchedDays.size() < 2) {
+            return false;
+        }
+        return TIMETABLE_SIGNAL_PATTERN.matcher(rawText).find();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static int countValidGridEntries(Object gridObj) {
+        if (!(gridObj instanceof Map<?, ?> gridMap)) {
+            return 0;
+        }
+        int validDays = 0;
+        int validSlots = 0;
+        for (String day : DAYS) {
+            Object dayVal = gridMap.get(day);
+            if (!(dayVal instanceof List<?> slots)) {
+                continue;
+            }
+            boolean dayHasSlot = false;
+            for (Object slotObj : slots) {
+                if (!(slotObj instanceof Map<?, ?> slot)) {
+                    continue;
+                }
+                Object subObj = slot.get("sub");
+                String sub = subObj != null ? subObj.toString().trim() : "";
+                if (!sub.isEmpty() && !"FREE".equalsIgnoreCase(sub) && !"-".equals(sub)) {
+                    validSlots++;
+                    dayHasSlot = true;
+                }
+            }
+            if (dayHasSlot) {
+                validDays++;
+            }
+        }
+        return validDays >= 2 ? validSlots : 0;
+    }
+
     public Map<String, Object> parseTimetableFile(MultipartFile file) throws Exception {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("Uploaded file is empty.");
@@ -45,16 +136,25 @@ public class AiTimetableParserService {
 
         String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
         String contentType = file.getContentType() != null ? file.getContentType().toLowerCase() : "";
+        if (!isSupportedUpload(originalName, contentType)) {
+            throw new IllegalArgumentException(INVALID_TIMETABLE_MSG);
+        }
         boolean isPdf = contentType.contains("pdf") || originalName.endsWith(".pdf");
 
         byte[] imageBytes;
         String imageMime;
         PdfParseResult pdfParsed = null;
+        String rawPdfText = "";
 
         if (isPdf) {
             try (PDDocument document = PDDocument.load(file.getBytes())) {
                 if (document.getNumberOfPages() == 0) {
-                    throw new IllegalArgumentException("PDF file has no pages.");
+                    throw new IllegalArgumentException(INVALID_TIMETABLE_MSG);
+                }
+                try {
+                    rawPdfText = new PDFTextStripper().getText(document);
+                } catch (Exception ignored) {
+                    rawPdfText = "";
                 }
                 PDFRenderer renderer = new PDFRenderer(document);
                 BufferedImage rendered = renderer.renderImageWithDPI(0, 200);
@@ -64,15 +164,23 @@ public class AiTimetableParserService {
                 imageMime = "image/png";
 
                 pdfParsed = extractFromPdf(document);
+            } catch (IllegalArgumentException iae) {
+                throw iae;
+            } catch (IOException ioe) {
+                throw new IllegalArgumentException(INVALID_TIMETABLE_MSG);
             }
         } else {
             imageBytes = file.getBytes();
+            if (!isValidImageBytes(imageBytes, originalName, contentType)) {
+                throw new IllegalArgumentException(INVALID_TIMETABLE_MSG);
+            }
             imageMime = (contentType.startsWith("image/")) ? contentType : "image/png";
         }
 
         String previewImageDataUrl = "data:" + imageMime + ";base64," + Base64.getEncoder().encodeToString(imageBytes);
 
-        if (pdfParsed != null && pdfParsed.grid != null && !pdfParsed.grid.isEmpty()) {
+        if (pdfParsed != null && pdfParsed.grid != null && !pdfParsed.grid.isEmpty()
+                && countValidGridEntries(pdfParsed.grid) >= 2) {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("data", pdfParsed.grid);
             result.put("metadata", pdfParsed.metadata);
@@ -82,10 +190,18 @@ public class AiTimetableParserService {
             return result;
         }
 
+        // Reject searchable text PDFs that clearly do not contain a timetable grid.
+        if (isPdf && rawPdfText != null && rawPdfText.trim().length() >= 45 && !looksLikeTimetableText(rawPdfText)) {
+            throw new IllegalArgumentException(INVALID_TIMETABLE_MSG);
+        }
+
         if (geminiApiKey != null && !geminiApiKey.trim().isEmpty()) {
             try {
                 String jsonText = callGeminiVision(imageBytes, imageMime);
                 Map<String, Object> parsed = objectMapper.readValue(jsonText, new TypeReference<Map<String, Object>>() {});
+                if (parsed.get("error") != null || countValidGridEntries(parsed.get("data")) < 2) {
+                    throw new IllegalArgumentException(INVALID_TIMETABLE_MSG);
+                }
                 parsed.putIfAbsent("previewImage", previewImageDataUrl);
                 if (pdfParsed != null && !pdfParsed.metadata.isEmpty()) {
                     parsed.put("metadata", pdfParsed.metadata);
@@ -93,6 +209,8 @@ public class AiTimetableParserService {
                 parsed.put("extractionMode", "GEMINI_AI");
                 parsed.put("needsClientOcr", false);
                 return parsed;
+            } catch (IllegalArgumentException iae) {
+                throw iae;
             } catch (Exception ex) {
                 System.err.println("[AiTimetableParser] Gemini vision failed, falling back to client OCR: " + ex.getMessage());
             }
@@ -126,7 +244,10 @@ public class AiTimetableParserService {
         inlinePart.put("inlineData", inlineData);
 
         Map<String, Object> textPart = new HashMap<>();
-        String prompt = "Extract the timetable information from this image. "
+        String prompt = "First verify if this image is a valid school/college class or faculty weekly timetable schedule grid "
+                + "(showing weekdays and periods). If the image is NOT a timetable (e.g., flowchart, diagram, notice, photo, or unrelated document), "
+                + "return ONLY raw JSON: {\"error\": \"Not a valid timetable file. Please upload a correct timetable PDF or image.\"}. "
+                + "Otherwise extract the timetable information from this image. "
                 + "Return ONLY a valid JSON format. The JSON should be an object containing a single key 'data'. "
                 + "The 'data' key should contain an object where keys are the Days of the week (Monday, Tuesday, Wednesday, Thursday, Friday, Saturday) "
                 + "and the values are an array of 7 objects representing the 7 periods. "

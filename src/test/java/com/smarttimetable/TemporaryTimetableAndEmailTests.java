@@ -986,7 +986,11 @@ class TemporaryTimetableAndEmailTests {
                 .andExpect(jsonPath("$.grid.Monday.P2").value("102"));
 
         List<TimetableEntry> dbAfterXlsx = timetableRepo.findBySectionId(secA.getId());
-        assertThat(dbAfterXlsx).hasSize(2);
+        // 1 pre-existing Monday P3 entry from setupFixtures preserved + 2 newly imported (Monday P1, P2) = 3 total
+        assertThat(dbAfterXlsx).hasSize(3);
+        assertThat(dbAfterXlsx).anyMatch(e -> e.getTimeSlot() != null && e.getTimeSlot().getSlotNumber() == 1);
+        assertThat(dbAfterXlsx).anyMatch(e -> e.getTimeSlot() != null && e.getTimeSlot().getSlotNumber() == 2);
+        assertThat(dbAfterXlsx).anyMatch(e -> e.getTimeSlot() != null && e.getTimeSlot().getSlotNumber() == 3);
 
         // Admin import .csv (with UTF-8 BOM & quoted cell) for semester 4 succeeds cleanly
         String csvContent = "\uFEFFDay,Period 1,Tea Break,Period 2\nTuesday,\"CS401, Ms. Priya, CR101\",TEA BREAK,FREE\n";
@@ -1677,5 +1681,140 @@ class TemporaryTimetableAndEmailTests {
                         .header("Authorization", "Bearer " + adminJwt))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.deleted").value(true));
+    }
+
+    @Test
+    void testTimetableExcelImportRemovesDuplicatesAndExistingSlotsUploadsRemainingOnly() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        // 1. Seed initial Period 1 on Monday for secA (Sem 3) via first CSV import
+        String firstCsv = "Day,Period 1\nMonday,\"CS301, Mr. Kumar, CR101\"\n";
+        org.springframework.mock.web.MockMultipartFile firstFile = new org.springframework.mock.web.MockMultipartFile(
+                "file", "initial.csv", "text/csv", firstCsv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        mockMvc.perform(multipart("/api/timetable/import-excel")
+                        .file(firstFile)
+                        .param("section", secA.getSectionName())
+                        .param("semester", "3")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entriesSaved").value(1));
+
+        // 2. Import file with:
+        //    - existing Monday P1 ("CS999, Mr. Kumar, CR999") -> already exists in DB for Monday P1 -> skipped/preserved
+        //    - duplicate Monday row -> removed
+        //    - new Wednesday P3 ("CS305, Ms. Priya, CR102") -> uploaded
+        String secondCsv = String.join("\n",
+                "Day,Period 1,Period 3",
+                "Monday,\"CS999, Mr. Kumar, CR999\",",
+                "Monday,\"CS888, Ms. Priya, CR888\",\"CS777, Ms. Priya, CR777\"",
+                "Wednesday,,\"CS305, Ms. Priya, CR102\""
+        );
+        org.springframework.mock.web.MockMultipartFile secondFile = new org.springframework.mock.web.MockMultipartFile(
+                "file", "with-dups.csv", "text/csv", secondCsv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        mockMvc.perform(multipart("/api/timetable/import-excel")
+                        .file(secondFile)
+                        .param("section", secA.getSectionName())
+                        .param("semester", "3")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entriesSaved").value(1))
+                .andExpect(jsonPath("$.skippedExisting").value(1))
+                .andExpect(jsonPath("$.skippedDuplicates").value(2))
+                .andExpect(jsonPath("$.grid.Monday.P1").value("CS301, Mr. Kumar, CR101"))
+                .andExpect(jsonPath("$.grid.Wednesday.P3").value("CS305, Ms. Priya, CR102"));
+    }
+
+    @Test
+    void testTimetableUploadImageRejectsNonTimetablePdfAndUnsupportedFiles() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        // 1. Create a real text PDF that represents a non-timetable flowchart/diagram report
+        byte[] nonTimetablePdfBytes;
+        try (org.apache.pdfbox.pdmodel.PDDocument doc = new org.apache.pdfbox.pdmodel.PDDocument();
+             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+            org.apache.pdfbox.pdmodel.PDPage page = new org.apache.pdfbox.pdmodel.PDPage();
+            doc.addPage(page);
+            try (org.apache.pdfbox.pdmodel.PDPageContentStream cs = new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, page)) {
+                cs.beginText();
+                cs.setFont(org.apache.pdfbox.pdmodel.font.PDType1Font.HELVETICA_BOLD, 12);
+                cs.newLineAtOffset(50, 700);
+                cs.showText("Student Role - Flow with Techniques and Security Diagram");
+                cs.newLineAtOffset(0, -20);
+                cs.showText("Step 1: Student Login -> JwtFilter validates signature -> 403 Forbidden if unauthenticated.");
+                cs.endText();
+            }
+            doc.save(baos);
+            nonTimetablePdfBytes = baos.toByteArray();
+        }
+
+        org.springframework.mock.web.MockMultipartFile flowchartPdf = new org.springframework.mock.web.MockMultipartFile(
+                "file", "01_student_flow.pdf", "application/pdf", nonTimetablePdfBytes);
+
+        mockMvc.perform(multipart("/api/timetable/upload-image")
+                        .file(flowchartPdf)
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Not a valid timetable file")));
+
+        // 2. Corrupt/non-image bytes disguised with .png extension should also be rejected
+        org.springframework.mock.web.MockMultipartFile corruptPng = new org.springframework.mock.web.MockMultipartFile(
+                "file", "not_an_image.png", "image/png", "this is plain text not png".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        mockMvc.perform(multipart("/api/timetable/upload-image")
+                        .file(corruptPng)
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Not a valid timetable file")));
+
+        // 3. Unsupported document type (.txt) should be rejected
+        org.springframework.mock.web.MockMultipartFile textFile = new org.springframework.mock.web.MockMultipartFile(
+                "file", "notes.txt", "text/plain", "Random classroom notes".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        mockMvc.perform(multipart("/api/timetable/upload-image")
+                        .file(textFile)
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Not a valid timetable file")));
+    }
+
+    @Test
+    void testTimetableExcelImportRejectsWrongSheetTypesAndUnsupportedExtensions() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        // 1. Faculty CSV uploaded into Timetable Import should be rejected
+        String facultyCsv = "Employee ID,First Name,Last Name,Personal Email,College Email,Department\nEMP01,Arun,P,arun@example.com,arun@sece.ac.in,CSE\n";
+        org.springframework.mock.web.MockMultipartFile facFile = new org.springframework.mock.web.MockMultipartFile(
+                "file", "faculty_list.csv", "text/csv", facultyCsv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        mockMvc.perform(multipart("/api/timetable/import-excel")
+                        .file(facFile)
+                        .param("section", secA.getSectionName())
+                        .param("semester", "3")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Invalid file uploaded for Timetable")));
+
+        // 2. Venue CSV uploaded into Timetable Import should be rejected
+        String venueCsv = "Venue Name,Type,Block,Capacity\nSF 04,Classroom,Main,60\n";
+        org.springframework.mock.web.MockMultipartFile venueFile = new org.springframework.mock.web.MockMultipartFile(
+                "file", "venues_list.csv", "text/csv", venueCsv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        mockMvc.perform(multipart("/api/timetable/import-excel")
+                        .file(venueFile)
+                        .param("section", secA.getSectionName())
+                        .param("semester", "3")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Invalid file uploaded for Timetable")));
+
+        // 3. Unsupported extension (.png) uploaded into Timetable Import Excel should be rejected
+        org.springframework.mock.web.MockMultipartFile pngFile = new org.springframework.mock.web.MockMultipartFile(
+                "file", "image.png", "image/png", new byte[]{1, 2, 3, 4});
+        mockMvc.perform(multipart("/api/timetable/import-excel")
+                        .file(pngFile)
+                        .param("section", secA.getSectionName())
+                        .param("semester", "3")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Invalid file uploaded for Timetable")));
     }
 }

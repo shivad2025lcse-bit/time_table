@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import "./index.css";
 
+const EXPECTED_LEGACY_VER = "65";
+
 export default function DashboardLayout() {
     const location = useLocation();
     const isLoginPage = location.pathname === "/login" || location.pathname === "/";
@@ -142,18 +144,30 @@ export default function DashboardLayout() {
         // legacy scripts (which declare top-level let/const globals) get
         // re-executed and throw "Identifier has already been declared",
         // which silently breaks every window.* handler used below.
+        const existingAppScript = document.querySelector('script[src*="/js/frontend_app.js"]');
+        if (window.__seceLegacyScriptsLoaded && existingAppScript && !existingAppScript.src.includes("?v=" + EXPECTED_LEGACY_VER)) {
+            window.location.reload();
+            return;
+        }
         if (window.__seceLegacyScriptsLoaded) {
             return;
         }
         window.__seceLegacyScriptsLoaded = true;
-        const scripts = ["/js/theme.js", "/js/app.js", "/js/timetable.js", "/js/frontend_app.js?v=62", "/js/charts.js", "/js/reports.js", "/js/quiz.js?v=6", "/js/temp_timetable.js?v=1"];
+        const scripts = ["/js/theme.js", "/js/app.js", "/js/timetable.js", `/js/frontend_app.js?v=${EXPECTED_LEGACY_VER}`, "/js/charts.js", "/js/reports.js", "/js/quiz.js?v=6", "/js/temp_timetable.js?v=1"];
         scripts.forEach(src => {
             const script = document.createElement("script");
-            script.src = src + '?v=' + new Date().getTime();
+            script.src = src + (src.includes("?") ? "&" : "?") + "t=" + new Date().getTime();
             script.async = false;
             document.body.appendChild(script);
         });
     }, []);
+
+    useEffect(() => {
+        const existingAppScript = document.querySelector('script[src*="/js/frontend_app.js"]');
+        if (existingAppScript && !existingAppScript.src.includes("?v=" + EXPECTED_LEGACY_VER)) {
+            window.location.reload();
+        }
+    });
 
     useEffect(() => {
         // When the React route changes, wait for DOM update and then trigger legacy rendering scripts

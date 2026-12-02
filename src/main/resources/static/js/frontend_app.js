@@ -9,6 +9,16 @@ const AUTH_CONFIG = {
 const ADMIN_USERNAME = 'shiva25012007';
 const ADMIN_INITIAL_PASSWORD = 'password123';
 
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+window.escapeHtml = escapeHtml;
+
 function normalizeNamePart(name) {
     return String(name || '').toLowerCase().replace(/[^a-z]/g, '');
 }
@@ -5478,50 +5488,70 @@ async function initSubstitutionModal() {
             if (!file) return;
 
             try {
+                if (!_isSupportedExcelUpload(file)) {
+                    throw new Error('Invalid file uploaded for Subjects. Please select a valid .xlsx, .xls, or .csv file.');
+                }
                 const { rows, matrix } = await _readExcelTable(file);
-                if (!matrix.length) {
-                    alert('The imported file is empty.');
-                    return;
+                _validateExcelUploadSchema('SUBJECT', file, rows, matrix);
+                if (!rows.length) {
+                    throw new Error('The imported Subjects file has no data rows.');
                 }
 
                 let addedCount = 0;
                 let updatedCount = 0;
                 let skippedCount = 0;
                 let dbFailedCount = 0;
-                const hasHeaders = rows.length > 0 && (
-                    _pickCol(rows[0], ['Subject Code', 'Code', 'Course Code', 'subjectCode']) ||
-                    _pickCol(rows[0], ['Subject Title', 'Subject Name', 'Title', 'Name', 'subjectName'])
-                );
 
-                const workList = hasHeaders
-                    ? rows.map(r => ({
-                        code: _pickCol(r, ['Subject Code', 'Code', 'Course Code', 'subjectCode']).toUpperCase(),
-                        short: _pickCol(r, ['Short Name', 'Short', 'Abbreviation', 'shortName']).toUpperCase(),
-                        title: _pickCol(r, ['Subject Name', 'Subject Title', 'Title', 'Name', 'subjectName']),
-                        faculty: _pickCol(r, ['Faculty Incharge', 'Faculty', 'Handling Faculty', 'Teacher', 'faculty']),
-                        venue: _pickCol(r, ['Venue', 'Room', 'Classroom', 'venue']),
-                        category: _pickCol(r, ['Category', 'Type', 'category'])
-                    }))
-                    : matrix.slice(1).map(row => ({
-                        code: String(row[0] || '').trim().toUpperCase(),
-                        short: '',
-                        title: String(row[1] || '').trim(),
-                        faculty: String(row[2] || '').trim(),
-                        venue: String(row[3] || '').trim(),
-                        category: String(row[4] || '').trim()
-                    }));
+                const workList = rows.map(r => ({
+                    code: _pickCol(r, ['Subject Code', 'Code', 'Course Code', 'subjectCode']).toUpperCase(),
+                    short: _pickCol(r, ['Short Name', 'Short', 'Abbreviation', 'shortName']).toUpperCase(),
+                    title: _pickCol(r, ['Subject Name', 'Subject Title', 'Title', 'Name', 'subjectName']),
+                    faculty: _pickCol(r, ['Faculty Incharge', 'Faculty', 'Handling Faculty', 'Teacher', 'faculty']),
+                    venue: _pickCol(r, ['Venue', 'Room', 'Classroom', 'venue']),
+                    category: _pickCol(r, ['Category', 'Type', 'category'])
+                }));
 
                 const builtInCodes = new Set([
                     'SE', 'JAVA', 'AIML', 'DM', 'DAA', 'DBMS', 'UHV', 'COE', 'SS', 'ALT', 'LIB', 'TWM',
                     'AIML LAB', 'JAVA LAB', 'SE LAB', 'DAA LAB', 'DBMS LAB',
                     ...(Array.isArray(courseReferenceList) ? courseReferenceList.map(c => String(c.short || c.code || '').trim().toUpperCase()) : [])
                 ]);
-                let builtInOverrides = {};
-                let hiddenBuiltIns = [];
-                try {
-                    builtInOverrides = JSON.parse(localStorage.getItem('sece_builtin_subject_overrides') || '{}');
-                    hiddenBuiltIns = JSON.parse(localStorage.getItem('sece_hidden_builtin_subjects') || '[]');
-                } catch (e) { }
+
+                const existingCodes = new Set(builtInCodes);
+                (adminResources.subjects || []).forEach(s => {
+                    const c = String(s.code || '').trim().toUpperCase();
+                    const sh = String(s.short || '').trim().toUpperCase();
+                    if (c) existingCodes.add(c);
+                    if (sh) existingCodes.add(sh);
+                });
+                if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
+                    const [csRes, coreRes] = await Promise.all([
+                        apiFetch('/api/operations/custom-subjects').catch(() => null),
+                        apiFetch('/api/subjects').catch(() => null)
+                    ]);
+                    if (csRes && csRes.ok) {
+                        const csList = await csRes.json().catch(() => []);
+                        (Array.isArray(csList) ? csList : []).forEach(s => {
+                            const c = String(s.subjectCode || '').trim().toUpperCase();
+                            const sh = String(s.shortName || '').trim().toUpperCase();
+                            if (c) existingCodes.add(c);
+                            if (sh) existingCodes.add(sh);
+                        });
+                    }
+                    if (coreRes && coreRes.ok) {
+                        const coreList = await coreRes.json().catch(() => []);
+                        (Array.isArray(coreList) ? coreList : []).forEach(s => {
+                            const c = String(s.subjectCode || '').trim().toUpperCase();
+                            const n = String(s.subjectName || '').trim().toUpperCase();
+                            if (c) existingCodes.add(c);
+                            if (n) existingCodes.add(n);
+                        });
+                    }
+                }
+
+                const seenInFile = new Set();
+                let duplicateCount = 0;
+                let existingCount = 0;
 
                 for (const item of workList) {
                     const code = item.code;
@@ -5529,31 +5559,28 @@ async function initSubstitutionModal() {
                     if (!code || !title) { skippedCount++; continue; }
 
                     const short = item.short || code;
+                    if (seenInFile.has(code) || seenInFile.has(short)) {
+                        duplicateCount++;
+                        continue;
+                    }
+                    seenInFile.add(code);
+                    seenInFile.add(short);
+
+                    if (existingCodes.has(code) || existingCodes.has(short)) {
+                        existingCount++;
+                        continue;
+                    }
+
                     const isLab = /lab/i.test(item.category || '') || /lab/i.test(title) || /\blab\b/i.test(code);
                     const category = item.category && item.category.startsWith('cat-')
                         ? item.category
                         : (isLab ? 'cat-lab' : 'cat-theory');
                     const subjObj = { short, code, title, faculty: item.faculty, category, venue: item.venue };
 
-                    const customIdx = (adminResources.subjects || []).findIndex(s =>
-                        String(s.code || '').trim().toUpperCase() === code || String(s.short || '').trim().toUpperCase() === code
-                    );
-                    if (customIdx >= 0) {
-                        adminResources.subjects[customIdx] = subjObj;
-                        updatedCount++;
-                    } else if (builtInCodes.has(code)) {
-                        builtInOverrides[code] = { code, title, faculty: item.faculty || '-', venue: item.venue || '-' };
-                        hiddenBuiltIns = hiddenBuiltIns.filter(h => String(h).toUpperCase() !== code);
-                        const refItem = (courseReferenceList || []).find(c => String(c.short || c.code || '').trim().toUpperCase() === code);
-                        if (refItem) {
-                            refItem.faculty = item.faculty || refItem.faculty;
-                            refItem.venue = item.venue || refItem.venue;
-                        }
-                        updatedCount++;
-                    } else {
-                        adminResources.subjects.push(subjObj);
-                        addedCount++;
-                    }
+                    adminResources.subjects.push(subjObj);
+                    existingCodes.add(code);
+                    existingCodes.add(short);
+                    addedCount++;
 
                     if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
                         try {
@@ -5584,12 +5611,7 @@ async function initSubstitutionModal() {
                     }
                 }
 
-                try {
-                    localStorage.setItem('sece_builtin_subject_overrides', JSON.stringify(builtInOverrides));
-                    localStorage.setItem('sece_hidden_builtin_subjects', JSON.stringify(hiddenBuiltIns));
-                } catch (e) { }
-
-                if (addedCount > 0 || updatedCount > 0) {
+                if (addedCount > 0) {
                     saveAdminResources();
                     mergeCustomSubjectsIntoCourseList();
                     renderAdminResourcesUI();
@@ -5598,14 +5620,27 @@ async function initSubstitutionModal() {
                     if (typeof window.invalidateTtSuggestionCatalog === 'function') {
                         window.invalidateTtSuggestionCatalog(true);
                     }
-                    const note = dbFailedCount > 0 ? ` (${dbFailedCount} failed DB sync)` : ' & updated in database';
-                    showToast('Import Successful', `Added ${addedCount}, updated ${updatedCount} subject(s)${note}${skippedCount ? `, ${skippedCount} skipped` : ''}.`);
+                }
+                const removedParts = [];
+                if (duplicateCount > 0) removedParts.push(`${duplicateCount} duplicate(s) in file`);
+                if (existingCount > 0) removedParts.push(`${existingCount} already in DB`);
+                if (skippedCount > 0) removedParts.push(`${skippedCount} invalid`);
+                if (addedCount > 0 || duplicateCount > 0 || existingCount > 0) {
+                    const note = dbFailedCount > 0 ? ` (${dbFailedCount} failed DB sync)` : '';
+                    const remTxt = removedParts.length ? `; removed ${removedParts.join(', ')}` : '';
+                    showToast(
+                        addedCount > 0 ? 'Import Successful' : 'No New Subjects to Import',
+                        `Uploaded ${addedCount} new subject(s)${note}${remTxt}.`,
+                        addedCount > 0 ? 'success' : 'warning'
+                    );
                 } else {
                     alert('No valid subjects were found. Ensure Subject Code and Subject Name columns are populated.');
                 }
             } catch (error) {
                 console.error('Error parsing Excel:', error);
-                alert('Error parsing the Excel file: ' + (error.message || 'Please ensure it is a valid .xlsx, .xls, or .csv format.'));
+                const msg = error?.message || 'Invalid file uploaded for Subjects.';
+                showToast('Invalid Excel File', msg, 'danger');
+                alert(msg);
             } finally {
                 event.target.value = '';
             }
@@ -5739,10 +5774,13 @@ async function initSubstitutionModal() {
             if (!file) return;
 
             try {
+                if (!_isSupportedExcelUpload(file)) {
+                    throw new Error('Invalid file uploaded for Venues. Please select a valid .xlsx, .xls, or .csv file.');
+                }
                 const { rows, matrix } = await _readExcelTable(file);
-                if (!matrix.length) {
-                    alert('The imported file is empty.');
-                    return;
+                _validateExcelUploadSchema('VENUE', file, rows, matrix);
+                if (!rows.length) {
+                    throw new Error('The imported Venues file has no data rows.');
                 }
 
                 const builtInVenueSet = new Set([
@@ -5758,59 +5796,81 @@ async function initSubstitutionModal() {
                     hiddenBuiltInVenues = JSON.parse(localStorage.getItem('sece_hidden_builtin_venues') || '[]');
                 } catch (e) { }
 
-                const hasHeaders = rows.length > 0 && Boolean(
-                    _pickCol(rows[0], ['Venue Name', 'Venue', 'Room', 'Room Number', 'Name', 'name'])
-                );
-
-                const workList = hasHeaders
-                    ? rows.map(r => ({
-                        venueName: _pickCol(r, ['Venue Name', 'Venue', 'Room', 'Room Number', 'Name', 'name']),
-                        type: _pickCol(r, ['Type', 'Venue Type', 'venueType', 'Category']),
-                        block: _pickCol(r, ['Block', 'Building', 'block']),
-                        capacity: _pickCol(r, ['Capacity', 'Seats', 'capacity'])
-                    }))
-                    : matrix.slice(1).map(row => ({
-                        venueName: String(row[0] || '').trim(),
-                        type: String(row[1] || '').trim(),
-                        block: String(row[2] || '').trim(),
-                        capacity: String(row[3] || '').trim()
-                    }));
+                const workList = rows.map(r => ({
+                    venueName: _pickCol(r, ['Venue Name', 'Venue', 'Room', 'Room Number', 'Lab Name', 'Classroom', 'Name', 'name']),
+                    type: _pickCol(r, ['Type', 'Venue Type', 'venueType', 'Category']),
+                    block: _pickCol(r, ['Block', 'Building', 'block']),
+                    capacity: _pickCol(r, ['Capacity', 'Seats', 'capacity'])
+                }));
 
                 let addedCount = 0;
-                let updatedCount = 0;
+                let duplicateCount = 0;
+                let existingCount = 0;
                 let skippedCount = 0;
                 let dbFailedCount = 0;
+
+                const existingVenues = new Set(builtInVenueSet);
+                (adminResources.venues || []).forEach(v => {
+                    const name = String(typeof v === 'string' ? v : (v.name || '')).trim().toLowerCase();
+                    if (name) existingVenues.add(name);
+                });
+                if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
+                    const [cvRes, rmRes, lbRes] = await Promise.all([
+                        apiFetch('/api/operations/custom-venues').catch(() => null),
+                        apiFetch('/api/classrooms').catch(() => null),
+                        apiFetch('/api/laboratories').catch(() => null)
+                    ]);
+                    if (cvRes && cvRes.ok) {
+                        const list = await cvRes.json().catch(() => []);
+                        (Array.isArray(list) ? list : []).forEach(v => {
+                            const n = String(v.name || '').trim().toLowerCase();
+                            if (n) existingVenues.add(n);
+                        });
+                    }
+                    if (rmRes && rmRes.ok) {
+                        const list = await rmRes.json().catch(() => []);
+                        (Array.isArray(list) ? list : []).forEach(r => {
+                            const n = String(r.roomNumber || '').trim().toLowerCase();
+                            if (n) existingVenues.add(n);
+                        });
+                    }
+                    if (lbRes && lbRes.ok) {
+                        const list = await lbRes.json().catch(() => []);
+                        (Array.isArray(list) ? list : []).forEach(l => {
+                            const n = String(l.labName || '').trim().toLowerCase();
+                            if (n) existingVenues.add(n);
+                        });
+                    }
+                }
+
+                const seenInFile = new Set();
 
                 for (const item of workList) {
                     const venueName = item.venueName;
                     if (!venueName) { skippedCount++; continue; }
 
                     const lower = venueName.toLowerCase();
-                    const customIdx = (adminResources.venues || []).findIndex(v =>
-                        String(typeof v === 'string' ? v : (v.name || '')).trim().toLowerCase() === lower
-                    );
-                    const existingCustom = customIdx >= 0
-                        ? (typeof adminResources.venues[customIdx] === 'string' ? { name: adminResources.venues[customIdx] } : adminResources.venues[customIdx])
-                        : null;
+                    if (seenInFile.has(lower)) {
+                        duplicateCount++;
+                        continue;
+                    }
+                    seenInFile.add(lower);
+
+                    if (existingVenues.has(lower)) {
+                        existingCount++;
+                        continue;
+                    }
 
                     const venueObj = {
                         name: venueName,
-                        type: item.type || (existingCustom && existingCustom.type) || (/lab/i.test(venueName) ? 'Lab' : 'Classroom'),
-                        block: item.block !== '' ? item.block : ((existingCustom && existingCustom.block) || ''),
-                        capacity: item.capacity !== '' ? item.capacity : ((existingCustom && existingCustom.capacity) || '')
+                        type: item.type || (/lab/i.test(venueName) ? 'Lab' : 'Classroom'),
+                        block: item.block !== '' ? item.block : '',
+                        capacity: item.capacity !== '' ? item.capacity : ''
                     };
 
-                    if (customIdx >= 0) {
-                        adminResources.venues[customIdx] = venueObj;
-                        updatedCount++;
-                    } else if (builtInVenueSet.has(lower)) {
-                        builtInVenueOverrides[venueName] = venueObj;
-                        hiddenBuiltInVenues = hiddenBuiltInVenues.filter(h => String(h).trim().toLowerCase() !== lower);
-                        updatedCount++;
-                    } else {
-                        adminResources.venues.push(venueObj);
-                        addedCount++;
-                    }
+                    adminResources.venues.push(venueObj);
+                    existingVenues.add(lower);
+                    addedCount++;
 
                     if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
                         try {
@@ -5830,12 +5890,7 @@ async function initSubstitutionModal() {
                     }
                 }
 
-                try {
-                    localStorage.setItem('sece_builtin_venue_overrides', JSON.stringify(builtInVenueOverrides));
-                    localStorage.setItem('sece_hidden_builtin_venues', JSON.stringify(hiddenBuiltInVenues));
-                } catch (e) { }
-
-                if (addedCount > 0 || updatedCount > 0) {
+                if (addedCount > 0) {
                     saveAdminResources();
                     renderAdminResourcesUI();
                     populateEditVenueSelect();
@@ -5845,14 +5900,27 @@ async function initSubstitutionModal() {
                     if (typeof window.invalidateTtSuggestionCatalog === 'function') {
                         window.invalidateTtSuggestionCatalog(true);
                     }
-                    const note = dbFailedCount > 0 ? ` (${dbFailedCount} failed DB sync)` : ' & updated in database';
-                    showToast('Import Successful', `Added ${addedCount}, updated ${updatedCount} venue(s)${note}${skippedCount ? `, ${skippedCount} skipped` : ''}.`);
+                }
+                const removedParts = [];
+                if (duplicateCount > 0) removedParts.push(`${duplicateCount} duplicate(s) in file`);
+                if (existingCount > 0) removedParts.push(`${existingCount} already in DB`);
+                if (skippedCount > 0) removedParts.push(`${skippedCount} invalid`);
+                if (addedCount > 0 || duplicateCount > 0 || existingCount > 0) {
+                    const note = dbFailedCount > 0 ? ` (${dbFailedCount} failed DB sync)` : '';
+                    const remTxt = removedParts.length ? `; removed ${removedParts.join(', ')}` : '';
+                    showToast(
+                        addedCount > 0 ? 'Import Successful' : 'No New Venues to Import',
+                        `Uploaded ${addedCount} new venue(s)${note}${remTxt}.`,
+                        addedCount > 0 ? 'success' : 'warning'
+                    );
                 } else {
                     alert('No valid venues were found. Ensure Venue Name column is populated.');
                 }
             } catch (error) {
                 console.error('Error parsing Excel:', error);
-                alert('Error parsing the Excel file: ' + (error.message || 'Please ensure it is a valid .xlsx, .xls, or .csv format.'));
+                const msg = error?.message || 'Invalid file uploaded for Venues.';
+                showToast('Invalid Excel File', msg, 'danger');
+                alert(msg);
             } finally {
                 event.target.value = '';
             }
@@ -8872,11 +8940,58 @@ async function initSubstitutionModal() {
                 renderTimetableGrid();
             };
 
+            const _INVALID_TT_FILE_MSG = 'Not a valid timetable file or supported timetable format. Please upload a valid timetable PDF or image.';
+
+            function _isSupportedTtUploadFile(file) {
+                if (!file) return false;
+                const name = String(file.name || '').toLowerCase();
+                const type = String(file.type || '').toLowerCase();
+                if (type === 'application/pdf' || name.endsWith('.pdf')) return true;
+                if (type.startsWith('image/')) {
+                    return /png|jpe?g|webp|gif/.test(type);
+                }
+                return /\.(png|jpe?g|webp|gif)$/i.test(name);
+            }
+
+            function _validateExtractedTimetableData(ttData) {
+                if (!ttData || typeof ttData !== 'object') {
+                    return { valid: false, daysWithPeriods: 0, totalPeriods: 0 };
+                }
+                const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                let daysWithPeriods = 0;
+                let totalPeriods = 0;
+                days.forEach(day => {
+                    const periods = Array.isArray(ttData[day]) ? ttData[day] : [];
+                    let dayHasPeriod = false;
+                    periods.forEach(item => {
+                        const sub = item && item.sub ? String(item.sub).trim() : '';
+                        const upper = sub.toUpperCase();
+                        if (sub && upper !== 'FREE' && upper !== 'BREAK' && sub !== '-') {
+                            totalPeriods++;
+                            dayHasPeriod = true;
+                        }
+                    });
+                    if (dayHasPeriod) daysWithPeriods++;
+                });
+                return {
+                    valid: daysWithPeriods >= 2 && totalPeriods >= 2,
+                    daysWithPeriods,
+                    totalPeriods
+                };
+            }
+
             window.importTimetableImage = async function (event) {
                 const file = event.target.files[0];
                 if (!file) return;
 
-                showToast('Scanning timetable...', 'Sending image to AI for processing. Please wait...', 'info');
+                if (!_isSupportedTtUploadFile(file)) {
+                    showToast('Invalid Timetable File', _INVALID_TT_FILE_MSG, 'danger');
+                    alert(_INVALID_TT_FILE_MSG);
+                    event.target.value = '';
+                    return;
+                }
+
+                showToast('Scanning timetable...', 'Sending file to AI for processing. Please wait...', 'info');
 
                 const formData = new FormData();
                 formData.append('file', file);
@@ -8895,7 +9010,7 @@ async function initSubstitutionModal() {
                                 errText = errJson.error;
                             }
                         } catch (e) { }
-                        throw new Error(errText);
+                        throw new Error(errText || _INVALID_TT_FILE_MSG);
                     }
 
                     const jsonText = await response.text();
@@ -8903,14 +9018,15 @@ async function initSubstitutionModal() {
                     try {
                         data = JSON.parse(jsonText);
                     } catch (e) {
-                        throw new Error("Invalid JSON response from AI");
+                        throw new Error(_INVALID_TT_FILE_MSG);
                     }
 
                     if (data && !data.data && data.needsClientOcr && data.previewImage) {
                         data.data = await _extractGridViaClientOcr(data.previewImage);
                     }
 
-                    if (data && data.data) {
+                    const validation = _validateExtractedTimetableData(data && data.data);
+                    if (validation.valid) {
                         const ttData = data.data;
                         const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                         let totalEntries = 0;
@@ -8937,19 +9053,14 @@ async function initSubstitutionModal() {
                         });
                         showToast('Image Scan Completed', `Timetable detected. Please verify the imported data. Total: ${totalEntries} timetable entries`, 'success');
                     } else {
-                        throw new Error("Could not detect a timetable table in this image. Please upload a clear timetable screenshot.");
+                        throw new Error(_INVALID_TT_FILE_MSG);
                     }
 
                 } catch (err) {
                     console.error("AI Upload Error:", err);
-                    let errorMsg = err.message;
-                    if (errorMsg && errorMsg.includes('AI scanning service is not configured')) {
-                        showToast('Error', errorMsg, 'danger');
-                        alert(errorMsg);
-                    } else {
-                        showToast('Scan Failed', 'Could not detect a timetable table in this image. Please upload a clear timetable screenshot.', 'danger');
-                        alert('Could not detect a timetable table in this image. Please upload a clear timetable screenshot.');
-                    }
+                    const errorMsg = (err && err.message) ? err.message : _INVALID_TT_FILE_MSG;
+                    showToast('Invalid Timetable File', errorMsg, 'danger');
+                    alert(errorMsg);
                 }
 
                 // Reset the input so it can be used again
@@ -8967,15 +9078,23 @@ async function initSubstitutionModal() {
                     return;
                 }
 
-                const semester = parseInt(window.currentTimetableSemester || '3', 10) || 3;
-                const formData = new FormData();
-                formData.append('file', file);
-                formData.append('section', section);
-                formData.append('semester', String(semester));
-
-                showToast('Uploading Excel', 'Extracting timetable and saving to database...', 'info');
-
                 try {
+                    if (!_isSupportedExcelUpload(file)) {
+                        throw new Error('Invalid file uploaded for Class Timetable. Please select a valid .xlsx, .xls, or .csv file.');
+                    }
+                    if (typeof XLSX !== 'undefined') {
+                        const { rows, matrix } = await _readExcelTable(file);
+                        _validateExcelUploadSchema('TIMETABLE', file, rows, matrix);
+                    }
+
+                    const semester = parseInt(window.currentTimetableSemester || '3', 10) || 3;
+                    const formData = new FormData();
+                    formData.append('file', file);
+                    formData.append('section', section);
+                    formData.append('semester', String(semester));
+
+                    showToast('Uploading Excel', 'Extracting timetable and saving to database...', 'info');
+
                     const token = localStorage.getItem('jwt_token');
                     const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
                     const response = await fetch('/api/timetable/import-excel', {
@@ -9007,16 +9126,25 @@ async function initSubstitutionModal() {
                         }
                     });
 
-                    await window.saveTimetableBuilder();
+                    localStorage.removeItem('class_tt_' + section);
+                    if (typeof window.loadTimetableData === 'function') await window.loadTimetableData();
+                    if (typeof renderTimetableGrid === 'function') renderTimetableGrid();
+                    if (typeof window.renderFacultyPersonalTT === 'function') window.renderFacultyPersonalTT();
                     if (typeof window.invalidateTtSuggestionCatalog === 'function') {
                         window.invalidateTtSuggestionCatalog(true);
                     }
 
-                    showToast('Excel Imported Successfully', json.message || 'Timetable updated in database and UI refreshed.', 'success');
+                    showToast(
+                        (json.entriesSaved || 0) > 0 ? 'Excel Imported Successfully' : 'Excel Checked (Duplicates / Existing Skipped)',
+                        json.message || 'Timetable updated in database and UI refreshed.',
+                        (json.entriesSaved || 0) > 0 ? 'success' : 'warning'
+                    );
 
                 } catch (error) {
                     console.error('Error importing Excel via API:', error);
-                    alert('Error importing the Excel file: ' + error.message);
+                    const msg = error?.message || 'Invalid file uploaded for Class Timetable.';
+                    showToast('Invalid Excel File', msg, 'danger');
+                    alert(msg);
                 } finally {
                     event.target.value = '';
                 }
@@ -10348,6 +10476,141 @@ async function initSubstitutionModal() {
                 return '';
             }
 
+            function _isSupportedExcelUpload(file) {
+                if (!file) return false;
+                return /\.(xlsx|xls|csv)$/i.test(String(file.name || '').trim());
+            }
+
+            function _getExcelHeadersNorm(rows, matrix) {
+                const rawHeaders = (rows && rows.length > 0 && rows[0])
+                    ? Object.keys(rows[0])
+                    : ((matrix && matrix.length > 0 && Array.isArray(matrix[0])) ? matrix[0] : []);
+                return rawHeaders.map(h => _normColKey(h)).filter(Boolean);
+            }
+
+            function _hasHeaderKey(headerSet, keys) {
+                return keys.some(k => headerSet.has(_normColKey(k)));
+            }
+
+            function _detectSpreadsheetDomain(headerSet, matrix) {
+                if (_hasHeaderKey(headerSet, ['Employee ID', 'Faculty ID', 'Emp ID', 'Subject Handling', 'Faculty Name', 'Mobile Number 1', 'Mobile 1', 'phone1'])) {
+                    return 'Faculty';
+                }
+                if (_hasHeaderKey(headerSet, ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Resident Type', 'Hostel Block'])) {
+                    return 'Student';
+                }
+                if (_hasHeaderKey(headerSet, ['Subject Code', 'Course Code', 'Subject Title', 'Subject Name', 'Short Name', 'Faculty Incharge', 'Handling Faculty'])) {
+                    return 'Subject';
+                }
+                if (_hasHeaderKey(headerSet, ['Venue Name', 'Venue Type', 'Lab Name', 'Classroom', 'Capacity', 'Seats'])) {
+                    return 'Venue';
+                }
+                const hasDayHdr = _hasHeaderKey(headerSet, ['Day', 'Day Order', 'Weekday']);
+                const hasPeriodHdr = Array.from(headerSet).some(h => /^(period[1-7]|p[1-7]|[1-7]|act|activity)($|\/|\.)/.test(h) || /^[1-7]\s*\/?\s*\d{2}/.test(h));
+                if (hasDayHdr && hasPeriodHdr) {
+                    return 'Timetable';
+                }
+                if (_hasHeaderKey(headerSet, ['First Name', 'Last Name', 'Personal Email', 'College Email', 'Official Email'])) {
+                    return 'Faculty / Student';
+                }
+                if (_hasHeaderKey(headerSet, ['Venue', 'Room', 'Room Number', 'Block', 'Building'])) {
+                    return 'Venue';
+                }
+                if (Array.isArray(matrix) && matrix.length >= 2) {
+                    const dayRows = matrix.slice(0, 8).filter(r => r && _normalizeExcelDay(r[0]));
+                    if (dayRows.length >= 2 && hasPeriodHdr) return 'Timetable';
+                }
+                return null;
+            }
+
+            function _validateExcelUploadSchema(expectedType, file, rows, matrix) {
+                if (!_isSupportedExcelUpload(file)) {
+                    throw new Error('Invalid file uploaded. Please upload a valid Excel (.xlsx, .xls) or CSV (.csv) file.');
+                }
+                if (!Array.isArray(matrix) || matrix.length === 0) {
+                    throw new Error('The imported file is empty.');
+                }
+
+                const headersNorm = _getExcelHeadersNorm(rows, matrix);
+                const headerSet = new Set(headersNorm);
+                const hasPeriodHdr = headersNorm.some(h => /^(period[1-7]|p[1-7]|[1-7]|act|activity)($|\/|\.)/.test(h) || /^[1-7]\s*\/?\s*\d{2}/.test(h));
+                const detected = _detectSpreadsheetDomain(headerSet, matrix);
+
+                const schemaConfigs = {
+                    VENUE: {
+                        label: 'Venues',
+                        expectedHint: 'Venue Name, Type, Block, Capacity',
+                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Faculty Name', 'First Name', 'Last Name', 'Personal Email', 'College Email', 'Official Email', 'Mobile Number', 'Mobile Number 1', 'Mobile 1', 'Phone', 'Phone 1', 'Subject Handling', 'Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Resident Type', 'Hostel Block', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
+                        isValid: () => {
+                            const hasDirectVenue = _hasHeaderKey(headerSet, ['Venue Name', 'Venue', 'Room', 'Room Number', 'Lab Name', 'Classroom']);
+                            const hasNameAndMeta = headerSet.has('name') && _hasHeaderKey(headerSet, ['Type', 'Venue Type', 'Block', 'Building', 'Capacity', 'Seats']);
+                            if (!hasDirectVenue && !hasNameAndMeta) return false;
+                            if (Array.isArray(rows) && rows.some(r => {
+                                const cap = _pickCol(r, ['Capacity', 'Seats']);
+                                const blk = _pickCol(r, ['Block', 'Building']);
+                                const typ = _pickCol(r, ['Type', 'Venue Type', 'Category']);
+                                const vn = _pickCol(r, ['Venue Name', 'Venue', 'Room', 'Room Number', 'Lab Name', 'Classroom', 'Name']);
+                                return /@/.test(cap) || /@/.test(blk) || /@/.test(typ) || /@/.test(vn);
+                            })) {
+                                return false;
+                            }
+                            return true;
+                        }
+                    },
+                    SUBJECT: {
+                        label: 'Subjects',
+                        expectedHint: 'Subject Code, Subject Name, Faculty Incharge, Venue',
+                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Faculty Name', 'First Name', 'Last Name', 'Personal Email', 'College Email', 'Official Email', 'Mobile Number', 'Mobile Number 1', 'Mobile 1', 'Subject Handling', 'Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Resident Type', 'Hostel Block', 'Venue Name', 'Venue Type', 'Block', 'Capacity', 'Seats', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
+                        isValid: () => {
+                            const hasCode = _hasHeaderKey(headerSet, ['Subject Code', 'Course Code', 'Code']);
+                            const hasTitle = _hasHeaderKey(headerSet, ['Subject Name', 'Subject Title', 'Title', 'Short Name', 'Name']);
+                            return hasCode && hasTitle;
+                        }
+                    },
+                    STUDENT: {
+                        label: 'Students',
+                        expectedHint: 'Register Number, First Name, Last Name, Department, Class, Section',
+                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Faculty Name', 'Subject Handling', 'Mobile Number 1', 'Mobile 1', 'Venue Name', 'Venue Type', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
+                        isValid: () => {
+                            const hasReg = _hasHeaderKey(headerSet, ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum']);
+                            const hasName = _hasHeaderKey(headerSet, ['First Name', 'Student Name', 'Full Name', 'Name']);
+                            return hasReg && hasName;
+                        }
+                    },
+                    FACULTY: {
+                        label: 'Faculty',
+                        expectedHint: 'Employee ID, First Name, Last Name, Personal Email, College Email, Department, Subject Handling',
+                        forbidden: ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Parent Phone', 'Resident Type', 'Hostel Block', 'Venue Name', 'Venue Type', 'Block', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
+                        isValid: () => {
+                            const hasIdentity = _hasHeaderKey(headerSet, ['Employee ID', 'Faculty ID', 'Emp ID', 'Faculty Name', 'First Name', 'Full Name', 'Name']);
+                            const hasFacultyDetail = _hasHeaderKey(headerSet, ['Employee ID', 'Faculty ID', 'Emp ID', 'Last Name', 'Personal Email', 'College Email', 'Official Email', 'Email', 'Mobile Number 1', 'Mobile 1', 'Mobile Number', 'Phone 1', 'Phone', 'Subject Handling', 'Department', 'Dept']);
+                            return hasIdentity && hasFacultyDetail;
+                        }
+                    },
+                    TIMETABLE: {
+                        label: 'Timetable',
+                        expectedHint: 'Day, Period 1..Period 7 (or P1..P7)',
+                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Faculty Name', 'Personal Email', 'College Email', 'Official Email', 'Mobile Number 1', 'Subject Handling', 'Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Resident Type', 'Venue Name', 'Venue Type', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Title', 'Subject Name'],
+                        isValid: () => {
+                            const hasDay = _hasHeaderKey(headerSet, ['Day', 'Day Order', 'Weekday'])
+                                || (Array.isArray(matrix) && matrix.slice(0, 8).filter(r => r && _normalizeExcelDay(r[0])).length >= 2);
+                            const validDayRows = Array.isArray(matrix) ? matrix.filter(r => r && _normalizeExcelDay(r[0])).length : 0;
+                            return hasDay && hasPeriodHdr && validDayRows >= 1;
+                        }
+                    }
+                };
+
+                const cfg = schemaConfigs[expectedType];
+                if (!cfg) return;
+
+                if (_hasHeaderKey(headerSet, cfg.forbidden) || !cfg.isValid()) {
+                    const detectedNote = (detected && detected.toUpperCase() !== expectedType)
+                        ? ` Uploaded file looks like a ${detected} sheet.`
+                        : '';
+                    throw new Error(`Invalid file uploaded for ${cfg.label}. Please upload a valid ${cfg.label} Excel/CSV file (expected: ${cfg.expectedHint}).${detectedNote}`);
+                }
+            }
+
             window._exportRowsToExcel = function (headers, rows, sheetName, filePrefix, emptyLabel) {
                 if (typeof XLSX !== 'undefined' && XLSX.utils && XLSX.writeFile) {
                     const ws = rows.length > 0
@@ -10454,27 +10717,35 @@ async function initSubstitutionModal() {
                 const file = event.target.files?.[0];
                 if (!file) return;
                 try {
-                    const rows = await _readExcelRows(file);
+                    if (!_isSupportedExcelUpload(file)) {
+                        throw new Error('Invalid file uploaded for Students. Please select a valid .xlsx, .xls, or .csv file.');
+                    }
+                    const { rows, matrix } = await _readExcelTable(file);
+                    _validateExcelUploadSchema('STUDENT', file, rows, matrix);
                     if (!rows.length) { alert('The selected file contains no student rows.'); return; }
 
                     const existingByReg = new Map();
+                    const existingEmails = new Set();
                     const existRes = await apiFetch('/api/students').catch(() => null);
                     if (existRes && existRes.ok) {
                         const existList = await existRes.json().catch(() => []);
                         (Array.isArray(existList) ? existList : []).forEach(s => {
                             const key = String(s.registerNumber || '').trim().toUpperCase();
                             if (key) existingByReg.set(key, s);
+                            if (s.email) existingEmails.add(String(s.email).trim().toLowerCase());
+                            if (s.collegeEmail) existingEmails.add(String(s.collegeEmail).trim().toLowerCase());
                         });
                     }
 
-                    let added = 0, updated = 0, failed = 0;
+                    const seenRegInFile = new Set();
+                    const seenEmailInFile = new Set();
+                    let added = 0, duplicateInFile = 0, alreadyExists = 0, failed = 0;
                     const reasons = [];
                     for (let idx = 0; idx < rows.length; idx++) {
                         const r = rows[idx];
                         const regNo = _pickCol(r, ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'registerNumber']);
-                        const existing = regNo ? existingByReg.get(regNo.trim().toUpperCase()) : null;
-                        const rawName = _pickCol(r, ['First Name', 'firstName', 'Student Name', 'Full Name', 'Name']) || (existing ? existing.firstName : '');
-                        const rawLast = _pickCol(r, ['Last Name', 'lastName']) || (existing ? existing.lastName : '');
+                        const rawName = _pickCol(r, ['First Name', 'firstName', 'Student Name', 'Full Name', 'Name']);
+                        const rawLast = _pickCol(r, ['Last Name', 'lastName']);
                         const { firstName, lastName } = _splitFullName(rawName, rawLast);
                         if (!regNo || !firstName) {
                             failed++;
@@ -10482,23 +10753,37 @@ async function initSubstitutionModal() {
                             continue;
                         }
 
-                        const dept = _pickCol(r, ['Department', 'Dept', 'Branch', 'department'])
-                            || (existing && existing.department ? (existing.department.code || existing.department.name) : '') || 'CSE';
-                        const course = _pickCol(r, ['Course', 'Class', 'Program', 'Degree', 'course'])
-                            || (existing && existing.course ? (existing.course.code || existing.course.name) : '') || ('BTECH-' + dept.toUpperCase());
-                        const rawSec = _pickCol(r, ['Section', 'Sec', 'Class Section', 'section'])
-                            || (existing && existing.section ? existing.section.sectionName : '') || 'A';
+                        const regKey = regNo.trim().toUpperCase();
+                        const rawPersonalEmail = _pickCol(r, ['Personal Email', 'Email', 'Mail', 'email']).trim();
+                        const rawCollegeEmail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'collegeEmail']).trim();
+                        const pMailKey = rawPersonalEmail.toLowerCase();
+                        const cMailKey = rawCollegeEmail.toLowerCase();
+
+                        if (seenRegInFile.has(regKey) || (pMailKey && seenEmailInFile.has(pMailKey)) || (cMailKey && seenEmailInFile.has(cMailKey))) {
+                            duplicateInFile++;
+                            continue;
+                        }
+                        seenRegInFile.add(regKey);
+                        if (pMailKey) seenEmailInFile.add(pMailKey);
+                        if (cMailKey) seenEmailInFile.add(cMailKey);
+
+                        if (existingByReg.has(regKey) || (pMailKey && existingEmails.has(pMailKey)) || (cMailKey && existingEmails.has(cMailKey))) {
+                            alreadyExists++;
+                            continue;
+                        }
+
+                        const dept = _pickCol(r, ['Department', 'Dept', 'Branch', 'department']) || 'CSE';
+                        const course = _pickCol(r, ['Course', 'Class', 'Program', 'Degree', 'course']) || ('BTECH-' + dept.toUpperCase());
+                        const rawSec = _pickCol(r, ['Section', 'Sec', 'Class Section', 'section']) || 'A';
                         const semRaw = _pickCol(r, ['Semester', 'Sem', 'semester']);
-                        const sem = parseInt(semRaw || (existing && existing.semester ? String(existing.semester) : '3'), 10) || 3;
+                        const sem = parseInt(semRaw || '3', 10) || 3;
                         const canonicalSec = typeof buildCanonicalStudentSection === 'function'
                             ? buildCanonicalStudentSection(course, dept, rawSec, sem)
                             : rawSec;
 
                         const safeRegSlug = regNo.toLowerCase().replace(/[^a-z0-9._-]/g, '');
-                        const email = _pickCol(r, ['Personal Email', 'Email', 'Mail', 'email'])
-                            || (existing ? existing.email : '') || `${safeRegSlug}@example.com`;
-                        const collegeEmail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'collegeEmail'])
-                            || (existing ? existing.collegeEmail : '') || `${safeRegSlug}@sece.ac.in`;
+                        const email = rawPersonalEmail || `${safeRegSlug}@example.com`;
+                        const collegeEmail = rawCollegeEmail || `${safeRegSlug}@sece.ac.in`;
 
                         const payload = {
                             firstName,
@@ -10506,13 +10791,10 @@ async function initSubstitutionModal() {
                             registerNumber: regNo,
                             email,
                             collegeEmail,
-                            phone: _pickCol(r, ['Mobile Number', 'Mobile', 'Phone', 'Phone No', 'phone'])
-                                || (existing ? existing.phone : '') || '9999999999',
-                            parentPhone1: _pickCol(r, ['Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Parent Phone', 'parentPhone1'])
-                                || (existing ? existing.parentPhone1 : '') || '9999999999',
+                            phone: _pickCol(r, ['Mobile Number', 'Mobile', 'Phone', 'Phone No', 'phone']) || '9999999999',
+                            parentPhone1: _pickCol(r, ['Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Parent Phone', 'parentPhone1']) || '9999999999',
                             parentPhone2: _pickCol(r, ['Parent 2 Mobile', 'Parent Phone 2', 'Parent Mobile 2', 'parentPhone2']) || null,
-                            residentType: _pickCol(r, ['Resident Type', 'Hostel/Day Scholar', 'residentType'])
-                                || (existing ? existing.residentType : '') || 'Day Scholar',
+                            residentType: _pickCol(r, ['Resident Type', 'Hostel/Day Scholar', 'residentType']) || 'Day Scholar',
                             hostelBlock: _pickCol(r, ['Hostel Block', 'hostelBlock']) || null,
                             roomNumber: _pickCol(r, ['Room Number', 'Room No', 'roomNumber']) || null,
                             semester: sem,
@@ -10520,14 +10802,13 @@ async function initSubstitutionModal() {
                             course: { name: course },
                             section: { sectionName: canonicalSec }
                         };
-                        const res = existing && existing.id
-                            ? await apiFetch(`/api/students/${existing.id}`, { method: 'PUT', body: JSON.stringify(payload) })
-                            : await apiFetch('/api/students', { method: 'POST', body: JSON.stringify(payload) });
+                        const res = await apiFetch('/api/students', { method: 'POST', body: JSON.stringify(payload) });
                         if (res && res.ok) {
                             const savedStudent = await res.json().catch(() => null);
-                            if (savedStudent) existingByReg.set(regNo.trim().toUpperCase(), savedStudent);
-                            if (existing && existing.id) updated++;
-                            else added++;
+                            if (savedStudent) existingByReg.set(regKey, savedStudent);
+                            existingEmails.add(email.toLowerCase());
+                            existingEmails.add(collegeEmail.toLowerCase());
+                            added++;
                         } else {
                             failed++;
                             let msg = res ? `HTTP ${res.status}` : 'Network error';
@@ -10545,15 +10826,21 @@ async function initSubstitutionModal() {
                     if (typeof populateSectionSelects === 'function') await populateSectionSelects();
                     if (typeof window.loadAdvisorStudentSectionDetails === 'function') window.loadAdvisorStudentSectionDetails();
 
-                    const totalOk = added + updated;
-                    const summary = `Added ${added}, updated ${updated} student(s) in database${failed ? `, ${failed} skipped` : ''}.`;
-                    showToast('Student Import Complete', summary, totalOk > 0 ? 'success' : 'warning');
+                    const removedParts = [];
+                    if (duplicateInFile > 0) removedParts.push(`${duplicateInFile} duplicate(s) in file`);
+                    if (alreadyExists > 0) removedParts.push(`${alreadyExists} already in DB`);
+                    if (failed > 0) removedParts.push(`${failed} invalid`);
+                    const remTxt = removedParts.length ? `; removed ${removedParts.join(', ')}` : '';
+                    const summary = `Uploaded ${added} new student(s) to database${remTxt}.`;
+                    showToast(added > 0 ? 'Student Import Complete' : 'No New Students to Import', summary, added > 0 ? 'success' : 'warning');
                     if (failed && reasons.length) {
                         console.warn('Student Excel import skipped rows:', reasons);
-                        if (totalOk === 0) alert(`${summary}\n\n${reasons.slice(0, 5).join('\n')}`);
+                        if (added === 0 && duplicateInFile === 0 && alreadyExists === 0) alert(`${summary}\n\n${reasons.slice(0, 5).join('\n')}`);
                     }
                 } catch (err) {
-                    alert('Error importing students: ' + err.message);
+                    const msg = err?.message || 'Invalid file uploaded for Students.';
+                    showToast('Invalid Excel File', msg, 'danger');
+                    alert(msg);
                 } finally {
                     event.target.value = '';
                 }
@@ -10610,7 +10897,11 @@ async function initSubstitutionModal() {
                 if (!file) return;
                 const alertEl = document.getElementById('manageFacultyAlert');
                 try {
-                    const rows = await _readExcelRows(file);
+                    if (!_isSupportedExcelUpload(file)) {
+                        throw new Error('Invalid file uploaded for Faculty. Please select a valid .xlsx, .xls, or .csv file.');
+                    }
+                    const { rows, matrix } = await _readExcelTable(file);
+                    _validateExcelUploadSchema('FACULTY', file, rows, matrix);
                     if (!rows.length) { alert('The selected file contains no faculty rows.'); return; }
 
                     const byEmpId = new Map();
@@ -10635,41 +10926,58 @@ async function initSubstitutionModal() {
                         (Array.isArray(existList) ? existList : []).forEach(indexTeacher);
                     }
 
-                    let added = 0, updated = 0, failed = 0;
+                    const seenEmpInFile = new Set();
+                    const seenEmailInFile = new Set();
+                    const seenNameInFile = new Set();
+                    let added = 0, duplicateInFile = 0, alreadyExists = 0, failed = 0;
                     const reasons = [];
                     for (let idx = 0; idx < rows.length; idx++) {
                         const r = rows[idx];
-                        const rawEmpId = _pickCol(r, ['Employee ID', 'Faculty ID', 'Emp ID', 'ID', 'employeeId']);
-                        const rawCollegeEmail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'collegeEmail']);
-                        const rawPersonalEmail = _pickCol(r, ['Personal Email', 'Email', 'Mail', 'personalEmail']);
+                        const rawEmpId = _pickCol(r, ['Employee ID', 'Faculty ID', 'Emp ID', 'ID', 'employeeId']).trim();
+                        const rawCollegeEmail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'collegeEmail']).trim();
+                        const rawPersonalEmail = _pickCol(r, ['Personal Email', 'Email', 'Mail', 'personalEmail']).trim();
                         const rawName = _pickCol(r, ['First Name', 'firstName', 'Faculty Name', 'Full Name', 'Name']);
                         const rawLast = _pickCol(r, ['Last Name', 'lastName']);
 
-                        let existing = rawEmpId ? byEmpId.get(rawEmpId.trim().toUpperCase()) : null;
-                        if (!existing && rawCollegeEmail) existing = byCollegeEmail.get(rawCollegeEmail.trim().toLowerCase());
-                        if (!existing && rawPersonalEmail) existing = byPersonalEmail.get(rawPersonalEmail.trim().toLowerCase());
-                        if (!existing && !rawEmpId && rawName) {
-                            const provisional = _splitFullName(rawName, rawLast);
-                            const fullKey = `${provisional.firstName} ${provisional.lastName}`.trim().toLowerCase();
-                            existing = byName.get(fullKey);
-                        }
-
-                        const { firstName, lastName } = _splitFullName(
-                            rawName || (existing ? existing.firstName : ''),
-                            rawLast || (existing ? existing.lastName : '')
-                        );
+                        const { firstName, lastName } = _splitFullName(rawName, rawLast);
                         if (!firstName) {
                             failed++;
                             reasons.push(`Row ${idx + 2}: missing Faculty Name`);
                             continue;
                         }
 
-                        const dept = _pickCol(r, ['Department', 'Dept', 'Branch', 'department'])
-                            || (existing && existing.department ? (existing.department.code || existing.department.name) : '') || 'CSE';
+                        const empKey = rawEmpId.toUpperCase();
+                        const cMailKey = rawCollegeEmail.toLowerCase();
+                        const pMailKey = rawPersonalEmail.toLowerCase();
+                        const fullKey = `${firstName} ${lastName}`.trim().toLowerCase();
+
+                        const dupInFile = (empKey && seenEmpInFile.has(empKey))
+                            || (cMailKey && seenEmailInFile.has(cMailKey))
+                            || (pMailKey && seenEmailInFile.has(pMailKey))
+                            || (!empKey && !cMailKey && !pMailKey && fullKey && seenNameInFile.has(fullKey));
+                        if (dupInFile) {
+                            duplicateInFile++;
+                            continue;
+                        }
+                        if (empKey) seenEmpInFile.add(empKey);
+                        if (cMailKey) seenEmailInFile.add(cMailKey);
+                        if (pMailKey) seenEmailInFile.add(pMailKey);
+                        if (fullKey) seenNameInFile.add(fullKey);
+
+                        const existsInDb = (empKey && byEmpId.has(empKey))
+                            || (cMailKey && byCollegeEmail.has(cMailKey))
+                            || (pMailKey && byPersonalEmail.has(pMailKey))
+                            || (!empKey && fullKey && byName.has(fullKey));
+                        if (existsInDb) {
+                            alreadyExists++;
+                            continue;
+                        }
+
+                        const dept = _pickCol(r, ['Department', 'Dept', 'Branch', 'department']) || 'CSE';
                         const safeSlug = firstName.toLowerCase().replace(/[^a-z0-9]/g, '') || ('fac' + idx);
-                        const personalEmail = rawPersonalEmail || (existing ? existing.personalEmail : '') || `${safeSlug}@example.com`;
-                        const collegeEmail = rawCollegeEmail || (existing ? existing.collegeEmail : '') || `${safeSlug}@sece.ac.in`;
-                        const employeeId = rawEmpId || (existing ? existing.employeeId : '') || ('EMP' + Date.now().toString().slice(-5) + idx);
+                        const personalEmail = rawPersonalEmail || `${safeSlug}@example.com`;
+                        const collegeEmail = rawCollegeEmail || `${safeSlug}@sece.ac.in`;
+                        const employeeId = rawEmpId || ('EMP' + Date.now().toString().slice(-5) + idx);
 
                         const payload = {
                             employeeId,
@@ -10677,21 +10985,16 @@ async function initSubstitutionModal() {
                             lastName,
                             personalEmail,
                             collegeEmail,
-                            phone1: _pickCol(r, ['Mobile Number 1', 'Mobile 1', 'Mobile Number', 'Phone', 'phone1'])
-                                || (existing ? existing.phone1 : '') || '9999999999',
+                            phone1: _pickCol(r, ['Mobile Number 1', 'Mobile 1', 'Mobile Number', 'Phone', 'phone1']) || '9999999999',
                             phone2: _pickCol(r, ['Mobile Number 2', 'Mobile 2', 'phone2']) || '',
-                            subjectHandling: _pickCol(r, ['Subject Handling', 'Subject', 'Subjects', 'subjectHandling'])
-                                || (existing ? existing.subjectHandling : '') || 'General',
+                            subjectHandling: _pickCol(r, ['Subject Handling', 'Subject', 'Subjects', 'subjectHandling']) || 'General',
                             department: { code: dept.toUpperCase(), name: dept }
                         };
-                        const res = existing && existing.id
-                            ? await apiFetch(`/api/teachers/${existing.id}`, { method: 'PUT', body: JSON.stringify(payload) })
-                            : await apiFetch('/api/teachers', { method: 'POST', body: JSON.stringify(payload) });
+                        const res = await apiFetch('/api/teachers', { method: 'POST', body: JSON.stringify(payload) });
                         if (res && res.ok) {
                             const savedTeacher = await res.json().catch(() => null);
                             if (savedTeacher) indexTeacher(savedTeacher);
-                            if (existing && existing.id) updated++;
-                            else added++;
+                            added++;
                         } else {
                             failed++;
                             let msg = res ? `HTTP ${res.status}` : 'Network error';
@@ -10710,19 +11013,29 @@ async function initSubstitutionModal() {
                     if (window.renderManageClassAdvisors) window.renderManageClassAdvisors();
                     if (typeof window.invalidateTtSuggestionCatalog === 'function') window.invalidateTtSuggestionCatalog(true);
 
-                    const totalOk = added + updated;
-                    const summary = `Added ${added}, updated ${updated} faculty member(s) in database${failed ? `, ${failed} skipped` : ''}.`;
+                    const removedParts = [];
+                    if (duplicateInFile > 0) removedParts.push(`${duplicateInFile} duplicate(s) in file`);
+                    if (alreadyExists > 0) removedParts.push(`${alreadyExists} already in DB`);
+                    if (failed > 0) removedParts.push(`${failed} invalid`);
+                    const remTxt = removedParts.length ? `; removed ${removedParts.join(', ')}` : '';
+                    const summary = `Uploaded ${added} new faculty member(s) to database${remTxt}.`;
                     if (alertEl) {
                         alertEl.classList.remove('d-none');
-                        alertEl.innerHTML = `<div class="alert ${totalOk > 0 ? 'alert-success' : 'alert-warning'} py-2 px-3 small mb-2">${escapeHtml(summary)}</div>`;
+                        alertEl.innerHTML = `<div class="alert ${added > 0 ? 'alert-success' : 'alert-warning'} py-2 px-3 small mb-2">${escapeHtml(summary)}</div>`;
                     }
-                    showToast('Faculty Import Complete', summary, totalOk > 0 ? 'success' : 'warning');
+                    showToast(added > 0 ? 'Faculty Import Complete' : 'No New Faculty to Import', summary, added > 0 ? 'success' : 'warning');
                     if (failed && reasons.length) {
                         console.warn('Faculty Excel import skipped rows:', reasons);
-                        if (totalOk === 0) alert(`${summary}\n\n${reasons.slice(0, 5).join('\n')}`);
+                        if (added === 0 && duplicateInFile === 0 && alreadyExists === 0) alert(`${summary}\n\n${reasons.slice(0, 5).join('\n')}`);
                     }
                 } catch (err) {
-                    alert('Error importing faculty: ' + err.message);
+                    const msg = err?.message || 'Invalid file uploaded for Faculty.';
+                    if (alertEl) {
+                        alertEl.classList.remove('d-none');
+                        alertEl.innerHTML = `<div class="alert alert-danger py-2 px-3 small mb-2">${escapeHtml(msg)}</div>`;
+                    }
+                    showToast('Invalid Excel File', msg, 'danger');
+                    alert(msg);
                 } finally {
                     event.target.value = '';
                 }
@@ -10788,7 +11101,11 @@ async function initSubstitutionModal() {
                 const file = event.target.files?.[0];
                 if (!file) return;
                 try {
+                    if (!_isSupportedExcelUpload(file)) {
+                        throw new Error('Invalid file uploaded for Faculty Timetable. Please select a valid .xlsx, .xls, or .csv file.');
+                    }
                     const { rows, matrix } = await _readExcelTable(file);
+                    _validateExcelUploadSchema('TIMETABLE', file, rows, matrix);
                     if (!matrix.length) { alert('The selected Excel file has no rows.'); return; }
 
                     if (typeof window.renderMyTimetable === 'function' && !document.getElementById('myTt_Monday_P1')) {
@@ -10797,22 +11114,54 @@ async function initSubstitutionModal() {
 
                     loadFacultyTtColumns(typeof saved !== 'undefined' ? saved : null);
                     const activeCols = facultyTtColumns.filter(c => !c.isBreak || c.key === 'ACT');
-                    let populatedCells = 0;
+                    const seenDaysInFile = new Set();
+                    const seenCellsInFile = new Set();
+                    let populatedNew = 0;
+                    let skippedDuplicates = 0;
+                    let skippedExisting = 0;
+
+                    const applyParsedCell = (day, colKey, rawVal) => {
+                        const cleanVal = /^(free|break|tea break|lunch break|-)$/i.test(rawVal) ? '' : String(rawVal || '').trim();
+                        if (!cleanVal) return;
+                        const cellKey = `${day}|${colKey}`;
+                        if (seenCellsInFile.has(cellKey)) {
+                            skippedDuplicates++;
+                            return;
+                        }
+                        seenCellsInFile.add(cellKey);
+                        const input = document.getElementById(`myTt_${day}_${colKey}`);
+                        if (!input) return;
+                        const curVal = String(input.value || '').trim();
+                        if (curVal && !/^(free|break|tea break|lunch break|-)$/i.test(curVal)) {
+                            skippedExisting++;
+                            return;
+                        }
+                        let normalizedVal = cleanVal;
+                        if (typeof window._parseFacultyCellTokens === 'function') {
+                            const p = window._parseFacultyCellTokens(cleanVal);
+                            if (p.subject && p.classStr) {
+                                normalizedVal = [p.subject, p.classStr, p.venue].filter(Boolean).join(', ');
+                            }
+                        }
+                        input.value = normalizedVal;
+                        populatedNew++;
+                    };
 
                     if (rows.length > 0 && _pickCol(rows[0], ['Day', 'Day Order', 'Weekday', 'day'])) {
                         rows.forEach(r => {
                             const day = _normalizeExcelDay(_pickCol(r, ['Day', 'Day Order', 'Weekday', 'day']));
                             if (!day) return;
+                            const isDupDay = seenDaysInFile.has(day);
+                            seenDaysInFile.add(day);
                             activeCols.forEach(col => {
                                 const candidates = col.key === 'ACT'
                                     ? ['Activity', 'ACT', col.label]
                                     : [`Period ${col.key.replace(/^P/, '')}`, col.key, col.label, col.key.replace(/^P/, '')];
                                 const val = _pickCol(r, candidates);
-                                const input = document.getElementById(`myTt_${day}_${col.key}`);
-                                if (input) {
-                                    const cleanVal = /^(free|break|tea break|lunch break|-)$/i.test(val) ? '' : val;
-                                    input.value = cleanVal;
-                                    if (cleanVal) populatedCells++;
+                                if (isDupDay) {
+                                    if (val && !/^(free|break|tea break|lunch break|-)$/i.test(val)) skippedDuplicates++;
+                                } else {
+                                    applyParsedCell(day, col.key, val);
                                 }
                             });
                         });
@@ -10823,6 +11172,8 @@ async function initSubstitutionModal() {
                             const row = matrix[r];
                             const day = _normalizeExcelDay(row[0]);
                             if (!day) continue;
+                            const isDupDay = seenDaysInFile.has(day);
+                            seenDaysInFile.add(day);
                             for (let c = 1; c < row.length; c++) {
                                 const hdr = String(headerRow[c] || '').toLowerCase();
                                 if (/tea|lunch|break/.test(hdr)) continue;
@@ -10834,26 +11185,37 @@ async function initSubstitutionModal() {
                                     key = pm ? `P${pm[1]}` : (c <= 7 ? `P${c}` : '');
                                 }
                                 if (!key) continue;
-                                const input = document.getElementById(`myTt_${day}_${key}`);
-                                if (input) {
-                                    const val = String(row[c] || '').trim();
-                                    const cleanVal = /^(free|break|tea break|lunch break|-)$/i.test(val) ? '' : val;
-                                    input.value = cleanVal;
-                                    if (cleanVal) populatedCells++;
+                                const val = String(row[c] || '').trim();
+                                if (isDupDay) {
+                                    if (val && !/^(free|break|tea break|lunch break|-)$/i.test(val)) skippedDuplicates++;
+                                } else {
+                                    applyParsedCell(day, key, val);
                                 }
                             }
                         }
                     }
 
-                    if (populatedCells === 0) {
+                    if (populatedNew === 0 && skippedDuplicates === 0 && skippedExisting === 0) {
                         alert('No matching Day/Period cells found in the file. Ensure Column A has Day (Monday..Saturday) and columns include Period 1..7 (or P1..P7).');
                         return;
                     }
 
-                    if (typeof window.saveMyTimetable === 'function') await window.saveMyTimetable();
-                    showToast('Timetable Imported', `Imported ${populatedCells} slot(s) from Excel & saved.`);
+                    const removedParts = [];
+                    if (skippedDuplicates > 0) removedParts.push(`${skippedDuplicates} duplicate(s) in file`);
+                    if (skippedExisting > 0) removedParts.push(`${skippedExisting} already in DB`);
+                    const remTxt = removedParts.length ? `; removed ${removedParts.join(', ')}` : '';
+                    if (populatedNew > 0 && typeof window.saveMyTimetable === 'function') {
+                        await window.saveMyTimetable();
+                    }
+                    showToast(
+                        populatedNew > 0 ? 'Timetable Imported' : 'No New Periods to Import',
+                        `Uploaded ${populatedNew} new slot(s)${remTxt}.`,
+                        populatedNew > 0 ? 'success' : 'warning'
+                    );
                 } catch (err) {
-                    alert('Error importing personal timetable: ' + err.message);
+                    const msg = err?.message || 'Invalid file uploaded for Faculty Timetable.';
+                    showToast('Invalid Excel File', msg, 'danger');
+                    alert(msg);
                 } finally {
                     event.target.value = '';
                 }
@@ -10867,9 +11229,32 @@ async function initSubstitutionModal() {
                 const previewWrap = document.getElementById('facultyAiPreviewWrap');
                 const previewImg = document.getElementById('facultyAiPreviewImg');
 
+                const clearFacultyPreview = () => {
+                    if (previewImg) {
+                        previewImg.removeAttribute('src');
+                        previewImg.classList.add('d-none');
+                    }
+                    if (previewWrap) {
+                        previewWrap.classList.add('d-none');
+                    }
+                };
+
+                clearFacultyPreview();
+
+                if (!_isSupportedTtUploadFile(file)) {
+                    if (statusEl) {
+                        statusEl.className = 'small mt-2 text-danger fw-semibold';
+                        statusEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i>${_INVALID_TT_FILE_MSG}`;
+                    }
+                    showToast('Invalid Timetable File', _INVALID_TT_FILE_MSG, 'danger');
+                    alert(_INVALID_TT_FILE_MSG);
+                    if (event?.target) event.target.value = '';
+                    return;
+                }
+
                 if (statusEl) {
                     statusEl.className = 'small mt-2 text-info';
-                    statusEl.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Extracting timetable & image from uploaded file...';
+                    statusEl.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Validating and extracting timetable from uploaded file...';
                 }
 
                 try {
@@ -10885,16 +11270,10 @@ async function initSubstitutionModal() {
                     });
                     const payload = await res.json().catch(() => ({}));
                     if (!res.ok) {
-                        throw new Error(payload.error || 'Failed to extract uploaded file.');
+                        throw new Error(payload.error || _INVALID_TT_FILE_MSG);
                     }
 
                     const previewSrc = payload.previewImage || (file.type && file.type.startsWith('image/') ? URL.createObjectURL(file) : '');
-                    if (previewSrc && previewImg && previewWrap) {
-                        previewImg.src = previewSrc;
-                        previewImg.classList.remove('d-none');
-                        previewWrap.classList.remove('d-none');
-                    }
-
                     let ttData = payload.data || null;
                     let modeNote = payload.extractionMode === 'PDF_TEXT'
                         ? 'Extracted from PDF text table.'
@@ -10902,17 +11281,29 @@ async function initSubstitutionModal() {
 
                     if (!ttData && payload.needsClientOcr && previewSrc) {
                         if (statusEl) {
-                            statusEl.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Running OCR on extracted image to detect periods...';
+                            statusEl.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Validating image and running OCR to detect timetable periods...';
                         }
                         try {
                             ttData = await _extractGridViaClientOcr(previewSrc);
-                            modeNote = ttData
-                                ? 'Image extracted and OCR-parsed.'
-                                : 'Image extracted. Please verify or fill any missing periods below.';
+                            if (ttData) {
+                                modeNote = 'Image extracted and OCR-parsed.';
+                            }
                         } catch (ocrErr) {
                             console.warn('Faculty OCR warning:', ocrErr);
-                            modeNote = 'Image extracted. Enter or adjust periods below before saving.';
+                            ttData = null;
                         }
+                    }
+
+                    const validation = _validateExtractedTimetableData(ttData);
+                    if (!validation.valid) {
+                        throw new Error(_INVALID_TT_FILE_MSG);
+                    }
+
+                    // Show preview image only after confirming the uploaded file is a valid timetable
+                    if (previewSrc && previewImg && previewWrap) {
+                        previewImg.src = previewSrc;
+                        previewImg.classList.remove('d-none');
+                        previewWrap.classList.remove('d-none');
                     }
 
                     if (typeof window.renderMyTimetable === 'function') {
@@ -10927,25 +11318,23 @@ async function initSubstitutionModal() {
                     const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                     let totalEntries = 0;
 
-                    if (ttData) {
-                        days.forEach(day => {
-                            const periods = Array.isArray(ttData[day]) ? ttData[day] : [];
-                            for (let p = 0; p < 7; p++) {
-                                const colKey = periodKeys[p] || (`P${p + 1}`);
-                                const input = document.getElementById(`myTt_${day}_${colKey}`);
-                                if (!input) continue;
+                    days.forEach(day => {
+                        const periods = Array.isArray(ttData[day]) ? ttData[day] : [];
+                        for (let p = 0; p < 7; p++) {
+                            const colKey = periodKeys[p] || (`P${p + 1}`);
+                            const input = document.getElementById(`myTt_${day}_${colKey}`);
+                            if (!input) continue;
 
-                                const item = periods[p];
-                                if (item && item.sub && item.sub.toUpperCase() !== 'FREE' && item.sub.toUpperCase() !== 'BREAK') {
-                                    const val = [item.sub, item.faculty, item.venue].filter(Boolean).join(', ');
-                                    input.value = val;
-                                    if (val) totalEntries++;
-                                } else {
-                                    input.value = '';
-                                }
+                            const item = periods[p];
+                            if (item && item.sub && item.sub.toUpperCase() !== 'FREE' && item.sub.toUpperCase() !== 'BREAK') {
+                                const val = [item.sub, item.faculty, item.venue].filter(Boolean).join(', ');
+                                input.value = val;
+                                if (val) totalEntries++;
+                            } else {
+                                input.value = '';
                             }
-                        });
-                    }
+                        }
+                    });
 
                     if (statusEl) {
                         statusEl.className = 'small mt-2 text-success fw-semibold';
@@ -10954,11 +11343,15 @@ async function initSubstitutionModal() {
                     showToast('Scan Completed', `Extracted ${totalEntries} timetable cell(s). Review and click Save Timetable.`);
                 } catch (err) {
                     console.error('Faculty PDF/Image scan error:', err);
+                    clearFacultyPreview();
+                    if (event?.target) event.target.value = '';
+                    const errMsg = (err && err.message) ? err.message : _INVALID_TT_FILE_MSG;
                     if (statusEl) {
-                        statusEl.className = 'small mt-2 text-danger';
-                        statusEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i>${err.message || 'Scan failed.'}`;
+                        statusEl.className = 'small mt-2 text-danger fw-semibold';
+                        statusEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i>${errMsg}`;
                     }
-                    showToast('Scan Failed', err.message || 'Could not scan timetable PDF/image.', 'error');
+                    showToast('Invalid Timetable File', errMsg, 'danger');
+                    alert(errMsg);
                 }
             };
 
@@ -11417,13 +11810,14 @@ async function initSubstitutionModal() {
             // ADMIN: UPLOAD PDF/IMAGE & ASSIGN TO CLASS
             // =========================
             function _detectDayFromOcrText(text) {
-                const lower = String(text || '').trim().toLowerCase();
-                if (/^mon/.test(lower)) return 'Monday';
-                if (/^tue/.test(lower)) return 'Tuesday';
-                if (/^wed/.test(lower)) return 'Wednesday';
-                if (/^thu/.test(lower)) return 'Thursday';
-                if (/^fri/.test(lower)) return 'Friday';
-                if (/^sat/.test(lower)) return 'Saturday';
+                const trimmed = String(text || '').trim().toLowerCase().replace(/[^a-z\s]/g, ' ').trim();
+                if (!trimmed) return null;
+                if (/^(mon|monday)\b/.test(trimmed)) return 'Monday';
+                if (/^(tue|tues|tuesday)\b/.test(trimmed)) return 'Tuesday';
+                if (/^(wed|weds|wednesday)\b/.test(trimmed)) return 'Wednesday';
+                if (/^(thu|thur|thurs|thursday)\b/.test(trimmed)) return 'Thursday';
+                if (/^(fri|friday)\b/.test(trimmed)) return 'Friday';
+                if (/^(sat|saturday)\b/.test(trimmed)) return 'Saturday';
                 return null;
             }
 
@@ -11434,6 +11828,8 @@ async function initSubstitutionModal() {
                 const result = await Tesseract.recognize(imageSrc, 'eng');
                 const words = (result && result.data && Array.isArray(result.data.words)) ? result.data.words : [];
                 if (words.length === 0) return null;
+
+                const fullText = String((result.data && result.data.text) || words.map(w => w.text || '').join(' ')).toLowerCase();
 
                 const sorted = words
                     .filter(w => w.text && w.text.trim())
@@ -11468,7 +11864,27 @@ async function initSubstitutionModal() {
                     }
                 }
 
-                if (Object.keys(dayRows).length === 0) return null;
+                const dayCount = Object.keys(dayRows).length;
+                if (dayCount < 3) return null;
+
+                // Ensure detected day labels are aligned in the left Day column and ordered Mon -> Sat
+                const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                const detectedDays = dayOrder.filter(d => !!dayRows[d]);
+                const xs = detectedDays.map(d => dayRows[d][0].x).sort((a, b) => a - b);
+                const medianDayX = xs[Math.floor(xs.length / 2)] || 0;
+                const imgWidthEst = Math.max(maxX, ...sorted.map(w => w.endX), 400);
+                const alignedDays = detectedDays.filter(d => Math.abs(dayRows[d][0].x - medianDayX) <= Math.max(120, imgWidthEst * 0.18));
+                if (alignedDays.length < 3) return null;
+                for (let i = 1; i < alignedDays.length; i++) {
+                    if (dayRows[alignedDays[i]][0].y <= dayRows[alignedDays[i - 1]][0].y) {
+                        return null;
+                    }
+                }
+
+                // Reject non-timetable images such as flowcharts, architecture diagrams, or forms
+                if (alignedDays.length < 5 && /\b(flowchart|flow\s+with\s+techniques|sequencediagram|technique\s*\/?\s*algorithm|bcrypthash|jwtfilter|spring\s*security|403\s*forbidden|409\s*conflict|cascade\s+cleanup|state\s+machine)\b/i.test(fullText)) {
+                    return null;
+                }
 
                 const firstDayY = Math.min(...Object.values(dayRows).map(r => r[0].y));
                 const centers = [];
@@ -11552,6 +11968,7 @@ async function initSubstitutionModal() {
                         }
                     }
                 });
+                if (!_validateExtractedTimetableData(grid).valid) return null;
                 return grid;
             }
 
@@ -11654,9 +12071,28 @@ async function initSubstitutionModal() {
                 const alertEl = document.getElementById('uatAssignAlert');
                 if (alertEl) alertEl.classList.add('d-none');
 
+                const clearUatPreviewAndDetails = () => {
+                    if (previewImg) previewImg.removeAttribute('src');
+                    if (previewWrap) previewWrap.classList.add('d-none');
+                    if (detailsEl) detailsEl.classList.add('d-none');
+                };
+
+                clearUatPreviewAndDetails();
+
+                if (!_isSupportedTtUploadFile(file)) {
+                    if (statusEl) {
+                        statusEl.className = 'small mt-2 text-danger fw-semibold';
+                        statusEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i>${_INVALID_TT_FILE_MSG}`;
+                    }
+                    showToast('Invalid Timetable File', _INVALID_TT_FILE_MSG, 'danger');
+                    alert(_INVALID_TT_FILE_MSG);
+                    event.target.value = '';
+                    return;
+                }
+
                 if (statusEl) {
                     statusEl.className = 'small mt-2 text-info';
-                    statusEl.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Extracting timetable & image from uploaded file...';
+                    statusEl.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Validating and extracting timetable from uploaded file...';
                 }
 
                 try {
@@ -11670,17 +12106,12 @@ async function initSubstitutionModal() {
                         headers,
                         body: formData
                     });
-                    const payload = await res.json();
+                    const payload = await res.json().catch(() => ({}));
                     if (!res.ok) {
-                        throw new Error(payload.error || 'Failed to extract uploaded file.');
+                        throw new Error(payload.error || _INVALID_TT_FILE_MSG);
                     }
 
                     const previewSrc = payload.previewImage || (file.type.startsWith('image/') ? URL.createObjectURL(file) : '');
-                    if (previewSrc && previewImg && previewWrap) {
-                        previewImg.src = previewSrc;
-                        previewWrap.classList.remove('d-none');
-                    }
-
                     let ttData = payload.data || null;
                     let modeNote = payload.extractionMode === 'PDF_TEXT'
                         ? 'Extracted from PDF text table.'
@@ -11688,20 +12119,31 @@ async function initSubstitutionModal() {
 
                     if (!ttData && payload.needsClientOcr && previewSrc) {
                         if (statusEl) {
-                            statusEl.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Running OCR on extracted image to detect periods...';
+                            statusEl.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Validating image and running OCR to detect timetable periods...';
                         }
                         try {
                             ttData = await _extractGridViaClientOcr(previewSrc);
-                            modeNote = ttData
-                                ? 'Image extracted and OCR-parsed. Please verify cells & select Class, Year, Section, and Class Advisor.'
-                                : 'Image extracted. Please review/fill periods below and select Class, Year, Section, and Class Advisor.';
+                            if (ttData) {
+                                modeNote = 'Image extracted and OCR-parsed. Please verify cells & select Class, Year, Section, and Class Advisor.';
+                            }
                         } catch (ocrErr) {
                             console.warn('Client OCR warning:', ocrErr);
-                            modeNote = 'Image extracted. Enter or adjust periods below and select Class, Year, Section, and Class Advisor.';
+                            ttData = null;
                         }
                     }
 
-                    _renderUploadAssignGrid(ttData || {});
+                    const validation = _validateExtractedTimetableData(ttData);
+                    if (!validation.valid) {
+                        throw new Error(_INVALID_TT_FILE_MSG);
+                    }
+
+                    // Show preview image & grid only after validating that the uploaded file is a real timetable
+                    if (previewSrc && previewImg && previewWrap) {
+                        previewImg.src = previewSrc;
+                        previewWrap.classList.remove('d-none');
+                    }
+
+                    _renderUploadAssignGrid(ttData);
                     if (detailsEl) detailsEl.classList.remove('d-none');
 
                     // Pre-fill Class / Department, Year, Section, and Class Advisor if extracted from PDF
@@ -11742,10 +12184,15 @@ async function initSubstitutionModal() {
                     }
                 } catch (err) {
                     console.error('Upload & Extract error:', err);
+                    clearUatPreviewAndDetails();
+                    if (event?.target) event.target.value = '';
+                    const errMsg = (err && err.message) ? err.message : _INVALID_TT_FILE_MSG;
                     if (statusEl) {
-                        statusEl.className = 'small mt-2 text-danger';
-                        statusEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i>${err.message}`;
+                        statusEl.className = 'small mt-2 text-danger fw-semibold';
+                        statusEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i>${errMsg}`;
                     }
+                    showToast('Invalid Timetable File', errMsg, 'danger');
+                    alert(errMsg);
                 }
             };
 
