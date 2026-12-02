@@ -82,8 +82,12 @@ public class TeacherController {
 
     @PostMapping
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
-    public ResponseEntity<Teacher> createTeacher(@RequestBody Teacher teacher) {
-        return ResponseEntity.ok(teacherService.saveTeacher(teacher));
+    public ResponseEntity<?> createTeacher(@RequestBody Teacher teacher) {
+        try {
+            return ResponseEntity.ok(teacherService.saveTeacher(teacher));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+        }
     }
 
     @PutMapping("/{id}/class-advisor")

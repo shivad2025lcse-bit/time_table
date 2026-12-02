@@ -108,6 +108,7 @@ class TemporaryTimetableAndEmailTests {
     @Autowired private JwtUtil jwtUtil;
     @Autowired private CustomUserDetailsService userDetailsService;
     @Autowired private FacultyTimetableRepository facultyTimetableRepo;
+    @Autowired private com.smarttimetable.faculty.service.TeacherService teacherService;
 
     private User adminUser, fac1User, fac2User, stu1User, stu2User;
     private Section secA, secB;
@@ -1816,5 +1817,85 @@ class TemporaryTimetableAndEmailTests {
                         .header("Authorization", "Bearer " + adminJwt))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Invalid file uploaded for Timetable")));
+    }
+
+    @Test
+    void testStudentsBlockedFromFacultyAndPurgedFromFacultyTimetables() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        // 1. Enrolled student
+        User uStu = userRepo.save(new User("25cs999", passwordEncoder.encode("STU1234"), "STU1234", Role.ROLE_STUDENT, "stu999@gmail.com", true));
+        Student stu = new Student();
+        stu.setRegisterNumber("25CS999");
+        stu.setFirstName("DemoStudent");
+        stu.setLastName("K");
+        stu.setEmail("stu999@gmail.com");
+        stu.setCollegeEmail("stu999@sece.ac.in");
+        stu.setPhone("9876541234");
+        stu.setParentPhone1("9876541235");
+        stu.setResidentType("Day Scholar");
+        stu.setSemester(3);
+        stu.setSection(secA);
+        stu.setDepartment(secA.getCourse().getDepartment());
+        stu.setCourse(secA.getCourse());
+        stu.setUser(uStu);
+        studentRepo.save(stu);
+
+        // 2. Trying to create a Teacher with that student's email must fail with 400 Bad Request
+        String dupTeacherJson = "{\"employeeId\":\"EMP999\",\"firstName\":\"DemoStudent\",\"lastName\":\"K\",\"personalEmail\":\"stu999@gmail.com\",\"collegeEmail\":\"stu999@sece.ac.in\",\"phone1\":\"9876541234\",\"subjectHandling\":\"General\"}";
+        mockMvc.perform(post("/api/teachers")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(dupTeacherJson))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Student")));
+
+        // 3. Trying to save a Faculty Timetable directly for a student username must fail with 400 Bad Request
+        mockMvc.perform(post("/api/operations/faculty-timetables/25cs999")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"dataJson\":\"{}\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Student")));
+
+        // 4. Legacy/pre-existing misplaced student record in teachers + faculty_timetables + invalid @ venue is purged cleanly
+        User fakeFacUser = userRepo.save(new User("fdemo012345", passwordEncoder.encode("password123"), "password123", Role.ROLE_FACULTY, "stu999@sece.ac.in", true));
+        Teacher fakeTeacher = new Teacher();
+        fakeTeacher.setEmployeeId("EMP199999");
+        fakeTeacher.setFirstName("DemoStudent");
+        fakeTeacher.setLastName("K");
+        fakeTeacher.setPersonalEmail("stu999@gmail.com");
+        fakeTeacher.setCollegeEmail("stu999@sece.ac.in");
+        fakeTeacher.setSubjectHandling("General");
+        fakeTeacher.setPhone1("9876541234");
+        fakeTeacher.setDepartment(secA.getCourse().getDepartment());
+        fakeTeacher.setUser(fakeFacUser);
+        teacherRepo.save(fakeTeacher);
+
+        FacultyTimetable fakeFt = new FacultyTimetable();
+        fakeFt.setUsername("fdemo012345");
+        fakeFt.setDataJson("{\"Monday\":{\"P1\":\"JAVA, II CSE A, SF 04\"}}");
+        facultyTimetableRepo.save(fakeFt);
+
+        FacultyTimetable orphanStudentFt = new FacultyTimetable();
+        orphanStudentFt.setUsername("25cs999");
+        orphanStudentFt.setDataJson("{\"Monday\":{\"P2\":\"DBMS, II CSE A, SF 05\"}}");
+        facultyTimetableRepo.save(orphanStudentFt);
+
+        com.smarttimetable.admin.entity.CustomVenue badVenue = new com.smarttimetable.admin.entity.CustomVenue();
+        badVenue.setName("fnm999999");
+        badVenue.setVenueType("Murugavelli");
+        badVenue.setBlock("N");
+        badVenue.setCapacity("muru@example.com");
+        customVenueRepo.save(badVenue);
+
+        Map<String, Object> cleanup = teacherService.purgeMisplacedStudentTeachers();
+        assertThat(((Number) cleanup.get("removedTeachers")).intValue()).isGreaterThanOrEqualTo(1);
+        assertThat(((Number) cleanup.get("removedFacultyTimetables")).intValue()).isGreaterThanOrEqualTo(1);
+        assertThat(((Number) cleanup.get("removedInvalidVenues")).intValue()).isGreaterThanOrEqualTo(1);
+        assertThat(teacherRepo.findByEmployeeId("EMP199999")).isEmpty();
+        assertThat(facultyTimetableRepo.findByUsernameIgnoreCase("fdemo012345")).isEmpty();
+        assertThat(facultyTimetableRepo.findByUsernameIgnoreCase("25cs999")).isEmpty();
+        assertThat(studentRepo.findByRegisterNumber("25CS999")).isPresent();
     }
 }

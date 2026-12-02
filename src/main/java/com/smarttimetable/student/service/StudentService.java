@@ -46,6 +46,9 @@ public class StudentService {
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.smarttimetable.faculty.repository.TeacherRepository teacherRepository;
+
     public List<Student> getAllStudents() {
         return studentRepository.findAll();
     }
@@ -58,6 +61,18 @@ public class StudentService {
         if (student.getId() == null && student.getRegisterNumber() != null) {
             if (studentRepository.findByRegisterNumber(student.getRegisterNumber()).isPresent()) {
                 throw new IllegalArgumentException("A student with Register Number " + student.getRegisterNumber() + " already exists!");
+            }
+        }
+        if (teacherRepository != null) {
+            String pMail = student.getEmail() != null ? student.getEmail().trim().toLowerCase(java.util.Locale.ROOT) : "";
+            String cMail = student.getCollegeEmail() != null ? student.getCollegeEmail().trim().toLowerCase(java.util.Locale.ROOT) : "";
+            for (com.smarttimetable.faculty.entity.Teacher t : teacherRepository.findAll()) {
+                String tp = t.getPersonalEmail() != null ? t.getPersonalEmail().trim().toLowerCase(java.util.Locale.ROOT) : "";
+                String tc = t.getCollegeEmail() != null ? t.getCollegeEmail().trim().toLowerCase(java.util.Locale.ROOT) : "";
+                if ((!pMail.isEmpty() && (pMail.equals(tp) || pMail.equals(tc)))
+                        || (!cMail.isEmpty() && (cMail.equals(tp) || cMail.equals(tc)))) {
+                    throw new IllegalArgumentException("This email belongs to a Faculty member and cannot be registered as a Student.");
+                }
             }
         }
         com.smarttimetable.admin.entity.Department resolvedDept = resolveOrCreateDepartment(student.getDepartment());
@@ -97,6 +112,9 @@ public class StudentService {
                     true
                 );
             } else {
+                if (user.getRole() != null && user.getRole() != com.smarttimetable.common.entity.Role.ROLE_STUDENT) {
+                    throw new IllegalArgumentException("Username '" + username + "' already belongs to a " + user.getRole().name() + " account.");
+                }
                 // Reuse orphaned user and reset password/email
                 user.setPassword(passwordEncoder.encode(password));
                 user.setRawPassword(password);

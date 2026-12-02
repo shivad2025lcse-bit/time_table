@@ -307,6 +307,9 @@ public class TimetableOperationsController {
                         return ResponseEntity.status(HttpStatus.CONFLICT).body(java.util.Map.of(
                                         "error", conflictEx.getMessage(),
                                         "conflicts", conflictEx.getConflicts()));
+                } catch (IllegalArgumentException badReq) {
+                        return ResponseEntity.badRequest().body(java.util.Map.of(
+                                        "error", badReq.getMessage()));
                 }
         }
 

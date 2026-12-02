@@ -10570,7 +10570,7 @@ async function initSubstitutionModal() {
                     STUDENT: {
                         label: 'Students',
                         expectedHint: 'Register Number, First Name, Last Name, Department, Class, Section',
-                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Faculty Name', 'Subject Handling', 'Mobile Number 1', 'Mobile 1', 'Venue Name', 'Venue Type', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
+                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Staff ID', 'Faculty Name', 'Subject Handling', 'Mobile Number 1', 'Mobile Number 2', 'Mobile 1', 'Mobile 2', 'Venue Name', 'Venue Type', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
                         isValid: () => {
                             const hasReg = _hasHeaderKey(headerSet, ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum']);
                             const hasName = _hasHeaderKey(headerSet, ['First Name', 'Student Name', 'Full Name', 'Name']);
@@ -10580,7 +10580,7 @@ async function initSubstitutionModal() {
                     FACULTY: {
                         label: 'Faculty',
                         expectedHint: 'Employee ID, First Name, Last Name, Personal Email, College Email, Department, Subject Handling',
-                        forbidden: ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Parent Phone', 'Resident Type', 'Hostel Block', 'Venue Name', 'Venue Type', 'Block', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
+                        forbidden: ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Register No / Username', 'Reg No / Username', 'Username', 'Student Name', 'Student ID', 'Admission No', 'USN', 'Parent 1 Mobile', 'Parent 2 Mobile', 'Parent Phone 1', 'Parent Phone 2', 'Parent Mobile 1', 'Parent Mobile 2', 'Parent Phone', 'Parent Mobile', 'Resident Type', 'Resident', 'Hostel Block', 'Room Number', 'Room No', 'Class', 'Section', 'Sec', 'Section / Dept', 'Semester', 'Sem', 'Batch', 'Year', 'Venue Name', 'Venue Type', 'Block', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
                         isValid: () => {
                             const hasIdentity = _hasHeaderKey(headerSet, ['Employee ID', 'Faculty ID', 'Emp ID', 'Faculty Name', 'First Name', 'Full Name', 'Name']);
                             const hasFacultyDetail = _hasHeaderKey(headerSet, ['Employee ID', 'Faculty ID', 'Emp ID', 'Last Name', 'Personal Email', 'College Email', 'Official Email', 'Email', 'Mobile Number 1', 'Mobile 1', 'Mobile Number', 'Phone 1', 'Phone', 'Subject Handling', 'Department', 'Dept']);
@@ -10924,6 +10924,44 @@ async function initSubstitutionModal() {
                     if (existRes && existRes.ok) {
                         const existList = await existRes.json().catch(() => []);
                         (Array.isArray(existList) ? existList : []).forEach(indexTeacher);
+                    }
+
+                    // Cross-check against enrolled students so Student rows are never imported as Faculty
+                    const studentEmails = new Set();
+                    const studentRegs = new Set();
+                    const studentFullNames = new Set();
+                    const stuRes = await apiFetch('/api/students').catch(() => null);
+                    if (stuRes && stuRes.ok) {
+                        const stuList = await stuRes.json().catch(() => []);
+                        (Array.isArray(stuList) ? stuList : []).forEach(s => {
+                            if (!s) return;
+                            const reg = String(s.registerNumber || '').trim().toUpperCase();
+                            const pMail = String(s.email || '').trim().toLowerCase();
+                            const cMail = String(s.collegeEmail || '').trim().toLowerCase();
+                            const fullN = `${s.firstName || ''} ${s.lastName || ''}`.trim().replace(/\s+/g, ' ').toLowerCase();
+                            if (reg) studentRegs.add(reg);
+                            if (pMail) studentEmails.add(pMail);
+                            if (cMail) studentEmails.add(cMail);
+                            if (fullN) studentFullNames.add(fullN);
+                        });
+                    }
+                    const hasMatchedStudent = rows.some(r => {
+                        const emp = _pickCol(r, ['Employee ID', 'Faculty ID', 'Emp ID', 'ID', 'employeeId']).trim().toUpperCase();
+                        const cMail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'collegeEmail']).trim().toLowerCase();
+                        const pMail = _pickCol(r, ['Personal Email', 'Email', 'Mail', 'personalEmail']).trim().toLowerCase();
+                        const subj = _pickCol(r, ['Subject Handling', 'Subject', 'Subjects', 'subjectHandling']).trim();
+                        const { firstName, lastName } = _splitFullName(
+                            _pickCol(r, ['First Name', 'firstName', 'Faculty Name', 'Full Name', 'Name']),
+                            _pickCol(r, ['Last Name', 'lastName'])
+                        );
+                        const fullN = `${firstName} ${lastName}`.trim().replace(/\s+/g, ' ').toLowerCase();
+                        if ((emp && studentRegs.has(emp)) || (cMail && studentEmails.has(cMail)) || (pMail && studentEmails.has(pMail))) {
+                            return true;
+                        }
+                        return !emp && !subj && fullN && studentFullNames.has(fullN);
+                    });
+                    if (hasMatchedStudent) {
+                        throw new Error('Invalid file uploaded for Faculty: this file contains enrolled Student details and cannot be imported into Faculty.');
                     }
 
                     const seenEmpInFile = new Set();
@@ -11441,7 +11479,10 @@ async function initSubstitutionModal() {
                             }));
                         }
 
-                        _adminFacTtTeachers = teachers.filter(t => (t.user && t.user.username) || t.employeeId || t.username);
+                        _adminFacTtTeachers = teachers.filter(t =>
+                            ((t.user && t.user.username) || t.employeeId || t.username)
+                            && !(t.user && t.user.role === 'ROLE_STUDENT')
+                        );
                         if (_adminFacTtTeachers.length === 0) {
                             sel.innerHTML = '<option value="">No faculty members found</option>';
                             return;

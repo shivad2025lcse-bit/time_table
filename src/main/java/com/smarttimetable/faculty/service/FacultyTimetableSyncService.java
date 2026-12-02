@@ -93,6 +93,12 @@ public class FacultyTimetableSyncService {
     private UserRepository userRepository;
 
     @Autowired(required = false)
+    private TeacherService teacherService;
+
+    @Autowired(required = false)
+    private com.smarttimetable.student.repository.StudentRepository studentRepository;
+
+    @Autowired(required = false)
     private ObjectMapper objectMapper;
 
     private ObjectMapper mapper() {
@@ -107,6 +113,10 @@ public class FacultyTimetableSyncService {
     @Transactional
     public void syncExistingTimetablesOnStartup() {
         try {
+            if (teacherService != null) {
+                Map<String, Object> cleanup = teacherService.purgeMisplacedStudentTeachers();
+                log.info("Startup student/faculty hygiene cleanup: {}", cleanup);
+            }
             if (timeSlotRepository != null) {
                 for (com.smarttimetable.admin.entity.TimeSlot ts : timeSlotRepository.findAll()) {
                     if (Objects.equals(ts.getSlotNumber(), 8)
@@ -296,6 +306,18 @@ public class FacultyTimetableSyncService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> saveAndSyncFacultyTimetable(String username, String dataJson, String updatedBy) {
         String normalized = username != null ? username.trim().toLowerCase(Locale.ROOT) : "";
+        if (normalized.isEmpty()) {
+            throw new IllegalArgumentException("Faculty username is required.");
+        }
+        if (userRepository != null) {
+            com.smarttimetable.common.entity.User u = userRepository.findByUsernameIgnoreCase(normalized).orElse(null);
+            if (u != null && u.getRole() == com.smarttimetable.common.entity.Role.ROLE_STUDENT) {
+                throw new IllegalArgumentException("Cannot save a Faculty Timetable for a Student account (" + normalized + ").");
+            }
+        }
+        if (studentRepository != null && studentRepository.findByRegisterNumber(normalized).isPresent()) {
+            throw new IllegalArgumentException("Cannot save a Faculty Timetable for Student Register Number '" + normalized + "'.");
+        }
         String safeJson = (dataJson != null && !dataJson.isBlank()) ? dataJson : "{}";
 
         // Persist/stage user's submitted grid first inside this transaction (rolled back on 409 conflict)
