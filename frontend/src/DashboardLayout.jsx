@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import "./index.css";
 
-const EXPECTED_LEGACY_VER = "77";
+const EXPECTED_LEGACY_VER = "78";
 
 export default function DashboardLayout() {
     const location = useLocation();
@@ -56,6 +56,19 @@ export default function DashboardLayout() {
             if (!input) return;
             input.type = input.type === "password" ? "text" : "password";
             if (icon) icon.className = input.type === "password" ? "fa-solid fa-eye" : "fa-solid fa-eye-slash";
+        });
+
+        window.logoutUser = window.logoutUser || (() => {
+            try {
+                localStorage.removeItem("sece_logged_in_user");
+                localStorage.removeItem("sece_logged_in_role");
+                localStorage.removeItem("jwt_token");
+                localStorage.removeItem("user_info");
+                localStorage.removeItem("sece_last_viewed_section");
+                localStorage.removeItem("sece_last_viewed_dept");
+            } catch (_) { }
+            window.currentUserRole = null;
+            window.location.assign("/login");
         });
 
         window.handleRoleLogin = window.handleRoleLogin || (async (event) => {
@@ -439,6 +452,10 @@ export default function DashboardLayout() {
                                     </button>
                                     <button id="adminCoverageHistoryNavBtn" className="sidebar-nav-link" onClick={() => { window.openCoverageHistoryModal && window.openCoverageHistoryModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-clock-rotate-left fa-fw me-3 text-warning"></i> Coverage History
+                                    </button>
+                                    <button id="adminApproveLeavesNavBtn" className="sidebar-nav-link" onClick={() => { window.openAdminLeaveApprovalModal && window.openAdminLeaveApprovalModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-clipboard-check fa-fw me-3 text-success"></i> Approve Faculty Leaves{' '}
+                                        <span id="adminPendingLeaveNavBadge" className="badge bg-danger ms-auto d-none">0</span>
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminFacultyTimetableModal" onClick={() => { if (typeof window.openAdminFacultyTimetableModal === 'function') { window.openAdminFacultyTimetableModal(); } else { window.location.reload(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-calendar-week fa-fw me-3 text-primary"></i> View Faculty Timetable
@@ -1946,13 +1963,13 @@ export default function DashboardLayout() {
                                                                 <label className="form-label small">Substitute Selection Choice</label>
                                                                 <div className="row g-2">
                                                                     <div className="col-md-7">
-                                                                        <select id="subFacultyFilterMode" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.populateSubstituteFacultyOptions?.()}>
+                                                                        <select id="subFacultyFilterMode" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.onSubFilterModeOrClassChange?.()}>
                                                                             <option value="SAME_SUBJECT">1. Same Subject Handling Faculty</option>
                                                                             <option value="CLASS_FACULTY">2. Class Handling Faculty (by Student Class TT)</option>
                                                                         </select>
                                                                     </div>
                                                                     <div className="col-md-5 d-none" id="subClassFilterWrap">
-                                                                        <select id="subClassFacultySectionSelect" className="form-select form-select-sm bg-dark text-info border-secondary" onChange={() => window.populateSubstituteFacultyOptions?.()}>
+                                                                        <select id="subClassFacultySectionSelect" className="form-select form-select-sm bg-dark text-info border-secondary" onChange={() => window.onSubFilterModeOrClassChange?.()}>
                                                                         </select>
                                                                     </div>
                                                                 </div>
@@ -2147,6 +2164,11 @@ export default function DashboardLayout() {
                                                         </small>
                                                     </div>
                                                     <div className="d-flex flex-wrap align-items-center gap-2">
+                                                        {isAdmin && (
+                                                            <button type="button" id="adminToggleResetCovHistBtn" className="btn btn-sm btn-outline-danger fw-semibold" onClick={() => window.toggleAdminResetCovHistPanel?.()}>
+                                                                <i className="fa-solid fa-trash-can me-1"></i> Reset / Clear History
+                                                            </button>
+                                                        )}
                                                         <button type="button" id="covHistDownloadExcelBtn" className="btn btn-sm btn-outline-success" onClick={() => window.downloadCoverageHistoryExcel?.()}>
                                                             <i className="fa-solid fa-file-excel me-1"></i> Export Excel
                                                         </button>
@@ -2157,6 +2179,61 @@ export default function DashboardLayout() {
                                                     </div>
                                                 </div>
                                                 <div className="modal-body">
+                                                    {isAdmin && (
+                                                        <div id="adminResetCoverageHistoryPanel" className="card border-danger bg-black bg-opacity-50 mb-3 d-none">
+                                                            <div className="card-header border-danger py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                                                <span className="fw-bold text-danger small">
+                                                                    <i className="fa-solid fa-broom me-2"></i>Admin DB Reset — Clear Substitution &amp; Period Coverage History
+                                                                </span>
+                                                                <button type="button" id="adminResetAllCovHistBtn" className="btn btn-xs btn-danger fw-semibold py-1 px-2" onClick={() => window.selectAllAndClearCoverageHistory?.()}>
+                                                                    <i className="fa-solid fa-bomb me-1"></i> Select All &amp; Reset Fresh DB History
+                                                                </button>
+                                                            </div>
+                                                            <div className="card-body py-2">
+                                                                <div className="row g-2 align-items-end">
+                                                                    <div className="col-md-4">
+                                                                        <label className="form-label small text-warning mb-1">Select Faculty (ID — Name) or All</label>
+                                                                        <select id="covHistResetFacultySelect" className="form-select form-select-sm bg-dark text-white border-danger">
+                                                                            <option value="ALL">Select All Faculty History (Clear All)</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    <div className="col-md-3">
+                                                                        <label className="form-label small text-muted mb-1">History Scope</label>
+                                                                        <select id="covHistResetRoleScope" className="form-select form-select-sm bg-dark text-white border-secondary">
+                                                                            <option value="ALL">Both (Arranged &amp; Covered)</option>
+                                                                            <option value="COVERED_BY">Periods Covered By Faculty</option>
+                                                                            <option value="COVERED_FOR">Substitutes Arranged (Absent)</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">From Date (Optional)</label>
+                                                                        <input type="date" id="covHistResetFromDate" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                    <div className="col-md-3">
+                                                                        <label className="form-label small text-muted mb-1">To Date (Optional)</label>
+                                                                        <div className="input-group input-group-sm">
+                                                                            <input type="date" id="covHistResetToDate" className="form-control bg-dark text-white border-secondary" />
+                                                                            <button type="button" id="covHistResetClearDatesBtn" className="btn btn-outline-secondary" onClick={() => window.clearAdminCovHistResetDates?.()}>All Dates</button>
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                                <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2 pt-2 border-top border-secondary">
+                                                                    <div className="form-check form-check-inline mb-0">
+                                                                        <input className="form-check-input" type="checkbox" id="covHistResetIncludeLeavesCheck" />
+                                                                        <label className="form-check-label small text-muted" htmlFor="covHistResetIncludeLeavesCheck">
+                                                                            Also clear matching Faculty Leave &amp; Notification records (for clean fresh DB deploy)
+                                                                        </label>
+                                                                    </div>
+                                                                    <div className="d-flex gap-2">
+                                                                        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => window.toggleAdminResetCovHistPanel?.(false)}>Close</button>
+                                                                        <button type="button" id="adminResetCovHistExecuteBtn" className="btn btn-sm btn-danger fw-bold" onClick={() => window.executeAdminClearCoverageHistory?.()}>
+                                                                            <i className="fa-solid fa-trash me-1"></i> Delete / Clear Selected History
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                     <div className="row g-2 mb-3 align-items-end">
                                                         {isAdmin && (
                                                             <div className="col-md-3">
@@ -2234,6 +2311,72 @@ export default function DashboardLayout() {
                                                                 </tbody>
                                                             </table>
                                                         </div>
+                                                    </div>
+                                                </div>
+                                                <div className="modal-footer border-secondary">
+                                                    <button type="button" className="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {isAdmin && (
+                                    <div className="modal fade" id="adminLeaveApprovalModal" tabIndex="-1">
+                                        <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+                                            <div className="modal-content bg-dark text-white border-secondary">
+                                                <div className="modal-header border-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                    <div>
+                                                        <h5 className="modal-title text-success fw-bold mb-0">
+                                                            <i className="fa-solid fa-clipboard-check me-2"></i> Approve Faculty Leaves &amp; Substitutions
+                                                        </h5>
+                                                        <small className="text-muted">Review faculty leave applications &amp; arranged substitutions. Only approved leaves reflect in the faculty&apos;s Leave / Sub Form download.</small>
+                                                    </div>
+                                                    <div className="d-flex align-items-center gap-2">
+                                                        <span id="adminApprovalPendingCountBadge" className="badge bg-warning text-dark">0 Pending</span>
+                                                        <button type="button" className="btn btn-sm btn-outline-light" onClick={() => window.openAdminLeaveApprovalModal?.({ keepOpen: true })} title="Refresh">
+                                                            <i className="fa-solid fa-rotate"></i>
+                                                        </button>
+                                                        <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                                                    </div>
+                                                </div>
+                                                <div className="modal-body">
+                                                    <div className="row g-2 mb-3 align-items-end">
+                                                        <div className="col-md-4">
+                                                            <label className="form-label small text-muted mb-1">Approval Status</label>
+                                                            <select id="adminLeaveApprovalStatusFilter" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.renderAdminLeaveApprovalList?.()}>
+                                                                <option value="PENDING">Pending Approval Only</option>
+                                                                <option value="APPROVED">Approved Leaves</option>
+                                                                <option value="REJECTED">Declined Leaves</option>
+                                                                <option value="ALL">All Requests</option>
+                                                            </select>
+                                                        </div>
+                                                        <div className="col-md-5">
+                                                            <label className="form-label small text-muted mb-1">Search Faculty / Date / Reason</label>
+                                                            <input type="text" id="adminLeaveApprovalSearchInput" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="Search faculty name, ID, date, subject..." onInput={() => window.renderAdminLeaveApprovalList?.()} />
+                                                        </div>
+                                                        <div className="col-md-3 text-end">
+                                                            <label className="form-label small text-muted mb-1">Admin Remarks (Optional)</label>
+                                                            <input type="text" id="adminLeaveApprovalRemarksInput" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Approved as requested" />
+                                                        </div>
+                                                    </div>
+                                                    <div className="table-responsive" style={{ maxHeight: '420px', overflowY: 'auto' }}>
+                                                        <table id="adminLeaveApprovalTable" className="table table-dark table-striped table-hover table-sm align-middle small mb-0">
+                                                            <thead className="table-secondary sticky-top">
+                                                                <tr>
+                                                                    <th>Faculty Name &amp; ID</th>
+                                                                    <th>Dept</th>
+                                                                    <th>Leave Date(s)</th>
+                                                                    <th>Reason</th>
+                                                                    <th>Period / Substitution Details</th>
+                                                                    <th>Status</th>
+                                                                    <th className="text-center">Action</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody id="adminLeaveApprovalBody">
+                                                                <tr><td colSpan="7" className="text-center text-muted py-4">Loading faculty leave &amp; substitution requests...</td></tr>
+                                                            </tbody>
+                                                        </table>
                                                     </div>
                                                 </div>
                                                 <div className="modal-footer border-secondary">

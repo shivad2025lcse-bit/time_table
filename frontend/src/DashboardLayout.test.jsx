@@ -56,7 +56,7 @@ describe('DashboardLayout login and admin navigation', () => {
     const labels = [...container.querySelectorAll('aside nav .sidebar-nav-link')]
       .map((button) => button.textContent.trim());
 
-    expect(labels.slice(0, 11)).toEqual([
+    expect(labels.slice(0, 12)).toEqual([
       'Add Students',
       'Announcements',
       'Manage Class Advisors',
@@ -64,6 +64,7 @@ describe('DashboardLayout login and admin navigation', () => {
       'Notifications',
       'View Faculty Details',
       'Coverage History',
+      'Approve Faculty Leaves 0',
       'View Faculty Timetable',
       'Upload & Assign Class TT',
       'View Student Timetable',
@@ -154,5 +155,43 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(modal.querySelector('#advisorSelectTutor2')).not.toBeNull();
     const headers = [...modal.querySelectorAll('thead th')].map((th) => th.textContent.trim());
     expect(headers).toEqual(['Assigned Class', 'Class Advisor (1)', 'Tutor 1', 'Tutor 2', 'Action']);
+  });
+
+  it('renders Approve Faculty Leaves option and modal only in Admin View', () => {
+    const adminView = renderRoute('/admin');
+    expect(adminView.container.querySelector('#adminApproveLeavesNavBtn')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminLeaveApprovalModal')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminLeaveApprovalTable')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminLeaveApprovalStatusFilter')).not.toBeNull();
+    cleanup();
+
+    for (const route of ['/faculty', '/student']) {
+      const otherView = renderRoute(route);
+      expect(otherView.container.querySelector('#adminApproveLeavesNavBtn')).toBeNull();
+      expect(otherView.container.querySelector('#adminLeaveApprovalModal')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('renders Reset / Clear Coverage History panel with Faculty ID/Name, Date range, and Select All only in Admin View', () => {
+    const adminView = renderRoute('/admin');
+    expect(adminView.container.querySelector('#adminToggleResetCovHistBtn')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminResetCoverageHistoryPanel')).not.toBeNull();
+    expect(adminView.container.querySelector('#covHistResetFacultySelect')).not.toBeNull();
+    expect(adminView.container.querySelector('#covHistResetFromDate')).not.toBeNull();
+    expect(adminView.container.querySelector('#covHistResetToDate')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminResetCovHistExecuteBtn')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminResetAllCovHistBtn')).not.toBeNull();
+    cleanup();
+
+    const facultyView = renderRoute('/faculty');
+    expect(facultyView.container.querySelector('#adminToggleResetCovHistBtn')).toBeNull();
+    expect(facultyView.container.querySelector('#adminResetCoverageHistoryPanel')).toBeNull();
+    expect(facultyView.container.querySelector('#covHistResetFacultySelect')).toBeNull();
+    cleanup();
+
+    const studentView = renderRoute('/student');
+    expect(studentView.container.querySelector('#adminToggleResetCovHistBtn')).toBeNull();
+    expect(studentView.container.querySelector('#adminResetCoverageHistoryPanel')).toBeNull();
   });
 });

@@ -723,7 +723,7 @@ function saveTimetableEdit(section, day, pIdx, slotData) {
             section: section,
             day: day,
             periodIndex: pIdx,
-            subject: slotData.subject || '',
+            subject: slotData.subject || slotData.sub || '',
             faculty: slotData.faculty || '',
             venue: slotData.venue || '',
             category: slotData.cat || ''
@@ -1001,12 +1001,15 @@ async function syncFacultyProfileFromBackend() {
 async function syncCoverageRequestsFromBackend() {
     const rows = await operationsApiRequest('/api/operations/coverage');
     if (!Array.isArray(rows)) throw new Error('Coverage request response was invalid.');
-    coverageRequests = {};
+    const nextList = [];
+    const nextMap = {};
+    const statusRank = { OPEN: 1, REQUESTED: 2, ACCEPTED: 3 };
     rows.forEach(row => {
+        const st = String(row.status || 'OPEN').toUpperCase();
+        if (st === 'DISMISSED') return;
         const pIdx = Number(row.periodIndex);
         if (!row.date || !row.sectionName || !row.day || !Number.isInteger(pIdx)) return;
-        const key = substitutionKey(row.date, row.sectionName, row.day, pIdx);
-        coverageRequests[key] = {
+        const item = {
             id: row.id,
             date: row.date,
             section: row.sectionName,
@@ -1016,12 +1019,23 @@ async function syncCoverageRequestsFromBackend() {
             venue: row.venueName || '',
             absentStaff: row.absentStaff || '',
             reason: row.reason || '',
-            status: row.status || 'OPEN',
+            status: st,
             requestedBy: row.requestedBy || null,
             requestedAt: row.requestedAt || null,
             createdAt: row.createdAt || null
         };
+        nextList.push(item);
+        const key = substitutionKey(row.date, row.sectionName, row.day, pIdx);
+        const existing = nextMap[key];
+        const newRank = statusRank[st] || 0;
+        const prevRank = existing ? (statusRank[String(existing.status || '').toUpperCase()] || 0) : -1;
+        if (!existing || newRank >= prevRank) {
+            nextMap[key] = item;
+        }
     });
+    window.coverageRequestsList = nextList;
+    window._coverageRequestsListSynced = true;
+    coverageRequests = nextMap;
     saveCoverageRequests();
 }
 
@@ -1043,11 +1057,16 @@ async function syncSubstitutionsFromBackend() {
             substituteFaculty: row.substituteFaculty || '',
             reason: row.reason || '',
             assignedBy: row.assignedBy || '',
-            assignedAt: row.assignedAt || ''
+            assignedAt: row.assignedAt || '',
+            approvalStatus: row.approvalStatus || 'APPROVED',
+            approvedBy: row.approvedBy || '',
+            approvedAt: row.approvedAt || '',
+            approvalRemarks: row.approvalRemarks || ''
         };
     });
     saveSubstitutions();
     window.refreshCoverageHistoryIfOpen?.();
+    window.updateAdminPendingLeaveBadge?.();
 }
 
 async function syncFacultyAssignedPeriodsFromBackend(faculty = resolveLoggedInFacultyRecord()) {
@@ -1059,39 +1078,77 @@ async function syncFacultyAssignedPeriodsFromBackend(faculty = resolveLoggedInFa
     window.currentFacultyTimetableEntries = rows;
 }
 
-async function syncLeavePlannerSectionTimetables() {
+async function syncLeavePlannerSectionTimetables(forceSections = [], forceRefresh = false) {
+    if (typeof loadSavedTimetable === 'function') {
+        timetableData = loadSavedTimetable();
+    }
+    if (!localStorage.getItem('jwt_token')) return;
+
+    if (forceRefresh || !Array.isArray(window.dbSectionsCache) || window.dbSectionsCache.length === 0) {
+        try {
+            const secRows = await operationsApiRequest('/api/sections');
+            if (Array.isArray(secRows)) window.dbSectionsCache = secRows;
+        } catch (_) { }
+    }
+
     const entries = [
         ...(Array.isArray(window.currentFacultyTimetableEntries) ? window.currentFacultyTimetableEntries : []),
         ...(Array.isArray(window.currentTimetableEntries) ? window.currentTimetableEntries : [])
     ];
     const sections = new Map();
-    entries.forEach(entry => {
-        if (!entry.sectionId) return;
-        const semester = Number(entry.semester);
-        const key = `${entry.sectionId}:${Number.isInteger(semester) && semester > 0 ? semester : ''}`;
-        if (!sections.has(key)) sections.set(key, { sectionId: entry.sectionId, semester });
-    });
+    const registerSec = (secId, secName) => {
+        const cleanName = String(secName || '').trim();
+        const norm = cleanName ? normalizeSectionCompare(cleanName) : '';
+        if (!secId && !norm) return;
+        let resolvedId = secId || null;
+        if (!resolvedId && norm && Array.isArray(window.dbSectionsCache)) {
+            const hit = window.dbSectionsCache.find(s =>
+                normalizeSectionCompare(s.sectionName || s.name) === norm
+            );
+            if (hit?.id) resolvedId = hit.id;
+        }
+        if (!resolvedId) return;
+        const mapKey = String(resolvedId);
+        if (!sections.has(mapKey)) {
+            sections.set(mapKey, { sectionId: resolvedId, sectionName: cleanName || norm, norm });
+        }
+    };
 
-    await Promise.all(Array.from(sections.entries()).map(async ([key, section]) => {
-        const semesterQuery = Number.isInteger(section.semester) && section.semester > 0
-            ? `?semester=${encodeURIComponent(section.semester)}`
-            : '';
-        const rows = await operationsApiRequest(
-            `/api/timetable/section/${encodeURIComponent(section.sectionId)}${semesterQuery}`
-        );
-        if (!Array.isArray(rows)) throw new Error(`Timetable response was invalid for section ${section.sectionId}.`);
-        leavePlannerSectionEntries[key] = rows;
+    entries.forEach(entry => {
+        registerSec(entry.sectionId, entry.sectionName || entry.section);
+    });
+    if (typeof currentSection !== 'undefined' && currentSection) {
+        registerSec(null, currentSection);
+    }
+    (Array.isArray(forceSections) ? forceSections : []).forEach(secName => registerSec(null, secName));
+    if (typeof resolveLoggedInFacultyRecord === 'function' && typeof _getHandlingClassesForTeacher === 'function') {
+        const myRec = resolveLoggedInFacultyRecord();
+        if (myRec) {
+            _getHandlingClassesForTeacher(myRec).forEach(secName => registerSec(null, secName));
+        }
+    }
+
+    await Promise.all(Array.from(sections.values()).map(async (section) => {
+        try {
+            const rows = await operationsApiRequest(
+                `/api/timetable/section/${encodeURIComponent(section.sectionId)}`
+            );
+            if (Array.isArray(rows)) {
+                leavePlannerSectionEntries[section.sectionId] = rows;
+                if (section.norm) leavePlannerSectionEntries[`SEC:${section.norm}`] = rows;
+            }
+        } catch (err) {
+            console.warn(`Could not sync timetable for section ${section.sectionName || section.sectionId}:`, err);
+        }
     }));
 }
 
 async function syncFacultyLeavesFromBackend() {
-    const query = currentUserRole === 'STUDENT'
-        ? `?date=${encodeURIComponent(todayDateStr())}`
-        : '';
-    const rows = await operationsApiRequest(`/api/faculty-leaves${query}`);
+    const rows = await operationsApiRequest('/api/faculty-leaves');
     if (!Array.isArray(rows)) throw new Error('Faculty leave response was invalid.');
     facultyLeaves = rows;
     saveFacultyLeaves();
+    window.updateAdminPendingLeaveBadge?.();
 }
 
 async function syncLeaveAndSubstitutionData() {
@@ -1179,7 +1236,7 @@ function toggleSubstitutionUI() {
 }
 
 function normalizeSectionCompare(secStr) {
-    return String(secStr || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    return String(secStr || '').trim().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').toUpperCase();
 }
 
 function normalizeStaffCompare(nameStr) {
@@ -1417,10 +1474,342 @@ function populateSubPeriodOptions() {
     onSubPeriodChange();
 }
 
+function _normalizeSubTokens(raw) {
+    return String(raw || '')
+        .split(/[,;/|&\n]+/)
+        .map(s => s.trim().toLowerCase().replace(/\s+/g, ' '))
+        .filter(s => s && s !== '-' && s !== 'free' && s !== 'scheduled period' && s !== 'on leave');
+}
+
+function _stripSubSuffixes(token) {
+    return String(token || '')
+        .replace(/\(practical\)|\(theory\)|\(lab\)/gi, '')
+        .replace(/\b(lab|practical|theory)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function _doesSubjectMatch(candSubjectStr, targetSubjectStr) {
+    const targetTokens = _normalizeSubTokens(targetSubjectStr);
+    const candTokens = _normalizeSubTokens(candSubjectStr);
+    if (!targetTokens.length || !candTokens.length) return false;
+    for (const tRaw of targetTokens) {
+        const tBase = _stripSubSuffixes(tRaw);
+        for (const cRaw of candTokens) {
+            const cBase = _stripSubSuffixes(cRaw);
+            if (tRaw === cRaw || (tBase && cBase && tBase === cBase)) return true;
+            if (tBase && cBase && tBase.length >= 2 && cBase.length >= 2) {
+                if (cBase.includes(tBase) || tBase.includes(cBase)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+function _getHandledSubjectsForTeacher(staffRec) {
+    const set = new Set();
+    if (!staffRec) return [];
+    _normalizeSubTokens(staffRec.subjectHandling).forEach(t => set.add(t));
+    const entries = [
+        ...(Array.isArray(window.currentTimetableEntries) ? window.currentTimetableEntries : []),
+        ...(Array.isArray(window.currentFacultyTimetableEntries) ? window.currentFacultyTimetableEntries : [])
+    ];
+    entries.forEach(e => {
+        const match = (staffRec.id && e.teacherId && String(staffRec.id) === String(e.teacherId))
+            || isMatchingFaculty(e.teacherName, staffRec);
+        if (match && (e.subjectName || e.subjectCode)) {
+            set.add(String(e.subjectName || e.subjectCode).trim().toLowerCase());
+        }
+    });
+    Object.keys(timetableData || {}).forEach(sec => {
+        const secObj = timetableData[sec];
+        if (!secObj) return;
+        Object.values(secObj).forEach(dayArr => {
+            if (!Array.isArray(dayArr)) return;
+            dayArr.forEach(slot => {
+                if (slot && slot.faculty && isMatchingFaculty(slot.faculty, staffRec) && slot.sub && slot.sub !== 'FREE' && slot.sub !== '-') {
+                    set.add(String(slot.sub).trim().toLowerCase());
+                }
+            });
+        });
+    });
+    return Array.from(set);
+}
+
+function _getClassHandlingTeachersMap(sectionName) {
+    const map = new Map();
+    const secNorm = normalizeSectionCompare(sectionName);
+    if (!secNorm) return map;
+
+    const addTeacherObjSubj = (sObj, subj) => {
+        if (!sObj) return;
+        const key = sObj.id ? `ID:${sObj.id}` : `NAME:${normalizeStaffCompare(sObj.name || sObj.displayName)}`;
+        if (!map.has(key)) map.set(key, { staff: sObj, subjects: new Set() });
+        if (subj && !/^free$/i.test(subj) && subj !== '-') {
+            map.get(key).subjects.add(String(subj).trim());
+        }
+    };
+
+    const addTeacherSubj = (candName, candId, subj) => {
+        const sObj = (Array.isArray(staffDirectory) ? staffDirectory : []).find(s =>
+            (candId && s.id && String(s.id) === String(candId)) ||
+            (candName && isMatchingFaculty(candName, s)) ||
+            (candName && s.employeeId && String(s.employeeId).trim().toLowerCase() === String(candName).trim().toLowerCase()) ||
+            (candName && s.userUsername && String(s.userUsername).trim().toLowerCase() === String(candName).trim().toLowerCase())
+        );
+        addTeacherObjSubj(sObj, subj);
+    };
+
+    // 1. Fresh backend section timetable cache (/api/timetable/section/{sectionId}) & global timetable entries
+    const sectionPool = Object.values(typeof leavePlannerSectionEntries !== 'undefined' && leavePlannerSectionEntries ? leavePlannerSectionEntries : {})
+        .flat()
+        .filter(Boolean);
+    const ttEntries = [
+        ...sectionPool,
+        ...(Array.isArray(window.currentTimetableEntries) ? window.currentTimetableEntries : []),
+        ...(Array.isArray(window.currentFacultyTimetableEntries) ? window.currentFacultyTimetableEntries : [])
+    ];
+    ttEntries.forEach(e => {
+        const eSec = normalizeSectionCompare(e.sectionName || e.section);
+        if (eSec === secNorm) {
+            addTeacherSubj(e.teacherName || e.assignedFaculty || '', e.teacherId, e.subjectName || e.subjectCode || '');
+        }
+    });
+
+    // 2. Merged timetableData (built timetables + custom cell edits)
+    Object.keys(timetableData || {}).forEach(secKey => {
+        if (normalizeSectionCompare(secKey) !== secNorm) return;
+        const secObj = timetableData[secKey];
+        if (!secObj) return;
+        Object.values(secObj).forEach(dayArr => {
+            if (!Array.isArray(dayArr)) return;
+            dayArr.forEach(slot => {
+                if (slot && slot.faculty && slot.faculty !== '-') {
+                    addTeacherSubj(slot.faculty, null, slot.sub || '');
+                }
+            });
+        });
+    });
+
+    // 3. Built & manual class timetables saved in localStorage
+    try {
+        const rawSec = Object.keys(timetableData || {}).find(k => normalizeSectionCompare(k) === secNorm) || sectionName;
+        const manualData = JSON.parse(localStorage.getItem('class_tt_' + rawSec) || 'null');
+        if (manualData && typeof manualData === 'object') {
+            Object.entries(manualData).forEach(([dKey, dayObj]) => {
+                if (dKey === '_headers' || !dayObj || typeof dayObj !== 'object') return;
+                Object.values(dayObj).forEach(val => {
+                    const str = String(val || '').trim();
+                    if (!str || /^free$/i.test(str)) return;
+                    const parts = str.split(',').map(x => x.trim()).filter(Boolean);
+                    if (parts.length >= 2) addTeacherSubj(parts[1], null, parts[0]);
+                });
+            });
+        }
+    } catch (_) { }
+
+    // 4. Local Faculty Personal / Admin-edited Faculty Timetables referencing this class
+    try {
+        (Array.isArray(staffDirectory) ? staffDirectory : []).forEach(staffRec => {
+            const uname = String(
+                staffRec.userUsername ||
+                staffRec.username ||
+                (typeof buildGeneratedUsername === 'function' ? buildGeneratedUsername('FACULTY', staffRec.name) : '')
+            ).trim().toLowerCase();
+            if (!uname) return;
+            for (const lsKey of [`sece_faculty_tt_${uname}`, `faculty_personal_tt_${uname}`]) {
+                const rawFacTt = localStorage.getItem(lsKey);
+                if (!rawFacTt) continue;
+                let parsed = null;
+                try { parsed = JSON.parse(rawFacTt); } catch (_) { }
+                if (!parsed || typeof parsed !== 'object') continue;
+                Object.entries(parsed).forEach(([dKey, dayObj]) => {
+                    if (dKey.startsWith('_') || !dayObj || typeof dayObj !== 'object') return;
+                    Object.values(dayObj).forEach(cellVal => {
+                        const raw = String(cellVal || '').trim();
+                        if (!raw || /^free$/i.test(raw)) return;
+                        const parts = raw.split(',').map(x => x.trim()).filter(Boolean);
+                        if (parts.some(p => normalizeSectionCompare(p) === secNorm)) {
+                            const subjGuess = normalizeSectionCompare(parts[0]) === secNorm ? '' : parts[0];
+                            addTeacherObjSubj(staffRec, subjGuess);
+                        }
+                    });
+                });
+            }
+        });
+    } catch (_) { }
+
+    return map;
+}
+
+function _getHandlingClassesForTeacher(staffRec) {
+    const classes = [];
+    const seen = new Set();
+    const pushSec = (sec) => {
+        const norm = normalizeSectionCompare(sec);
+        if (!norm || seen.has(norm)) return;
+        seen.add(norm);
+        classes.push(String(sec).trim());
+    };
+    const sectionPool = Object.values(typeof leavePlannerSectionEntries !== 'undefined' && leavePlannerSectionEntries ? leavePlannerSectionEntries : {})
+        .flat()
+        .filter(Boolean);
+    const entries = [
+        ...(Array.isArray(window.currentFacultyTimetableEntries) ? window.currentFacultyTimetableEntries : []),
+        ...(Array.isArray(window.currentTimetableEntries) ? window.currentTimetableEntries : []),
+        ...sectionPool
+    ];
+    if (staffRec) {
+        entries.forEach(e => {
+            const match = (staffRec.id && e.teacherId && String(staffRec.id) === String(e.teacherId))
+                || isMatchingFaculty(e.teacherName || e.assignedFaculty, staffRec);
+            if (match && (e.sectionName || e.section)) pushSec(e.sectionName || e.section);
+        });
+        Object.keys(timetableData || {}).forEach(sec => {
+            const secObj = timetableData[sec];
+            if (!secObj) return;
+            for (const dayArr of Object.values(secObj)) {
+                if (!Array.isArray(dayArr)) continue;
+                if (dayArr.some(slot => slot && slot.faculty && isMatchingFaculty(slot.faculty, staffRec))) {
+                    pushSec(sec);
+                    break;
+                }
+            }
+        });
+        try {
+            const uname = String(
+                staffRec.userUsername ||
+                staffRec.username ||
+                (typeof _getFacultyTTKey === 'function' ? String(_getFacultyTTKey() || '').replace(/^sece_faculty_tt_/, '') : '') ||
+                (typeof buildGeneratedUsername === 'function' ? buildGeneratedUsername('FACULTY', staffRec.name) : '')
+            ).trim().toLowerCase();
+            if (uname) {
+                for (const lsKey of [`sece_faculty_tt_${uname}`, `faculty_personal_tt_${uname}`]) {
+                    const rawFacTt = localStorage.getItem(lsKey);
+                    if (!rawFacTt) continue;
+                    const parsed = JSON.parse(rawFacTt);
+                    Object.entries(parsed || {}).forEach(([dKey, dayObj]) => {
+                        if (dKey.startsWith('_') || !dayObj || typeof dayObj !== 'object') return;
+                        Object.values(dayObj).forEach(cellVal => {
+                            const raw = String(cellVal || '').trim();
+                            if (!raw || /^free$/i.test(raw)) return;
+                            raw.split(',').map(x => x.trim()).forEach(part => {
+                                if (/^(I|II|III|IV)\s+[A-Za-z&]+\s+[A-Za-z0-9]+/i.test(part)) pushSec(part);
+                            });
+                        });
+                    });
+                }
+            }
+        } catch (_) { }
+    }
+    return classes;
+}
+
+function _getCurrentPeriodContextForSub() {
+    const select = document.getElementById('subPeriodSelect');
+    const idxVal = select ? Number.parseInt(select.value, 10) : NaN;
+    const todayName = getTodayDayName();
+    if (currentUserRole === 'FACULTY') {
+        const myRec = resolveLoggedInFacultyRecord();
+        const myPeriods = window._facultyTodaySubPeriods || [];
+        const p = Number.isInteger(idxVal) ? myPeriods[idxVal] : null;
+        return {
+            originalRec: myRec,
+            section: p?.section || '',
+            subject: p?.subject || myRec?.subjectHandling || '',
+            pIdx: p?.pIdx,
+            dayName: todayName,
+            myPeriods
+        };
+    }
+    const dayData = (timetableData[currentSection] || timetableData['II CSE C'] || {})[todayName] || [];
+    const slot = Number.isInteger(idxVal) ? dayData[idxVal] : null;
+    const origName = slot?.faculty || document.getElementById('subOriginalFaculty')?.value || '';
+    const origRec = staffDirectory.find(s => isMatchingFaculty(origName, s)) || (origName ? { name: origName, displayName: origName } : null);
+    return {
+        originalRec: origRec,
+        section: currentSection || '',
+        subject: slot?.sub || origRec?.subjectHandling || '',
+        pIdx: Number.isInteger(idxVal) ? idxVal : undefined,
+        dayName: todayName,
+        myPeriods: []
+    };
+}
+
+function _buildFilteredSubstituteSelectOptionsHtml(opts) {
+    const {
+        mode = 'SAME_SUBJECT',
+        targetSection = '',
+        subject = '',
+        originalFacultyRec = null,
+        dateStr = todayDateStr(),
+        dayName = _weekdayNameFromDateStr(dateStr),
+        pIdx = null,
+        selectedName = '',
+        emptyPlaceholder = '-- Select Substitute Faculty --'
+    } = opts || {};
+
+    const daily = JSON.parse(localStorage.getItem('sece_staff_availability_' + dateStr) || '{}');
+    const pool = (Array.isArray(staffDirectory) ? staffDirectory : []).filter(s => {
+        if (originalFacultyRec && isMatchingFaculty(s.name, originalFacultyRec)) return false;
+        if (isStaffOnLeaveOnDate(s.name, dateStr)) return false;
+        if (dateStr === todayDateStr() && daily[s.name] === false) return false;
+        return true;
+    });
+
+    const targetSubjectStr = subject || originalFacultyRec?.subjectHandling || '';
+    let matched = [];
+
+    if (mode === 'CLASS_FACULTY') {
+        const classMap = _getClassHandlingTeachersMap(targetSection);
+        matched = pool.map(s => {
+            const key = s.id ? `ID:${s.id}` : `NAME:${normalizeStaffCompare(s.name)}`;
+            const hit = classMap.get(key) || Array.from(classMap.values()).find(v => isMatchingFaculty(v.staff.name, s));
+            if (!hit) return null;
+            const subjs = Array.from(hit.subjects).join(', ');
+            const busyNote = Number.isInteger(pIdx) ? _findFacultyBusySlotNote(s, dateStr, dayName, pIdx) : '';
+            return { staff: s, tag: subjs ? `${targetSection}: ${subjs}` : targetSection, busyNote };
+        }).filter(Boolean);
+    } else {
+        matched = pool.map(s => {
+            const handled = _getHandledSubjectsForTeacher(s);
+            const isSame = targetSubjectStr && handled.some(h => _doesSubjectMatch(h, targetSubjectStr));
+            if (!isSame) return null;
+            const busyNote = Number.isInteger(pIdx) ? _findFacultyBusySlotNote(s, dateStr, dayName, pIdx) : '';
+            return { staff: s, tag: s.subjectHandling || targetSubjectStr, busyNote };
+        }).filter(Boolean);
+    }
+
+    matched.sort((a, b) => {
+        if (Boolean(a.busyNote) !== Boolean(b.busyNote)) return a.busyNote ? 1 : -1;
+        return String(a.staff.name || '').localeCompare(String(b.staff.name || ''));
+    });
+
+    if (matched.length === 0) {
+        const msg = mode === 'CLASS_FACULTY'
+            ? `-- No other handling faculty found in ${targetSection || 'selected class'} TT --`
+            : `-- No same-subject faculty (${targetSubjectStr || 'Subject'}) — choose Class Handling Faculty --`;
+        return `<option value="">${escapeHtml(msg)}</option>`;
+    }
+
+    const htmlOpts = [`<option value="">${escapeHtml(emptyPlaceholder)}</option>`];
+    matched.forEach(({ staff, tag, busyNote }) => {
+        const isSel = selectedName && isMatchingFaculty(selectedName, staff);
+        const deptTag = staff.dept ? ` (${staff.dept})` : '';
+        const subjTag = tag ? ` — ${tag}` : '';
+        const busyTag = busyNote ? ` [Busy: ${busyNote}]` : '';
+        htmlOpts.push(`<option value="${escapeHtml(staff.name)}" ${isSel ? 'selected' : ''}>${escapeHtml(staff.name + deptTag + subjTag + busyTag)}</option>`);
+    });
+    return htmlOpts.join('');
+}
+
 function onSubPeriodChange() {
     const select = document.getElementById('subPeriodSelect');
     const pIdx = parseInt(select.value);
-    if (isNaN(pIdx)) return;
+    if (isNaN(pIdx)) {
+        populateSubstituteFacultyOptions();
+        return;
+    }
     const idxVal = parseInt(select.value);
     if (isNaN(idxVal)) return;
 
@@ -1436,37 +1825,92 @@ function onSubPeriodChange() {
             if (document.getElementById('subSection')) document.getElementById('subSection').value = meta.section;
             if (document.getElementById('subVenue')) document.getElementById('subVenue').value = p.venue || '';
         }
+        _syncArrangeSubClassDropdown(myRec, p?.section || '');
+        populateSubstituteFacultyOptions();
         return;
     }
 
     const todayName = getTodayDayName();
     const dayData = (timetableData[currentSection] || timetableData['II CSE C'])[todayName] || [];
-    document.getElementById('subOriginalFaculty').value = dayData[pIdx] ? dayData[pIdx].faculty : '';
     const slot = dayData[idxVal];
-    document.getElementById('subOriginalFaculty').value = slot ? slot.faculty : '';
+    const origFac = slot ? slot.faculty : '';
+    document.getElementById('subOriginalFaculty').value = origFac;
     const meta = parseSectionMeta(currentSection);
     if (document.getElementById('subDepartment')) document.getElementById('subDepartment').value = meta.dept;
     if (document.getElementById('subYear')) document.getElementById('subYear').value = meta.year;
     if (document.getElementById('subSection')) document.getElementById('subSection').value = meta.section;
     if (document.getElementById('subVenue')) document.getElementById('subVenue').value = slot ? (slot.venue || '') : '';
+    const origRec = staffDirectory.find(s => isMatchingFaculty(origFac, s)) || { name: origFac, displayName: origFac };
+    _syncArrangeSubClassDropdown(origRec, currentSection);
+    populateSubstituteFacultyOptions();
+}
+
+function _syncArrangeSubClassDropdown(originalRec, preferredSection) {
+    const clsSel = document.getElementById('subClassFacultySectionSelect');
+    if (!clsSel) return;
+    const classes = _getHandlingClassesForTeacher(originalRec);
+    if (preferredSection && !classes.some(c => normalizeSectionCompare(c) === normalizeSectionCompare(preferredSection))) {
+        classes.unshift(preferredSection);
+    }
+    if (!classes.length && preferredSection) classes.push(preferredSection);
+    clsSel.innerHTML = classes.length
+        ? classes.map(sec => `<option value="${escapeHtml(sec)}" ${normalizeSectionCompare(sec) === normalizeSectionCompare(preferredSection) ? 'selected' : ''}>Class: ${escapeHtml(sec)}</option>`).join('')
+        : '<option value="">No handling classes found</option>';
+    if (preferredSection && classes.some(c => normalizeSectionCompare(c) === normalizeSectionCompare(preferredSection))) {
+        const matchOpt = Array.from(clsSel.options).find(o => normalizeSectionCompare(o.value) === normalizeSectionCompare(preferredSection));
+        if (matchOpt) clsSel.value = matchOpt.value;
+    }
 }
 
 function populateSubstituteFacultyOptions() {
     const select = document.getElementById('subSubstituteFaculty');
     if (!select) return;
-    const myRec = currentUserRole === 'FACULTY' ? resolveLoggedInFacultyRecord() : null;
-    const dateStr = todayDateStr();
-    const daily = JSON.parse(localStorage.getItem('sece_staff_availability_' + dateStr) || '{}');
-    const available = staffDirectory.filter(s =>
-        s.status === 'Available' &&
-        daily[s.name] !== false &&
-        !isStaffOnLeaveToday(s.name) &&
-        (!myRec || !isMatchingFaculty(s.name, myRec))
-    );
-    select.innerHTML = available.length
-        ? available.map(s => `<option value="${s.name}">${s.name} (${s.dept})</option>`).join('')
-        : '<option value="">No staff currently marked Available</option>';
+    const modeEl = document.getElementById('subFacultyFilterMode');
+    const clsWrap = document.getElementById('subClassFilterWrap');
+    const clsSel = document.getElementById('subClassFacultySectionSelect');
+    const hintEl = document.getElementById('subFacultyFilterHint');
+
+    const mode = modeEl ? modeEl.value : 'SAME_SUBJECT';
+    const ctx = _getCurrentPeriodContextForSub();
+    if (clsWrap) clsWrap.classList.toggle('d-none', mode !== 'CLASS_FACULTY');
+
+    if (clsSel && clsSel.options.length === 0) {
+        _syncArrangeSubClassDropdown(ctx.originalRec, ctx.section);
+    }
+    const targetSection = (clsSel && clsSel.value) ? clsSel.value : ctx.section;
+
+    if (hintEl) {
+        hintEl.innerText = mode === 'CLASS_FACULTY'
+            ? `Class handling faculty fetched from ${targetSection || 'selected class'} TT`
+            : `Same subject handling faculty (${ctx.subject || 'Subject'})`;
+    }
+
+    select.innerHTML = _buildFilteredSubstituteSelectOptionsHtml({
+        mode,
+        targetSection,
+        subject: ctx.subject,
+        originalFacultyRec: ctx.originalRec,
+        dateStr: todayDateStr(),
+        dayName: ctx.dayName,
+        pIdx: ctx.pIdx,
+        emptyPlaceholder: mode === 'CLASS_FACULTY'
+            ? `-- Select Faculty from ${targetSection || 'Class'} TT --`
+            : `-- Select Same-Subject Faculty (${ctx.subject || 'Subject'}) --`
+    });
 }
+
+window.onSubFilterModeOrClassChange = async function () {
+    populateSubstituteFacultyOptions();
+    const modeEl = document.getElementById('subFacultyFilterMode');
+    if (modeEl && modeEl.value === 'CLASS_FACULTY') {
+        const ctx = _getCurrentPeriodContextForSub();
+        const clsSel = document.getElementById('subClassFacultySectionSelect');
+        const targetSection = (clsSel && clsSel.value) ? clsSel.value : ctx.section;
+        await syncLeavePlannerSectionTimetables(targetSection ? [targetSection] : [], true).catch(() => {});
+        _syncArrangeSubClassDropdown(ctx.originalRec, targetSection);
+        populateSubstituteFacultyOptions();
+    }
+};
 
 async function handleArrangeSubstitution(e) {
     e.preventDefault();
@@ -1537,6 +1981,9 @@ async function handleArrangeSubstitution(e) {
     try {
         const saved = await saveSubstitutionToBackend(substitution);
         substitution.id = saved.id;
+        substitution.approvalStatus = saved.approvalStatus || (currentUserRole === 'ADMIN' ? 'APPROVED' : 'PENDING');
+        substitution.approvedBy = saved.approvedBy || '';
+        substitution.approvedAt = saved.approvedAt || '';
     } catch (error) {
         console.error('Unable to save substitution:', error);
         showToast('Substitution Not Saved', error.message || 'Could not save this substitution.');
@@ -1574,6 +2021,8 @@ async function handleArrangeSubstitution(e) {
 
     renderTimetableGrid();
     renderTodaysSubstitutions();
+    renderAdminLeaveNotifications();
+    window.updateAnnouncementTicker?.();
     document.getElementById('arrangeSubForm').reset();
     populateSubPeriodOptions();
     populateSubstituteFacultyOptions();
@@ -1581,14 +2030,15 @@ async function handleArrangeSubstitution(e) {
     const mailNote = mailRes && mailRes.totalRecipients > 0
         ? ` Emailed ${mailRes.totalRecipients} verified student(s) in ${targetSection}.`
         : ` Website Period Notification posted for ${targetSection} students.`;
-    showToast('Substitute Assigned!', `${substituteFaculty} will cover Period ${pIdx + 1} (${targetSection}) today in place of ${originalFaculty}.${mailNote}`);
-    window.refreshCoverageHistoryIfOpen?.();
-
-    if (currentUserRole === 'FACULTY' && typeof window.openFacultyLeaveSubFormModal === 'function') {
-        setTimeout(() => {
-            window.openFacultyLeaveSubFormModal({ autoGenerated: true, focusDate: subNotifDate });
-        }, 350);
+    if (currentUserRole === 'FACULTY') {
+        showToast(
+            'Submitted for Admin Approval',
+            `${substituteFaculty} substitution for Period ${pIdx + 1} (${targetSection}) sent to Admin for approval. Your Leave / Sub Form will unlock once approved.`
+        );
+    } else {
+        showToast('Substitute Assigned!', `${substituteFaculty} will cover Period ${pIdx + 1} (${targetSection}) today in place of ${originalFaculty}.${mailNote}`);
     }
+    window.refreshCoverageHistoryIfOpen?.();
 }
 
 function renderTodaysSubstitutions() {
@@ -1653,33 +2103,50 @@ async function cancelSubstitution(key) {
         if (cancelledSub?.id) {
             await operationsApiRequest(`/api/operations/substitutions/${cancelledSub.id}`, { method: 'DELETE' });
         }
+        const cancelDate = cancelledSub?.date || todayDateStr();
         const coverage = coverageRequests[key];
-        if (coverage?.status === 'ACCEPTED') {
-            const reopened = {
-                ...coverage,
-                status: 'OPEN',
-                requestedBy: null,
-                requestedAt: null
-            };
-            const saved = await saveCoverageRequestToBackend(reopened);
-            coverageRequests[key] = { ...reopened, id: saved.id };
+        const stillOnLeave = cancelledSub?.originalFaculty
+            ? isStaffOnLeaveOnDate(cancelledSub.originalFaculty, cancelDate)
+            : false;
+        if (coverage) {
+            if (stillOnLeave && coverage.status === 'ACCEPTED') {
+                const reopened = {
+                    ...coverage,
+                    status: 'OPEN',
+                    requestedBy: null,
+                    requestedAt: null,
+                    decidedAt: null
+                };
+                const saved = await saveCoverageRequestToBackend(reopened);
+                coverageRequests[key] = { ...reopened, id: saved.id };
+            } else if (!stillOnLeave) {
+                if (coverage.id) {
+                    await operationsApiRequest(`/api/operations/coverage/${coverage.id}`, { method: 'DELETE' }).catch(() => {});
+                }
+                delete coverageRequests[key];
+            }
         }
         if (cancelledSub) {
-            const cancelDate = cancelledSub.date || todayDateStr();
-            await fetchPeriodNotificationsFromAPI();
+            await fetchPeriodNotificationsFromAPI().catch(() => {});
             const notifications = purgeExpiredPeriodNotifications();
+            const subSecNorm = normalizeSectionCompare(cancelledSub.section);
             const matching = notifications.filter(n =>
-                n.date === cancelDate &&
-                n.section === cancelledSub.section &&
-                Number(n.period) === cancelledSub.pIdx + 1 &&
-                n.source === 'substitution'
+                String(n.date || '') === String(cancelDate) &&
+                ['substitution', 'sub_approved'].includes(String(n.source || '').toLowerCase()) &&
+                Number(n.period) === Number(cancelledSub.pIdx) + 1 &&
+                (
+                    normalizeSectionCompare(n.section) === subSecNorm ||
+                    (cancelledSub.substituteFaculty && isMatchingFaculty(n.staff, { name: cancelledSub.substituteFaculty, displayName: cancelledSub.substituteFaculty }))
+                )
             );
-            await Promise.all(matching.map(n => n._id ? deletePeriodNotificationFromAPI(n) : null));
-            savePeriodNotifications(purgeExpiredPeriodNotifications());
+            await Promise.all(matching.map(n => n._id ? deletePeriodNotificationFromAPI(n).catch(() => {}) : null));
+            const remainingNotifs = purgeExpiredPeriodNotifications().filter(n => !matching.includes(n));
+            savePeriodNotifications(remainingNotifs);
         }
         delete substitutions[key];
         saveSubstitutions();
         saveCoverageRequests();
+        window._coverageHistoryCache = null;
         renderCoverageRequests();
     } catch (error) {
         console.error('Unable to cancel substitution:', error);
@@ -1688,9 +2155,14 @@ async function cancelSubstitution(key) {
     }
     renderTimetableGrid();
     renderTodaysSubstitutions();
+    renderAdminLeaveNotifications();
+    window.renderMyUpcomingLeavesList?.();
+    window.renderLeaveDatePeriodsPreview?.();
+    window.updateAdminPendingLeaveBadge?.();
+    if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
     window.updateAnnouncementTicker?.();
     window.refreshCoverageHistoryIfOpen?.();
-    showToast('Substitution Cancelled', 'Reverted back to the original scheduled faculty for that period.');
+    showToast('Substitution Cancelled', 'Removed substitution and cleared related notifications.');
 }
 
 // =========================
@@ -1952,17 +2424,101 @@ async function markStaffOnLeave(name, reason) {
         populateSubstituteFacultyOptions();
         renderCoverageRequests();
         updateLeaveButtonState();
+        renderAdminLeaveNotifications();
+        window.renderMyUpcomingLeavesList?.();
+        window.updateAnnouncementTicker?.();
 
-        showToast('Marked as On Leave',
-            periods.length
-                ? `${name} is on leave today. ${periods.length} period(s) flagged for coverage; affected class students and staff have been notified.`
-                : `${name} is marked on leave today (no periods scheduled).`
-        );
+        if (currentUserRole === 'FACULTY') {
+            showToast(
+                'Leave Submitted for Admin Approval',
+                `${name}'s leave for today is submitted to Admin for approval.${periods.length ? ` ${periods.length} period(s) marked open for coverage.` : ''} Your Leave Form will reflect once approved by Admin.`
+            );
+        } else {
+            showToast('Marked as On Leave',
+                periods.length
+                    ? `${name} is on leave today. ${periods.length} period(s) flagged for coverage; affected class students and staff have been notified.`
+                    : `${name} is marked on leave today (no periods scheduled).`
+            );
+        }
     } catch (error) {
         const failure = new Error(error.message || 'Could not complete the leave workflow.');
         failure.leaveSaved = leaveSaved;
         throw failure;
     }
+}
+
+async function _cleanupCancelledLeaveArtifacts(facName, teacherId, dateStr) {
+    const cleanDate = String(dateStr || '').trim();
+    if (!cleanDate) return { removedCovCount: 0, removedSubCount: 0, removedNotifCount: 0 };
+    const facRec = (Array.isArray(staffDirectory) ? staffDirectory : []).find(item =>
+        (teacherId && item.id && String(item.id) === String(teacherId)) ||
+        (facName && isMatchingFaculty(item.name, { name: facName, displayName: facName }))
+    ) || { id: teacherId || null, name: facName || '', displayName: facName || '' };
+
+    const matchesOwner = (candName) => {
+        if (!candName) return false;
+        if (facRec.name && isMatchingFaculty(candName, facRec)) return true;
+        return Boolean(facName && isMatchingFaculty(candName, { name: facName, displayName: facName }));
+    };
+
+    // 1. Delete all substitutions for that cancelled leave date (including arranged subs)
+    let removedSubCount = 0;
+    for (const key of Object.keys(substitutions || {})) {
+        const sub = substitutions[key];
+        if (!sub || String(sub.date || '') !== cleanDate) continue;
+        if (matchesOwner(sub.originalFaculty)) {
+            if (sub.id) {
+                await operationsApiRequest(`/api/operations/substitutions/${sub.id}`, { method: 'DELETE' }).catch(() => {});
+            }
+            delete substitutions[key];
+            removedSubCount++;
+        }
+    }
+    saveSubstitutions();
+
+    // 2. Delete ALL coverage requests for that cancelled leave date (OPEN, REQUESTED, AND ACCEPTED)
+    let removedCovCount = 0;
+    for (const key of Object.keys(coverageRequests || {})) {
+        const req = coverageRequests[key];
+        if (!req || String(req.date || '') !== cleanDate) continue;
+        if (matchesOwner(req.absentStaff)) {
+            if (req.id) {
+                await operationsApiRequest(`/api/operations/coverage/${req.id}`, { method: 'DELETE' }).catch(() => {});
+            }
+            delete coverageRequests[key];
+            removedCovCount++;
+        }
+    }
+    saveCoverageRequests();
+
+    // 3. Delete ALL leave, substitution, and approval return notifications for that date
+    await fetchPeriodNotificationsFromAPI().catch(() => {});
+    const notifArr = purgeExpiredPeriodNotifications();
+    const toDelete = notifArr.filter(n => {
+        if (!n || String(n.date || '') !== cleanDate) return false;
+        const src = String(n.source || '').trim().toLowerCase();
+        if (!['leave', 'substitution', 'leave_approved', 'leave_rejected', 'sub_approved'].includes(src)) return false;
+        return matchesOwner(n.originalFaculty);
+    });
+    await Promise.all(toDelete.map(n => (n._id ? deletePeriodNotificationFromAPI(n).catch(() => {}) : Promise.resolve())));
+
+    const toDelIds = new Set(toDelete.map(n => n._id).filter(Boolean));
+    const cleaned = purgeExpiredPeriodNotifications().filter(n => {
+        if (n._id && toDelIds.has(n._id)) return false;
+        if (String(n.date || '') === cleanDate) {
+            const src = String(n.source || '').trim().toLowerCase();
+            if (['leave', 'substitution', 'leave_approved', 'leave_rejected', 'sub_approved'].includes(src) && matchesOwner(n.originalFaculty)) {
+                return false;
+            }
+        }
+        return true;
+    });
+    savePeriodNotifications(cleaned);
+    window._lastBadgeCount = -1;
+    window._lastTickerHtml = '';
+    window._coverageHistoryCache = null;
+
+    return { removedCovCount, removedSubCount, removedNotifCount: toDelete.length };
 }
 
 async function cancelStaffLeave(name) {
@@ -1976,7 +2532,10 @@ async function cancelStaffLeave(name) {
     if (leave?.id) {
         await operationsApiRequest(`/api/faculty-leaves/${leave.id}`, { method: 'DELETE' });
     }
-    facultyLeaves = facultyLeaves.filter(item => item !== leave);
+    facultyLeaves = facultyLeaves.filter(item =>
+        item !== leave &&
+        !(String(item.date || '') === dateStr && isMatchingFaculty(item.staffName, { name, displayName: name }))
+    );
     saveFacultyLeaves();
 
     localStorage.removeItem(leaveStateKey(name));
@@ -1986,41 +2545,30 @@ async function cancelStaffLeave(name) {
     delete daily[name];
     localStorage.setItem(dayKey, JSON.stringify(daily));
 
-    const staffIdx = staffDirectory.findIndex(s => s.name === name);
+    const staffIdx = staffDirectory.findIndex(s => isMatchingFaculty(s.name, { name, displayName: name }));
     if (staffIdx > -1) staffDirectory[staffIdx].status = 'Available';
     saveStaffDirectory();
 
-    let removedCount = 0;
-    for (const key of Object.keys(coverageRequests)) {
-        const req = coverageRequests[key];
-        if (req.absentStaff === name && req.date === dateStr && req.status === 'OPEN') {
-            if (req.id) {
-                await operationsApiRequest(`/api/operations/coverage/${req.id}`, { method: 'DELETE' });
-            }
-            delete coverageRequests[key];
-            removedCount++;
-        }
-    }
-    saveCoverageRequests();
-
-    // Force refresh from API to guarantee we have the IDs
-    await fetchPeriodNotificationsFromAPI();
-    const notifArr = purgeExpiredPeriodNotifications();
-    // Find matching notifications and delete them from the backend API
-    const toDelete = notifArr.filter(n => (n.source === 'leave' && n.originalFaculty === name && n.date === dateStr));
-    await Promise.all(toDelete.map(n => deletePeriodNotificationFromAPI(n)));
-
-    const cleaned = purgeExpiredPeriodNotifications(); // Re-purge after delete updates cache
-    savePeriodNotifications(cleaned);
+    const { removedCovCount, removedSubCount } = await _cleanupCancelledLeaveArtifacts(name, staff?.id || null, dateStr);
 
     renderStaffAvailability();
     populateSubstituteFacultyOptions();
     renderCoverageRequests();
+    renderTodaysSubstitutions();
+    renderTimetableGrid();
     updateLeaveButtonState();
+    renderAdminLeaveNotifications();
+    window.renderMyUpcomingLeavesList?.();
+    window.renderLeaveDatePeriodsPreview?.();
+    window.updateAdminPendingLeaveBadge?.();
+    if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
+    window.updateAnnouncementTicker?.();
+    window.refreshCoverageHistoryIfOpen?.();
 
+    const clearedTotal = removedCovCount + removedSubCount;
     showToast('Leave Cancelled',
-        removedCount > 0
-            ? `${name}'s leave has been cancelled. ${removedCount} open coverage request(s) removed.`
+        clearedTotal > 0
+            ? `${name}'s leave has been cancelled. All ${clearedTotal} substitution/coverage alert(s) were removed.`
             : `${name}'s leave has been cancelled.`
     );
 }
@@ -2231,6 +2779,44 @@ window.onLeaveDateRangeChange = function (changedField) {
     window.renderLeaveDatePeriodsPreview?.();
 };
 
+window.onLeavePlannerSubModeChange = async function (modeSel) {
+    const td = modeSel?.closest('td');
+    if (!td) return;
+    const subSel = td.querySelector('.leave-planner-sub-select');
+    const clsSel = td.querySelector('.leave-planner-class-select');
+    if (!subSel) return;
+    const mode = modeSel.value || 'SAME_SUBJECT';
+    if (clsSel) clsSel.classList.toggle('d-none', mode !== 'CLASS_FACULTY');
+
+    const myRec = resolveLoggedInFacultyRecord();
+    const targetSection = (mode === 'CLASS_FACULTY' && clsSel?.value) ? clsSel.value : (subSel.dataset.section || '');
+    const pIdx = Number.parseInt(subSel.dataset.pidx, 10);
+    const renderOpts = () => {
+        subSel.innerHTML = _buildFilteredSubstituteSelectOptionsHtml({
+            mode,
+            targetSection,
+            subject: subSel.dataset.subject || '',
+            originalFacultyRec: myRec,
+            dateStr: subSel.dataset.date || todayDateStr(),
+            dayName: subSel.dataset.day || '',
+            pIdx: Number.isInteger(pIdx) ? pIdx : null,
+            selectedName: subSel.value || '',
+            emptyPlaceholder: '-- No Substitution (Leave Only) --'
+        });
+    };
+    renderOpts();
+    if (mode === 'CLASS_FACULTY' && targetSection) {
+        await syncLeavePlannerSectionTimetables([targetSection], true).catch(() => {});
+        renderOpts();
+    }
+};
+
+window.onLeavePlannerSubClassChange = function (clsSel) {
+    const td = clsSel?.closest('td');
+    const modeSel = td?.querySelector('.leave-planner-sub-mode');
+    if (modeSel) window.onLeavePlannerSubModeChange(modeSel);
+};
+
 window.renderLeaveDatePeriodsPreview = function () {
     const container = document.getElementById('leavePeriodsPlannerContainer');
     if (!container) return;
@@ -2254,6 +2840,7 @@ window.renderLeaveDatePeriodsPreview = function () {
         return;
     }
 
+    const handlingClasses = _getHandlingClassesForTeacher(myRec);
     const rowsHtml = [];
     let totalPeriods = 0;
 
@@ -2274,20 +2861,52 @@ window.renderLeaveDatePeriodsPreview = function () {
             const subKey = substitutionKey(dateStr, p.section, dayName, p.pIdx);
             const existingSub = substitutions[subKey];
             const timing = LEAVE_PLANNER_TIMINGS[p.pIdx] || '-';
-            const optionsHtml = _getLeavePlannerSubstituteOptionsHtml(
+
+            // Auto-detect whether saved substitute matches same subject; if not, open in CLASS_FACULTY mode so it preselects cleanly
+            let rowMode = 'SAME_SUBJECT';
+            if (existingSub?.substituteFaculty) {
+                const subStaff = (Array.isArray(staffDirectory) ? staffDirectory : []).find(s => isMatchingFaculty(existingSub.substituteFaculty, s));
+                const handled = _getHandledSubjectsForTeacher(subStaff);
+                if (!handled.some(h => _doesSubjectMatch(h, p.subject || myRec.subjectHandling || ''))) {
+                    rowMode = 'CLASS_FACULTY';
+                }
+            }
+
+            const rowClasses = handlingClasses.slice();
+            if (p.section && !rowClasses.some(c => normalizeSectionCompare(c) === normalizeSectionCompare(p.section))) {
+                rowClasses.unshift(p.section);
+            }
+            const classOptionsHtml = rowClasses.map(sec =>
+                `<option value="${escapeHtml(sec)}" ${normalizeSectionCompare(sec) === normalizeSectionCompare(p.section) ? 'selected' : ''}>Within Class: ${escapeHtml(sec)}</option>`
+            ).join('');
+
+            const optionsHtml = _buildFilteredSubstituteSelectOptionsHtml({
+                mode: rowMode,
+                targetSection: p.section,
+                subject: p.subject || myRec.subjectHandling || '',
+                originalFacultyRec: myRec,
                 dateStr,
                 dayName,
-                p.pIdx,
-                myRec,
-                existingSub?.substituteFaculty || ''
-            );
+                pIdx: p.pIdx,
+                selectedName: existingSub?.substituteFaculty || '',
+                emptyPlaceholder: '-- No Substitution (Leave Only) --'
+            });
             rowsHtml.push(`
                 <tr>
                     <td class="text-nowrap"><strong>${escapeHtml(dateStr)}</strong><br><small class="text-info">${escapeHtml(dayName)}</small></td>
                     <td class="text-nowrap"><strong>Period ${p.pIdx + 1}</strong><br><small class="text-muted">${escapeHtml(timing)}</small></td>
                     <td><span class="badge bg-secondary">${escapeHtml(p.section)}</span>${p.venue ? `<br><small class="text-muted">${escapeHtml(p.venue)}</small>` : ''}</td>
                     <td>${escapeHtml(p.subject || '-')}</td>
-                    <td style="min-width:210px;">
+                    <td style="min-width:250px;">
+                        <select class="form-select form-select-sm bg-dark text-warning border-secondary mb-1 leave-planner-sub-mode"
+                                onchange="window.onLeavePlannerSubModeChange?.(this)">
+                            <option value="SAME_SUBJECT" ${rowMode === 'SAME_SUBJECT' ? 'selected' : ''}>1. Same Subject (${escapeHtml(p.subject || 'Subject')})</option>
+                            <option value="CLASS_FACULTY" ${rowMode === 'CLASS_FACULTY' ? 'selected' : ''}>2. Class Handling Faculty (by Student Class TT)</option>
+                        </select>
+                        <select class="form-select form-select-sm bg-dark text-info border-secondary mb-1 leave-planner-class-select ${rowMode === 'CLASS_FACULTY' ? '' : 'd-none'}"
+                                onchange="window.onLeavePlannerSubClassChange?.(this)">
+                            ${classOptionsHtml}
+                        </select>
                         <select class="form-select form-select-sm bg-dark text-white border-secondary leave-planner-sub-select"
                                 data-date="${escapeHtml(dateStr)}"
                                 data-day="${escapeHtml(dayName)}"
@@ -2306,11 +2925,11 @@ window.renderLeaveDatePeriodsPreview = function () {
 
     const summaryBar = `<div class="d-flex justify-content-between align-items-center mb-2 small text-info">
         <span><i class="fa-solid fa-list-check me-1"></i>Showing <strong>${dates.length}</strong> date(s) &bull; <strong>${totalPeriods}</strong> scheduled period(s)</span>
-        <span class="text-muted">${totalPeriods > 0 ? 'Assign substitute faculty where needed, or leave blank for Leave Form alone' : 'No classes affected — generate Leave Form alone'}</span>
+        <span class="text-muted">${totalPeriods > 0 ? 'Default: Same-subject faculty &bull; Switch to Class Handling Faculty if needed' : 'No classes affected — generate Leave Form alone'}</span>
     </div>`;
 
     container.innerHTML = `${summaryBar}
-        <div class="table-responsive" style="max-height: 260px; overflow-y: auto;">
+        <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
             <table class="table table-dark table-striped table-sm align-middle mb-0">
                 <thead class="table-secondary sticky-top">
                     <tr>
@@ -2318,7 +2937,7 @@ window.renderLeaveDatePeriodsPreview = function () {
                         <th>Period &amp; Time</th>
                         <th>Class / Venue</th>
                         <th>Subject</th>
-                        <th>Substitute Faculty (Optional)</th>
+                        <th>Substitute Choice &amp; Faculty (Optional)</th>
                     </tr>
                 </thead>
                 <tbody>${rowsHtml.join('')}</tbody>
@@ -2363,14 +2982,20 @@ window.renderMyUpcomingLeavesList = function () {
         const daySubs = Object.values(substitutions || {}).filter(s =>
             s.date === lv.date && isMatchingFaculty(s.originalFaculty, myRec)
         );
+        const appStat = String(lv.approvalStatus || 'APPROVED').toUpperCase();
+        const approvalBadge = appStat === 'APPROVED'
+            ? '<span class="badge bg-success me-1">Admin Approved</span>'
+            : (appStat === 'REJECTED'
+                ? '<span class="badge bg-danger me-1">Declined by Admin</span>'
+                : '<span class="badge bg-warning text-dark me-1">Pending Admin Approval</span>');
         const subBadge = daySubs.length > 0
-            ? `<span class="badge bg-success">${daySubs.length} Sub(s) Arranged</span>`
+            ? `<span class="badge bg-info text-dark">${daySubs.length} Sub(s) Arranged</span>`
             : '<span class="badge bg-secondary">Leave Only</span>';
         return `<li class="list-group-item bg-dark text-white small d-flex justify-content-between align-items-center flex-wrap gap-2">
             <div>
                 <strong>${escapeHtml(lv.date)}</strong> <span class="text-info">(${escapeHtml(dayName)})</span>
                 ${lv.reason ? ` &mdash; <span class="text-warning">${escapeHtml(lv.reason)}</span>` : ''}
-                <div class="mt-1">${subBadge}</div>
+                <div class="mt-1">${approvalBadge}${subBadge}</div>
             </div>
             <div class="d-flex gap-1">
                 <button type="button" class="btn btn-xs btn-outline-warning py-0 px-2" onclick="window.openFacultyLeaveSubFormModal({ focusDate: '${escapeHtml(lv.date)}', toDate: '${escapeHtml(lv.date)}', scope: 'DATE' })">
@@ -2396,27 +3021,45 @@ window.cancelPlannedLeaveDate = async function (leaveId, dateStr) {
         return;
     }
     try {
+        const matchedLv = (Array.isArray(facultyLeaves) ? facultyLeaves : []).find(lv =>
+            (leaveId && String(lv.id) === String(leaveId)) ||
+            (String(lv.date || '') === String(dateStr) && myRec && isMatchingFaculty(lv.staffName, myRec))
+        );
+        const targetFacName = matchedLv?.staffName || myRec?.name || '';
+        const targetTeacherId = matchedLv?.teacherId || myRec?.id || null;
+
         if (leaveId) {
             await operationsApiRequest(`/api/faculty-leaves/${encodeURIComponent(leaveId)}`, { method: 'DELETE' });
         }
-        facultyLeaves = facultyLeaves.filter(lv => String(lv.id) !== String(leaveId) && lv.date !== dateStr);
+        facultyLeaves = facultyLeaves.filter(lv =>
+            String(lv.id) !== String(leaveId) &&
+            !(String(lv.date || '') === String(dateStr) && targetFacName && isMatchingFaculty(lv.staffName, { name: targetFacName, displayName: targetFacName }))
+        );
         saveFacultyLeaves();
 
-        for (const key of Object.keys(coverageRequests)) {
-            const req = coverageRequests[key];
-            if (req.date === dateStr && req.status === 'OPEN' && myRec && isMatchingFaculty(req.absentStaff, myRec)) {
-                if (req.id) {
-                    await operationsApiRequest(`/api/operations/coverage/${req.id}`, { method: 'DELETE' }).catch(() => {});
-                }
-                delete coverageRequests[key];
-            }
-        }
-        saveCoverageRequests();
-        window._coverageHistoryCache = null;
+        const { removedCovCount, removedSubCount } = await _cleanupCancelledLeaveArtifacts(targetFacName, targetTeacherId, dateStr);
+
+        renderStaffAvailability();
+        populateSubstituteFacultyOptions();
+        renderCoverageRequests();
+        renderTodaysSubstitutions();
+        renderTimetableGrid();
         window.renderMyUpcomingLeavesList?.();
         window.renderLeaveDatePeriodsPreview?.();
         window.updateLeaveButtonState?.();
-        showToast('Leave Cancelled', `Cancelled planned leave for ${dateStr}.`);
+        window.updateAdminPendingLeaveBadge?.();
+        if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
+        window.updateAnnouncementTicker?.();
+        renderAdminLeaveNotifications();
+        window.refreshCoverageHistoryIfOpen?.();
+
+        const totalRemoved = removedCovCount + removedSubCount;
+        showToast(
+            'Leave Cancelled',
+            totalRemoved > 0
+                ? `Cancelled leave for ${dateStr} and removed ${totalRemoved} arranged substitution/coverage notice(s).`
+                : `Cancelled planned leave for ${dateStr}.`
+        );
     } catch (error) {
         showToast('Cancel Failed', error.message || 'Could not cancel this leave date.');
     }
@@ -2517,7 +3160,13 @@ window.submitPlannedFacultyLeave = async function (withSubstitutions = true) {
                 assignedAt: new Date().toISOString()
             };
             const savedSub = await saveSubstitutionToBackend(substitution);
-            substitutions[subKey] = { ...substitution, id: savedSub.id };
+            substitutions[subKey] = {
+                ...substitution,
+                id: savedSub.id,
+                approvalStatus: savedSub.approvalStatus || (currentUserRole === 'ADMIN' ? 'APPROVED' : 'PENDING'),
+                approvedBy: savedSub.approvedBy || '',
+                approvedAt: savedSub.approvedAt || ''
+            };
             savedSubs.push(substitutions[subKey]);
 
             const existingCov = coverageRequests[subKey] || {
@@ -2562,10 +3211,24 @@ window.submitPlannedFacultyLeave = async function (withSubstitutions = true) {
             }).catch(() => {});
         }
 
-        // For any scheduled period without a chosen substitute on the leave date(s), mark OPEN coverage request + student notice
+        // For any scheduled period without a chosen substitute on the leave date(s), save OPEN coverage request + period notification + student alert
         for (const dateStr of savedDateSet) {
             const dayName = _weekdayNameFromDateStr(dateStr);
             const periods = findPeriodsForStaffOnDay(staff.name, dayName);
+            if (!periods.length) {
+                await savePeriodNotificationToAPI({
+                    date: dateStr,
+                    day: dayName,
+                    period: 0,
+                    section: '',
+                    originalFaculty: staff.name,
+                    staff: 'Leave Applied',
+                    subject: reason || 'On Leave',
+                    reason: reason || 'Faculty on leave',
+                    source: 'leave'
+                }).catch(() => {});
+                continue;
+            }
             for (const p of periods) {
                 const key = substitutionKey(dateStr, p.section, dayName, p.pIdx);
                 if (substitutions[key]) continue;
@@ -2584,6 +3247,30 @@ window.submitPlannedFacultyLeave = async function (withSubstitutions = true) {
                 req.reason = reason;
                 const savedReq = await saveCoverageRequestToBackend(req);
                 coverageRequests[key] = { ...req, id: savedReq.id };
+
+                await savePeriodNotificationToAPI({
+                    date: dateStr,
+                    day: dayName,
+                    period: p.pIdx + 1,
+                    section: p.section,
+                    originalFaculty: staff.name,
+                    staff: 'Coverage pending',
+                    subject: `${reason || 'Faculty on leave'} - Period open for substitution.`,
+                    reason: `${reason || 'Faculty on leave'} - Period open for substitution.`,
+                    source: 'leave'
+                }).catch(() => {});
+
+                await notifyClassStudentsViaEmail('ABSENT', {
+                    sectionName: p.section,
+                    date: dateStr,
+                    day: dayName,
+                    periodNumber: p.pIdx + 1,
+                    subject: p.subject || 'Scheduled Period',
+                    venue: p.venue || '',
+                    originalFaculty: staff.name,
+                    substituteFaculty: '',
+                    reason: reason || 'Faculty on leave'
+                }).catch(() => {});
             }
         }
 
@@ -2591,34 +3278,39 @@ window.submitPlannedFacultyLeave = async function (withSubstitutions = true) {
         saveCoverageRequests();
         window._coverageHistoryCache = null;
 
+        await Promise.allSettled([
+            fetchPeriodNotificationsFromAPI(),
+            syncSubstitutionsFromBackend(),
+            syncCoverageRequestsFromBackend()
+        ]);
+
         renderStaffAvailability();
         populateSubstituteFacultyOptions();
         renderCoverageRequests();
         renderTodaysSubstitutions();
         renderTimetableGrid();
         updateLeaveButtonState();
+        renderAdminLeaveNotifications();
         window.renderMyUpcomingLeavesList?.();
         window.renderLeaveDatePeriodsPreview?.();
         window.updateAnnouncementTicker?.();
         window.refreshCoverageHistoryIfOpen?.();
 
         const rangeText = fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`;
-        showToast(
-            savedSubs.length > 0 ? 'Leave & Substitutions Saved' : 'Leave Form Saved',
-            savedSubs.length > 0
-                ? `Saved ${savedLeaves.length} leave day(s) (${rangeText}) and ${savedSubs.length} substitution(s). Opening form & updating Coverage History.`
-                : `Saved ${savedLeaves.length} leave day(s) (${rangeText}) with reason "${reason}". Generating Leave Form.`
-        );
-
-        if (currentUserRole === 'FACULTY' && typeof window.openFacultyLeaveSubFormModal === 'function') {
-            setTimeout(() => {
-                window.openFacultyLeaveSubFormModal({
-                    autoGenerated: true,
-                    focusDate: fromDate,
-                    toDate,
-                    scope: fromDate === toDate ? 'DATE' : 'RANGE'
-                });
-            }, 250);
+        if (currentUserRole === 'FACULTY') {
+            showToast(
+                'Submitted for Admin Approval',
+                savedSubs.length > 0
+                    ? `Sent ${savedLeaves.length} leave day(s) (${rangeText}) and ${savedSubs.length} substitution(s) to Admin for approval. Your Leave / Sub Form will reflect once approved.`
+                    : `Sent ${savedLeaves.length} leave day(s) (${rangeText}) with reason "${reason}" to Admin for approval. Your Leave Form will unlock once approved.`
+            );
+        } else {
+            showToast(
+                savedSubs.length > 0 ? 'Leave & Substitutions Saved' : 'Leave Form Saved',
+                savedSubs.length > 0
+                    ? `Saved ${savedLeaves.length} leave day(s) (${rangeText}) and ${savedSubs.length} substitution(s).`
+                    : `Saved ${savedLeaves.length} leave day(s) (${rangeText}) with reason "${reason}".`
+            );
         }
     } catch (error) {
         console.error('Unable to submit planned leave:', error);
@@ -2642,27 +3334,78 @@ async function requestToCover(key) {
         alert('You cannot request to cover your own period.');
         return;
     }
-    if (req.status !== 'OPEN') {
+    const sub = substitutions[key];
+    const isApprovedOrCovered = req.status === 'ACCEPTED'
+        || Boolean(sub && String(sub.approvalStatus || 'APPROVED').toUpperCase() === 'APPROVED');
+    if (isApprovedOrCovered || (req.status !== 'OPEN' && req.status !== 'REQUESTED')) {
         alert('This period is no longer open for requests.');
         return;
     }
-    req.status = 'REQUESTED';
-    req.requestedBy = myName;
-    req.requestedAt = new Date().toISOString();
+    const listSource = window._coverageRequestsListSynced && Array.isArray(window.coverageRequestsList)
+        ? window.coverageRequestsList
+        : Object.values(coverageRequests || {});
+    const alreadyRequestedByMe = listSource.some(item =>
+        item
+        && String(item.date || '') === String(req.date || '')
+        && Number(item.pIdx) === Number(req.pIdx)
+        && normalizeSectionCompare(item.section) === normalizeSectionCompare(req.section)
+        && String(item.status || '').toUpperCase() === 'REQUESTED'
+        && isMatchingFaculty(item.requestedBy, { name: myName, displayName: myName })
+    );
+    if (alreadyRequestedByMe) {
+        alert('You have already requested to cover this period.');
+        return;
+    }
+    const isCompetingRequest = req.status === 'REQUESTED'
+        && req.requestedBy
+        && !isMatchingFaculty(req.requestedBy, { name: myName, displayName: myName });
+    const prevSnapshot = { status: req.status, requestedBy: req.requestedBy, requestedAt: req.requestedAt, id: req.id };
+    const payload = isCompetingRequest
+        ? {
+            ...req,
+            id: undefined,
+            status: 'REQUESTED',
+            requestedBy: myName,
+            requestedAt: new Date().toISOString()
+        }
+        : Object.assign(req, {
+            status: 'REQUESTED',
+            requestedBy: myName,
+            requestedAt: new Date().toISOString()
+        });
     try {
-        const saved = await saveCoverageRequestToBackend(req);
-        req.id = saved.id;
+        const saved = await saveCoverageRequestToBackend(payload);
+        if (!isCompetingRequest) {
+            req.id = saved.id;
+        }
+        await syncCoverageRequestsFromBackend().catch(() => {});
     } catch (error) {
-        req.status = 'OPEN';
-        req.requestedBy = null;
-        req.requestedAt = null;
+        if (!isCompetingRequest) {
+            req.status = prevSnapshot.status;
+            req.requestedBy = prevSnapshot.requestedBy;
+            req.requestedAt = prevSnapshot.requestedAt;
+            req.id = prevSnapshot.id;
+        }
+        await Promise.allSettled([
+            syncCoverageRequestsFromBackend(),
+            syncSubstitutionsFromBackend()
+        ]);
+        saveCoverageRequests();
+        renderCoverageRequests();
+        renderAdminLeaveNotifications();
+        window.updateAdminPendingLeaveBadge?.();
+        if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
+        window.updateAnnouncementTicker?.();
         showToast('Request Not Sent', error.message || 'Could not save your coverage request.');
         return;
     }
     saveCoverageRequests();
     renderCoverageRequests();
+    renderAdminLeaveNotifications();
+    window.updateAdminPendingLeaveBadge?.();
+    if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
     window.updateAnnouncementTicker?.();
-    showToast('Request Sent', `Your request to cover ${req.subject} (Period ${req.pIdx + 1}, ${req.section}) was sent to ${req.absentStaff}. Waiting for their confirmation.`);
+    showToast('Request Sent', `Your request to cover ${req.subject} (Period ${req.pIdx + 1}, ${req.section}) on ${req.date} was sent for Admin approval.`);
 }
 
 async function respondToCoverageRequest(key, accept) {
@@ -2670,7 +3413,7 @@ async function respondToCoverageRequest(key, accept) {
         if (!req) return;
         const myName = getMyStaffIdentity();
         const isAdmin = currentUserRole === 'ADMIN';
-        if (!isAdmin && myName !== req.absentStaff) {
+        if (!isAdmin && !isMatchingFaculty(req.absentStaff, { name: myName, displayName: myName })) {
             alert('Only the absent staff member (or Admin) can accept or decline this request.');
             return;
         }
@@ -2693,7 +3436,11 @@ async function respondToCoverageRequest(key, accept) {
                     assignedAt: new Date().toISOString()
                 };
                 const savedSubstitution = await saveSubstitutionToBackend(substitution);
-                substitutions[subKey] = { ...substitution, id: savedSubstitution.id };
+                substitutions[subKey] = {
+                    ...substitution,
+                    id: savedSubstitution.id,
+                    approvalStatus: savedSubstitution.approvalStatus || (currentUserRole === 'ADMIN' ? 'APPROVED' : 'PENDING')
+                };
 
                 const savedRequest = await saveCoverageRequestToBackend(req);
                 req.id = savedRequest.id;
@@ -2722,11 +3469,18 @@ async function respondToCoverageRequest(key, accept) {
                     reason: req.reason || 'Substitution accepted'
                 });
                 saveSubstitutions();
-                showToast(
-                    'Coverage Accepted',
-                    `${req.requestedBy} will cover ${req.subject} (Period ${req.pIdx + 1}, ${req.section}) today.` +
-                        (mailRes?.totalRecipients ? ` Emailed ${mailRes.totalRecipients} verified student(s).` : ' In-app notice posted for the class.')
-                );
+                if (currentUserRole === 'FACULTY') {
+                    showToast(
+                        'Coverage Accepted — Pending Admin Approval',
+                        `${req.requestedBy} accepted to cover ${req.subject} (Period ${req.pIdx + 1}, ${req.section}) on ${req.date}. Waiting for Admin approval to update the Form, Notifications & Marquee Ticker.`
+                    );
+                } else {
+                    showToast(
+                        'Coverage Accepted',
+                        `${req.requestedBy} will cover ${req.subject} (Period ${req.pIdx + 1}, ${req.section}) on ${req.date}.` +
+                            (mailRes?.totalRecipients ? ` Emailed ${mailRes.totalRecipients} verified student(s).` : ' In-app notice posted for the class.')
+                    );
+                }
             } else {
                 req.status = 'OPEN';
                 req.requestedBy = null;
@@ -2745,14 +3499,12 @@ async function respondToCoverageRequest(key, accept) {
         renderTimetableGrid();
         renderTodaysSubstitutions();
         renderAdminLeaveNotifications();
+        window.renderMyUpcomingLeavesList?.();
+        window.renderLeaveDatePeriodsPreview?.();
+        window.updateAdminPendingLeaveBadge?.();
+        if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
         window.updateAnnouncementTicker?.();
         window.refreshCoverageHistoryIfOpen?.();
-
-        if (accept && currentUserRole === 'FACULTY' && typeof window.openFacultyLeaveSubFormModal === 'function') {
-            setTimeout(() => {
-                window.openFacultyLeaveSubFormModal({ autoGenerated: true, focusDate: req.date });
-            }, 350);
-        }
     }
 
     function renderCoverageRequests() {
@@ -2760,40 +3512,91 @@ async function respondToCoverageRequest(key, accept) {
         if (!list) return;
         const dateStr = todayDateStr();
         const myName = getMyStaffIdentity();
-        const todays = Object.entries(coverageRequests).filter(([key, r]) => r.date === dateStr);
+        const myRec = resolveLoggedInFacultyRecord();
+        const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+        const upcoming = Object.entries(coverageRequests)
+            .filter(([key, r]) => {
+                if (!r || !r.date || r.date < dateStr) return false;
+                const sub = substitutions[key];
+                const subFac = sub?.substituteFaculty || (r.status === 'ACCEPTED' ? r.requestedBy : '');
+                return _isNotificationVisibleToCurrentUser({
+                    date: r.date,
+                    day: r.day,
+                    pIdx: r.pIdx,
+                    period: Number(r.pIdx) + 1,
+                    section: r.section,
+                    originalFaculty: r.absentStaff,
+                    substituteFaculty: subFac,
+                    status: sub ? 'ACCEPTED' : r.status,
+                    subject: r.subject || '',
+                    source: 'leave'
+                }, role, myRec);
+            })
+            .sort((a, b) => {
+                const dc = String(a[1].date || '').localeCompare(String(b[1].date || ''));
+                if (dc !== 0) return dc;
+                return (a[1].pIdx || 0) - (b[1].pIdx || 0);
+            });
 
-        if (todays.length === 0) {
-            list.innerHTML = '<li class="list-group-item bg-dark text-muted small">No leave or coverage activity today.</li>';
+        if (upcoming.length === 0) {
+            list.innerHTML = '<li class="list-group-item bg-dark text-muted small">No relevant leave or coverage activity found.</li>';
             return;
         }
 
-        list.innerHTML = todays.map(([key, r]) => {
+        list.innerHTML = upcoming.map(([key, r]) => {
             const isMyLeave = isMatchingFaculty(r.absentStaff, { name: myName, displayName: myName });
             const isAdmin = currentUserRole === 'ADMIN';
             const substitution = substitutions[key];
             const coveredBy = substitution?.substituteFaculty || (r.status === 'ACCEPTED' ? r.requestedBy : '');
             const isCovered = Boolean(substitution || r.status === 'ACCEPTED');
+            const listSource = window._coverageRequestsListSynced && Array.isArray(window.coverageRequestsList)
+                ? window.coverageRequestsList
+                : [r];
+            const competingRequests = listSource.filter(item =>
+                item
+                && String(item.date || '') === String(r.date || '')
+                && Number(item.pIdx) === Number(r.pIdx)
+                && normalizeSectionCompare(item.section) === normalizeSectionCompare(r.section)
+                && String(item.status || '').toUpperCase() === 'REQUESTED'
+                && item.requestedBy
+            );
+            const requesterNames = [...new Set(
+                (competingRequests.length > 0 ? competingRequests.map(c => c.requestedBy) : (r.requestedBy ? [r.requestedBy] : []))
+                    .filter(Boolean)
+            )];
+            const alreadyRequestedByMe = requesterNames.some(n => isMatchingFaculty(n, { name: myName, displayName: myName }));
             let actions = '';
-            if (r.status === 'OPEN' && !isMyLeave && !isCovered) {
+            if (!isCovered && !isMyLeave && (r.status === 'OPEN' || (r.status === 'REQUESTED' && !alreadyRequestedByMe))) {
                 actions = `<button class="btn btn-sm btn-outline-success py-0" onclick="requestToCover('${key}')">Request to Cover</button>`;
-            } else if (r.status === 'REQUESTED' && !isCovered && (isMyLeave || isAdmin)) {
-                actions = `<button class="btn btn-sm btn-success py-0 me-1" onclick="respondToCoverageRequest('${key}', true)">Accept</button>
+            }
+            if (r.status === 'REQUESTED' && !isCovered && (isMyLeave || isAdmin)) {
+                actions += `${actions ? ' ' : ''}<button class="btn btn-sm btn-success py-0 me-1" onclick="respondToCoverageRequest('${key}', true)">Accept</button>
                        <button class="btn btn-sm btn-outline-danger py-0" onclick="respondToCoverageRequest('${key}', false)">Decline</button>`;
             }
-            // Show Cancel Leave inline for the absent faculty's own OPEN entries
             const cancelBtn = (isMyLeave && r.status === 'OPEN')
-                ? `<button class="btn btn-sm btn-warning py-0 mt-1" onclick="window.cancelMyLeave()">
-                   <i class="fa-solid fa-rotate-left me-1"></i>Cancel Leave
-               </button>`
+                ? (r.date === dateStr
+                    ? `<button class="btn btn-sm btn-warning py-0 mt-1" onclick="window.cancelMyLeave()">
+                           <i class="fa-solid fa-rotate-left me-1"></i>Cancel Leave
+                       </button>`
+                    : `<button class="btn btn-sm btn-warning py-0 mt-1" onclick="window.cancelPlannedLeaveDate('', '${escapeHtml(r.date)}')">
+                           <i class="fa-solid fa-rotate-left me-1"></i>Cancel Leave
+                       </button>`)
                 : '';
             const statusBadge = {
                 OPEN: '<span class="badge bg-warning text-dark">Open</span>',
-                REQUESTED: `<span class="badge bg-info text-dark">Requested by ${r.requestedBy}</span>`,
+                REQUESTED: `<span class="badge bg-info text-dark">Requested by ${escapeHtml(requesterNames.join(', ') || r.requestedBy || '')}</span>`,
                 ACCEPTED: `<span class="badge bg-success">Covered by ${r.requestedBy}</span>`
             }[r.status] || '';
             const coverageStatusBadge = isCovered
-                ? `<span class="badge bg-success">${coveredBy ? `Covered by ${coveredBy}` : 'Covered'}</span>`
+                ? (String(substitution?.approvalStatus || 'APPROVED').toUpperCase() === 'PENDING'
+                    ? `<span class="badge bg-warning text-dark">Pending Admin Approval${coveredBy ? ` (${coveredBy})` : ''}</span>`
+                    : (String(substitution?.approvalStatus || 'APPROVED').toUpperCase() === 'REJECTED'
+                        ? `<span class="badge bg-danger">Declined by Admin</span>`
+                        : `<span class="badge bg-success">${coveredBy ? `Covered by ${coveredBy}` : 'Covered'}</span>`))
                 : statusBadge;
+            const dateTag = r.date !== dateStr
+                ? `<span class="badge bg-info text-dark me-1">${escapeHtml(r.date)} (${escapeHtml(r.day || _weekdayNameFromDateStr(r.date))})</span>`
+                : '';
             const leavePeriodMessage = isCovered
                 ? `<strong>${r.absentStaff}</strong> is on leave &mdash; Period ${r.pIdx + 1} ${coveredBy ? `is covered by <strong>${coveredBy}</strong>` : 'is covered'}`
                 : `<strong>${r.absentStaff}</strong> is on leave &mdash; Period ${r.pIdx + 1}`;
@@ -2801,7 +3604,7 @@ async function respondToCoverageRequest(key, accept) {
             return `<li class="list-group-item bg-dark text-white small ${rowHighlight}">
             <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
                 <div>
-                    ${isMyLeave ? '<span class="badge bg-warning text-dark me-1">You</span>' : ''}
+                    ${isMyLeave ? '<span class="badge bg-warning text-dark me-1">You</span>' : ''}${dateTag}
                     ${leavePeriodMessage} (${r.subject}), ${r.section}, ${r.venue}.
                     ${r.reason ? '<br><span class="text-muted">Reason: ' + r.reason + '</span>' : ''}
                 </div>
@@ -2852,6 +3655,37 @@ async function respondToCoverageRequest(key, accept) {
             substitutions = loadSubstitutions();
             renderTimetableGrid();
             renderTodaysSubstitutions();
+            renderCoverageRequests();
+            window.updateAdminPendingLeaveBadge?.();
+            window.updateAnnouncementTicker?.();
+            if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
+            if (document.getElementById('adminAbsentNotifModal')?.classList.contains('show')) {
+                renderAdminLeaveNotifications();
+            }
+        }
+
+        if (e.key === FACULTY_LEAVES_STORAGE_KEY) {
+            facultyLeaves = loadFacultyLeaves();
+            renderStaffAvailability();
+            updateLeaveButtonState();
+            window.renderMyUpcomingLeavesList?.();
+            window.updateAdminPendingLeaveBadge?.();
+            window.updateAnnouncementTicker?.();
+            if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
+        }
+
+        if (e.key === PERIOD_NOTIFICATIONS_KEY) {
+            try {
+                const updatedNotifs = JSON.parse(e.newValue || '[]');
+                _periodNotifCache = Array.isArray(updatedNotifs) ? updatedNotifs : [];
+            } catch (_) { _periodNotifCache = []; }
+            window._lastBadgeCount = -1;
+            window._lastTickerHtml = '';
+            if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge(_periodNotifCache);
+            window.updateAnnouncementTicker?.();
+            if (document.getElementById('adminAbsentNotifModal')?.classList.contains('show')) {
+                renderAdminLeaveNotifications();
+            }
         }
     });
 
@@ -2868,6 +3702,9 @@ async function initSubstitutionModal() {
         }
     };
 
+    if (typeof loadSavedTimetable === 'function') {
+        timetableData = loadSavedTimetable();
+    }
     await load('timetable', async () => {
         if (typeof window.loadTimetableData === 'function') await window.loadTimetableData();
     });
@@ -2876,6 +3713,7 @@ async function initSubstitutionModal() {
         await load('faculty profile', syncFacultyProfileFromBackend);
         await load('faculty periods', syncFacultyAssignedPeriodsFromBackend);
     }
+    await load('class timetables', () => syncLeavePlannerSectionTimetables([], true));
     await load('substitution records', syncSubstitutionsFromBackend);
     await load('leave and coverage records', async () => {
         if (role === 'STUDENT') {
@@ -2906,6 +3744,409 @@ async function initSubstitutionModal() {
     }
 }
 
+        function _resolveSlotSubjectForAlert(item) {
+            const rawSubj = String(item?.subject || '').trim();
+            if (rawSubj && !/faculty on leave|period open|substitution/i.test(rawSubj)) {
+                return rawSubj;
+            }
+            const sec = String(item?.section || '').trim();
+            const dayName = String(item?.day || _weekdayNameFromDateStr(item?.date) || '').trim();
+            const pIdx = Number(item?.pIdx);
+            if (sec && Number.isInteger(pIdx) && pIdx >= 0) {
+                const slot = timetableData?.[sec]?.[dayName]?.[pIdx];
+                if (slot?.sub && slot.sub !== 'FREE' && slot.sub !== '-') return slot.sub;
+                const ttEntry = (Array.isArray(window.currentTimetableEntries) ? window.currentTimetableEntries : []).find(e =>
+                    normalizeSectionCompare(e.sectionName || e.section) === normalizeSectionCompare(sec) &&
+                    String(e.day || '').toLowerCase() === dayName.toLowerCase() &&
+                    Number(e.slotNumber) === pIdx + 1
+                );
+                if (ttEntry && (ttEntry.subjectName || ttEntry.subjectCode)) {
+                    return ttEntry.subjectName || ttEntry.subjectCode;
+                }
+            }
+            const origRec = (Array.isArray(staffDirectory) ? staffDirectory : []).find(s =>
+                isMatchingFaculty(item?.originalFaculty, s)
+            );
+            return origRec?.subjectHandling || '';
+        }
+
+        function _isFacultyRelatedToPeriod(facultyRec, item) {
+            if (!facultyRec || !item) return false;
+            const resolvedSubject = _resolveSlotSubjectForAlert(item);
+            if (resolvedSubject) {
+                const handled = _getHandledSubjectsForTeacher(facultyRec);
+                if (handled.some(h => _doesSubjectMatch(h, resolvedSubject))) {
+                    return true;
+                }
+            }
+            const sec = String(item.section || '').trim();
+            if (sec && normalizeSectionCompare(sec) !== 'ALL') {
+                const classMap = _getClassHandlingTeachersMap(sec);
+                const matchesClass = Array.from(classMap.values()).some(v =>
+                    (facultyRec.id && v.staff?.id && String(facultyRec.id) === String(v.staff.id)) ||
+                    isMatchingFaculty(v.staff?.name, facultyRec)
+                );
+                if (matchesClass) return true;
+            }
+            if (!sec || normalizeSectionCompare(sec) === 'ALL') {
+                const origRec = (Array.isArray(staffDirectory) ? staffDirectory : []).find(s =>
+                    isMatchingFaculty(item.originalFaculty, s)
+                );
+                if (origRec?.dept && facultyRec.dept &&
+                    String(origRec.dept).trim().toLowerCase() === String(facultyRec.dept).trim().toLowerCase()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function _isNotificationVisibleToCurrentUser(item, roleOverride, myRecOverride, studentSecOverride) {
+            if (!item) return false;
+            const today = todayDateStr();
+            const dStr = String(item.date || '');
+            if (dStr && dStr < today) return false;
+
+            const role = roleOverride || (typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole) || '';
+            const src = String(item.source || '').trim().toLowerCase();
+            const pNum = Number(item.period);
+            const pIdx = Number.isInteger(Number(item.pIdx))
+                ? Number(item.pIdx)
+                : (Number.isInteger(pNum) && pNum >= 1 ? pNum - 1 : -1);
+            const sec = String(item.section || '').trim();
+            const dayName = String(item.day || _weekdayNameFromDateStr(dStr) || '').trim();
+
+            const lookupKey = (dStr && sec && dayName && pIdx >= 0) ? substitutionKey(dStr, sec, dayName, pIdx) : '';
+            const matchedSub = lookupKey ? substitutions[lookupKey] : null;
+            const matchedCov = lookupKey ? coverageRequests[lookupKey] : null;
+
+            const rawStaff = String(item.staff || '').trim();
+            const cleanStaff = /^(coverage pending|leave applied)$/i.test(rawStaff) ? '' : rawStaff;
+            const subFac = String(
+                item.substituteFaculty ||
+                matchedSub?.substituteFaculty ||
+                (matchedCov?.status === 'ACCEPTED' ? matchedCov.requestedBy : '') ||
+                cleanStaff ||
+                ''
+            ).trim();
+            const origFac = String(item.originalFaculty || item.absentStaff || matchedSub?.originalFaculty || matchedCov?.absentStaff || '').trim();
+            const appStat = String(item.approvalStatus || matchedSub?.approvalStatus || 'APPROVED').trim().toUpperCase();
+            if (src === 'leave_approved' || src === 'leave_rejected') {
+                if (role !== 'FACULTY') return false;
+                const myRec = myRecOverride || resolveLoggedInFacultyRecord();
+                if (!myRec) return false;
+                return Boolean(origFac && isMatchingFaculty(origFac, myRec));
+            }
+            if (src === 'sub_approved' || src === 'sub_rejected') {
+                if (role !== 'FACULTY') return false;
+                const myRec = myRecOverride || resolveLoggedInFacultyRecord();
+                if (!myRec) return false;
+                return Boolean(subFac && isMatchingFaculty(subFac, myRec));
+            }
+            const isLeaveOrSub = (src === 'leave' || src === 'substitution' || Boolean(item.absentStaff) || Boolean(origFac));
+
+            if (!isLeaveOrSub) {
+                if (src === 'admin_faculty_tt_change') return false;
+                if (role === 'STUDENT') {
+                    const stuSec = studentSecOverride || currentStudentRecord()?.sec || localStorage.getItem('sece_last_viewed_section') || window.currentSection || '';
+                    const normStu = normalizeSectionCompare(stuSec);
+                    const normSec = normalizeSectionCompare(sec);
+                    if (!normStu) return false;
+                    if (normSec === 'ALL' && src === 'manual') return true;
+                    return Boolean(normSec && normSec === normStu);
+                }
+                return true;
+            }
+
+            if (appStat === 'REJECTED') return false;
+
+            const isSubstituted = Boolean(subFac) || String(item.status || matchedCov?.status || '').toUpperCase() === 'ACCEPTED';
+
+            if (role === 'ADMIN') return true;
+
+            // Pending leave/sub requests wait for Admin approval before broadcasting widely,
+            // except the applying/substitute faculty can still see their own status unless rejected.
+            if (role === 'STUDENT') {
+                if (appStat === 'PENDING') return false;
+                const stuSec = studentSecOverride || currentStudentRecord()?.sec || localStorage.getItem('sece_last_viewed_section') || window.currentSection || '';
+                const normStu = normalizeSectionCompare(stuSec);
+                const normSec = normalizeSectionCompare(sec);
+                return Boolean(normStu && normSec && normStu === normSec);
+            }
+
+            if (role === 'FACULTY') {
+                const myRec = myRecOverride || resolveLoggedInFacultyRecord();
+                if (!myRec) return false;
+                const isOrig = Boolean(origFac && isMatchingFaculty(origFac, myRec));
+                const isSub = Boolean(subFac && isMatchingFaculty(subFac, myRec));
+                const isReqBy = Boolean(item.requestedBy && isMatchingFaculty(item.requestedBy, myRec));
+                if (appStat === 'PENDING') {
+                    return isOrig || isSub || isReqBy;
+                }
+                if (isSubstituted) {
+                    return isSub || isOrig;
+                }
+                return isOrig || isReqBy || _isFacultyRelatedToPeriod(myRec, {
+                    ...item,
+                    pIdx,
+                    section: sec,
+                    day: dayName,
+                    originalFaculty: origFac,
+                    subject: item.subject || matchedCov?.subject || ''
+                });
+            }
+
+            return false;
+        }
+
+        function _dedupeLeaveDecisionNotifications(notifList) {
+            const arr = Array.isArray(notifList) ? notifList : [];
+            const latestByKey = new Map();
+            const pickNewer = (prev, cand) => {
+                if (!prev) return cand;
+                const prevId = Number(prev._id);
+                const candId = Number(cand._id);
+                if (Number.isFinite(candId) && Number.isFinite(prevId) && candId !== prevId) {
+                    return candId > prevId ? cand : prev;
+                }
+                const candUpdated = /updated/i.test(String(cand.reason || ''));
+                const prevUpdated = /updated/i.test(String(prev.reason || ''));
+                if (candUpdated !== prevUpdated) return candUpdated ? cand : prev;
+                return cand;
+            };
+            const decisionKey = (n) => {
+                const fac = normalizeStaffCompare(n.originalFaculty || n.staff || '');
+                return `${String(n.date || '')}__${fac}`;
+            };
+            arr.forEach(n => {
+                if (!n) return;
+                const src = String(n.source || '').trim().toLowerCase();
+                if (src !== 'leave_approved' && src !== 'leave_rejected') return;
+                const k = decisionKey(n);
+                latestByKey.set(k, pickNewer(latestByKey.get(k), n));
+            });
+            const emitted = new Set();
+            const result = [];
+            arr.forEach(n => {
+                if (!n) return;
+                const src = String(n.source || '').trim().toLowerCase();
+                if (src !== 'leave_approved' && src !== 'leave_rejected') {
+                    result.push(n);
+                    return;
+                }
+                const k = decisionKey(n);
+                if (emitted.has(k)) return;
+                const chosen = latestByKey.get(k);
+                if (chosen === n) {
+                    emitted.add(k);
+                    result.push(n);
+                }
+            });
+            return result;
+        }
+        window._dedupeLeaveDecisionNotifications = _dedupeLeaveDecisionNotifications;
+
+        function _collectUnifiedLeaveAlerts(roleOverride, myRecOverride, studentSecOverride) {
+            const today = todayDateStr();
+            const role = roleOverride || (typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole) || '';
+            const mergedMap = new Map();
+
+            const upsertAlert = (entry) => {
+                if (!entry || !entry.date || String(entry.date) < today) return;
+                const d = String(entry.date);
+                const sec = String(entry.section || '').trim();
+                const pIdx = Number.isInteger(Number(entry.pIdx)) ? Number(entry.pIdx) : -1;
+                const orig = String(entry.originalFaculty || '').trim() || 'Faculty';
+                const baseKey = pIdx >= 0 && sec
+                    ? `${d}__${normalizeSectionCompare(sec)}__${pIdx}`
+                    : `${d}__LEAVE__${normalizeStaffCompare(orig)}`;
+
+                const existingBase = mergedMap.get(baseKey);
+                let dedupKey = baseKey;
+                if (existingBase && entry.status === 'REQUESTED' && existingBase.status === 'REQUESTED'
+                    && !entry.substituteFaculty && !existingBase.substituteFaculty
+                    && entry.coverageId && existingBase.coverageId && entry.coverageId !== existingBase.coverageId) {
+                    dedupKey = `${baseKey}__REQ__${entry.coverageId}`;
+                }
+
+                const prev = mergedMap.get(dedupKey);
+                if (!prev) {
+                    mergedMap.set(dedupKey, {
+                        ...entry,
+                        date: d,
+                        section: sec,
+                        pIdx,
+                        day: entry.day || _weekdayNameFromDateStr(d),
+                        originalFaculty: orig
+                    });
+                    return;
+                }
+                if (entry.substituteFaculty && !prev.substituteFaculty) prev.substituteFaculty = entry.substituteFaculty;
+                if (entry.status === 'ACCEPTED' || (entry.status === 'REQUESTED' && prev.status === 'OPEN')) {
+                    prev.status = entry.status;
+                }
+                if (entry.requestedBy && !prev.requestedBy) prev.requestedBy = entry.requestedBy;
+                if (entry.reason && (!prev.reason || /open for substitution/i.test(prev.reason))) prev.reason = entry.reason;
+                if (entry.subject && !prev.subject) prev.subject = entry.subject;
+                if (entry.source === 'substitution' && prev.source === 'leave') prev.source = 'leave';
+                if (entry.coverageId && !prev.coverageId) prev.coverageId = entry.coverageId;
+                const newApp = String(entry.approvalStatus || '').toUpperCase();
+                if (newApp === 'PENDING' || newApp === 'REJECTED') prev.approvalStatus = newApp;
+            };
+
+            const resolveApprovalStatus = (dateStr, facName, explicitStatus) => {
+                if (explicitStatus) return String(explicitStatus).trim().toUpperCase();
+                if (Array.isArray(facultyLeaves) && facName) {
+                    const matchLv = facultyLeaves.find(lv =>
+                        String(lv.date || '') === String(dateStr || '') &&
+                        isMatchingFaculty(facName, { name: lv.staffName, displayName: lv.staffName })
+                    );
+                    if (matchLv?.approvalStatus) return String(matchLv.approvalStatus).trim().toUpperCase();
+                }
+                return 'APPROVED';
+            };
+
+            // 1. Coverage Requests (today + future dates)
+            const covAlertRows = (typeof window !== 'undefined' && window._coverageRequestsListSynced && Array.isArray(window.coverageRequestsList))
+                ? window.coverageRequestsList
+                : (typeof coverageRequests !== 'undefined' ? Object.values(coverageRequests) : []);
+            covAlertRows.forEach(req => {
+                if (!req || !req.date || req.date < today) return;
+                if (String(req.status || '').toUpperCase() === 'DISMISSED') return;
+                const sub = substitutions[substitutionKey(req.date, req.section, req.day, req.pIdx)];
+                const subApproved = Boolean(sub && String(sub.approvalStatus || 'APPROVED').toUpperCase() === 'APPROVED');
+                if (subApproved && req.status === 'REQUESTED'
+                    && !isMatchingFaculty(sub.substituteFaculty, { name: req.requestedBy, displayName: req.requestedBy })) {
+                    return;
+                }
+                const appStat = req.status === 'REQUESTED'
+                    ? 'PENDING'
+                    : resolveApprovalStatus(req.date, req.absentStaff, sub?.approvalStatus);
+                if (appStat === 'REJECTED') return;
+                upsertAlert({
+                    coverageId: req.id || null,
+                    date: req.date,
+                    day: req.day,
+                    pIdx: req.pIdx,
+                    period: Number(req.pIdx) + 1,
+                    section: req.section,
+                    originalFaculty: req.absentStaff,
+                    substituteFaculty: sub?.substituteFaculty || (req.status === 'ACCEPTED' ? req.requestedBy : ''),
+                    requestedBy: req.requestedBy || null,
+                    status: (sub || req.status === 'ACCEPTED') ? 'ACCEPTED' : (req.status || 'OPEN'),
+                    approvalStatus: appStat,
+                    subject: req.subject || '',
+                    reason: req.reason || '',
+                    source: 'leave'
+                });
+            });
+
+            // 2. Direct Substitutions (today + future dates)
+            if (typeof substitutions !== 'undefined') {
+                Object.values(substitutions).forEach(sub => {
+                    if (!sub || !sub.date || sub.date < today) return;
+                    const appStat = resolveApprovalStatus(sub.date, sub.originalFaculty, sub.approvalStatus);
+                    if (appStat === 'REJECTED') return;
+                    upsertAlert({
+                        date: sub.date,
+                        day: sub.day,
+                        pIdx: sub.pIdx,
+                        period: Number(sub.pIdx) + 1,
+                        section: sub.section,
+                        originalFaculty: sub.originalFaculty,
+                        substituteFaculty: sub.substituteFaculty,
+                        requestedBy: sub.substituteFaculty,
+                        status: 'ACCEPTED',
+                        approvalStatus: appStat,
+                        subject: '',
+                        reason: sub.reason || '',
+                        source: 'substitution'
+                    });
+                });
+            }
+
+            // 3. Period Notifications (leave & substitution)
+            if (typeof loadPeriodNotifications === 'function') {
+                loadPeriodNotifications().forEach(n => {
+                    if (!n || !n.date || n.date < today) return;
+                    if (n.source !== 'leave' && n.source !== 'substitution') return;
+                    const pNum = parseInt(n.period, 10);
+                    const pIdxVal = Number.isInteger(pNum) && pNum >= 1 ? pNum - 1 : -1;
+                    const periodDay = n.day || _weekdayNameFromDateStr(n.date) || getTodayDayName();
+                    const matchingSub = (n.section && pIdxVal >= 0)
+                        ? substitutions[substitutionKey(n.date, n.section, periodDay, pIdxVal)]
+                        : null;
+                    const cleanStaff = (n.staff && !/^(coverage pending|leave applied)$/i.test(n.staff.trim())) ? n.staff.trim() : '';
+                    const subFac = matchingSub?.substituteFaculty || cleanStaff;
+                    let fac = n.originalFaculty;
+                    if ((!fac || fac.trim() === '') && pIdxVal >= 0) {
+                        const sec = n.section || (typeof currentSection !== 'undefined' ? currentSection : '');
+                        if (sec && periodDay && timetableData[sec]?.[periodDay]?.[pIdxVal]) {
+                            fac = timetableData[sec][periodDay][pIdxVal].faculty;
+                        }
+                        if (!fac || fac.trim() === '' || fac === '-') fac = 'Unknown/Vacant Faculty';
+                    }
+                    const appStat = resolveApprovalStatus(n.date, fac, matchingSub?.approvalStatus);
+                    if (appStat === 'REJECTED') return;
+                    upsertAlert({
+                        date: n.date,
+                        day: periodDay,
+                        pIdx: pIdxVal,
+                        period: Number.isInteger(pNum) ? pNum : 0,
+                        section: n.section || '',
+                        originalFaculty: fac,
+                        substituteFaculty: subFac,
+                        requestedBy: subFac || null,
+                        status: subFac ? 'ACCEPTED' : 'OPEN',
+                        approvalStatus: appStat,
+                        subject: n.subject || '',
+                        reason: n.reason || '',
+                        staff: n.staff || '',
+                        source: n.source
+                    });
+                });
+            }
+
+            // 4. FacultyLeave records (so advance/long leaves with no periods or leave-only also surface cleanly)
+            if (Array.isArray(facultyLeaves)) {
+                facultyLeaves.forEach(lv => {
+                    if (!lv || !lv.date || String(lv.date) < today) return;
+                    const lvFac = lv.staffName || '';
+                    if (!lvFac) return;
+                    const appStat = String(lv.approvalStatus || 'APPROVED').trim().toUpperCase();
+                    if (appStat === 'REJECTED') return;
+                    const alreadyHasEntryForDate = Array.from(mergedMap.values()).some(item =>
+                        item.date === String(lv.date) && isMatchingFaculty(item.originalFaculty, { name: lvFac, displayName: lvFac })
+                    );
+                    if (!alreadyHasEntryForDate) {
+                        upsertAlert({
+                            date: String(lv.date),
+                            day: _weekdayNameFromDateStr(String(lv.date)),
+                            pIdx: -1,
+                            period: 0,
+                            section: '',
+                            originalFaculty: lvFac,
+                            substituteFaculty: '',
+                            requestedBy: null,
+                            status: 'OPEN',
+                            approvalStatus: appStat,
+                            subject: lv.reason || 'On Leave',
+                            reason: lv.reason || 'On Leave',
+                            staff: 'Leave Applied',
+                            source: 'leave'
+                        });
+                    }
+                });
+            }
+
+            return Array.from(mergedMap.values())
+                .filter(item => _isNotificationVisibleToCurrentUser(item, role, myRecOverride, studentSecOverride))
+                .sort((a, b) => {
+                    const dc = String(a.date).localeCompare(String(b.date));
+                    if (dc !== 0) return dc;
+                    return (a.pIdx ?? -1) - (b.pIdx ?? -1);
+                });
+        }
+
         async function renderAdminLeaveNotifications() {
             const list = document.getElementById('adminAbsentNotifList');
             if (!list) return;
@@ -2913,6 +4154,9 @@ async function initSubstitutionModal() {
             list.innerHTML = '<div class="text-muted small">Refreshing leave and substitution status...</div>';
             try {
                 await Promise.all([
+                    syncStaffDirectoryFromBackend().catch(() => {}),
+                    currentUserRole === 'FACULTY' ? syncFacultyProfileFromBackend().catch(() => {}) : Promise.resolve(),
+                    syncFacultyLeavesFromBackend().catch(() => {}),
                     syncSubstitutionsFromBackend(),
                     syncCoverageRequestsFromBackend(),
                     fetchPeriodNotificationsFromAPI()
@@ -2926,70 +4170,77 @@ async function initSubstitutionModal() {
                 return;
             }
 
-            const dateStr = todayDateStr();
-            const todaysLeaves = {};
-
-            // 1. Load from coverageRequests
-            if (typeof coverageRequests !== 'undefined') {
-                Object.values(coverageRequests).forEach(req => {
-                    if (req.date === dateStr && req.absentStaff) {
-                        if (!todaysLeaves[req.absentStaff]) todaysLeaves[req.absentStaff] = [];
-                        todaysLeaves[req.absentStaff].push({
-                            pIdx: req.pIdx,
-                            section: req.section,
-                            status: req.status,
-                            requestedBy: req.requestedBy
-                        });
-                    }
-                });
+            const visibleItems = _collectUnifiedLeaveAlerts(currentUserRole);
+            const today = todayDateStr();
+            if (typeof window.updateAdminPendingLeaveBadge === 'function') {
+                window.updateAdminPendingLeaveBadge();
             }
 
-            // 2. Load explicit leave notifications as a fallback
-            if (typeof loadPeriodNotifications === 'function') {
-                const notifs = loadPeriodNotifications().filter(n => n.date === dateStr);
-                notifs.forEach(n => {
-                    if (n.source !== 'leave') return;
-                    const pIdxVal = parseInt(n.period) - 1;
-                    const periodDay = n.day || getTodayDayName();
-                    const matchingSubstitution = n.section && periodDay
-                        ? substitutions[substitutionKey(n.date, n.section, periodDay, pIdxVal)]
-                        : null;
-                    const substituteFaculty = matchingSubstitution?.substituteFaculty
-                        || (n.staff && n.staff.trim().toLowerCase() !== 'coverage pending' ? n.staff : '');
-                    // Even if originalFaculty is missing (e.g. manual entry without absent staff), we want to show it.
-                    let fac = n.originalFaculty;
-                    if (!fac || fac.trim() === '') {
-                        const sec = n.section || (typeof currentSection !== 'undefined' ? currentSection : 'II CSE C');
-                        if (sec && periodDay && timetableData[sec] && timetableData[sec][periodDay] && timetableData[sec][periodDay][pIdxVal]) {
-                            fac = timetableData[sec][periodDay][pIdxVal].faculty;
-                        }
-                        if (!fac || fac.trim() === '' || fac === '-') {
-                            fac = 'Unknown/Vacant Faculty';
-                        }
-                    }
-                    if (!todaysLeaves[fac]) todaysLeaves[fac] = [];
-                    const exists = todaysLeaves[fac].find(r => parseInt(r.pIdx) === pIdxVal && (r.section === n.section || !n.section));
-                    if (!exists) {
-                        todaysLeaves[fac].push({
-                            pIdx: pIdxVal,
-                            section: n.section || 'All',
-                            status: substituteFaculty ? 'ACCEPTED' : 'OPEN',
-                            requestedBy: substituteFaculty || null
-                        });
-                    } else if (substituteFaculty) {
-                        exists.status = 'ACCEPTED';
-                        exists.requestedBy = substituteFaculty;
-                    }
-                });
+            const rawApprovalDecisionNotifs = (currentUserRole === 'FACULTY' && typeof loadPeriodNotifications === 'function')
+                ? loadPeriodNotifications().filter(n =>
+                    n &&
+                    n.date &&
+                    n.date >= today &&
+                    (n.source === 'leave_approved' || n.source === 'leave_rejected' || n.source === 'sub_approved' || n.source === 'sub_rejected') &&
+                    _isNotificationVisibleToCurrentUser(n, 'FACULTY')
+                )
+                : [];
+            const approvalDecisionNotifs = _dedupeLeaveDecisionNotifications(rawApprovalDecisionNotifs);
+
+            let approvalDecisionHtml = '';
+            if (approvalDecisionNotifs.length > 0) {
+                approvalDecisionHtml = `<div class="mb-3">
+            ${approvalDecisionNotifs.map(n => {
+                    const isSubApproved = n.source === 'sub_approved';
+                    const isSubRejected = n.source === 'sub_rejected';
+                    const isApproved = n.source === 'leave_approved' || isSubApproved;
+                    const badgeCls = isApproved ? 'bg-success' : 'bg-danger';
+                    const msgText = n.reason || (isApproved
+                        ? `Your leave (valid until ${n.date}) is approved by Admin. You can now download your Leave / Sub Form.`
+                        : `Your leave request (until ${n.date}) was declined by Admin.`);
+                    const isFormUpdated = isApproved && !isSubApproved && /updated/i.test(String(msgText));
+                    const badgeText = isSubApproved
+                        ? 'COVERAGE APPROVED'
+                        : (isSubRejected
+                            ? 'COVERAGE DECLINED'
+                            : (isFormUpdated ? 'FORM APPROVED & UPDATED' : (isApproved ? 'LEAVE APPROVED' : 'LEAVE DECLINED')));
+                    const alertCls = isApproved ? 'alert-success border-success' : 'alert-danger border-danger';
+                    const rangeMatch = String(n.reason || '').match(/(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})/);
+                    const focusDt = rangeMatch ? rangeMatch[1] : n.date;
+                    const endDt = rangeMatch ? rangeMatch[2] : n.date;
+                    const formScope = endDt > focusDt ? 'RANGE' : 'DATE';
+                    return `<div class="alert ${alertCls} py-2 px-3 mb-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div>
+                            <span class="badge ${badgeCls} me-2">${badgeText}</span>
+                            <span class="fw-semibold">${escapeHtml(msgText)}</span>
+                            <small class="d-block text-muted mt-1">Valid through ${escapeHtml(n.date)}${n.staff ? ' • ' + escapeHtml(n.staff) : ''}</small>
+                        </div>
+                        ${isApproved ? `<button type="button" class="btn btn-sm btn-success fw-semibold" onclick="window.openFacultyLeaveSubFormModal?.({ focusDate: '${escapeHtml(focusDt)}', toDate: '${escapeHtml(endDt)}', scope: '${formScope}', autoGenerated: true })"><i class="fa-solid fa-file-pdf me-1"></i>Download Form</button>` : ''}
+                    </div>`;
+                }).join('')}
+        </div>`;
+            }
+
+            let adminPendingBannerHtml = '';
+            if (currentUserRole === 'ADMIN') {
+                const pendingCount = visibleItems.filter(it => String(it.approvalStatus || '').toUpperCase() === 'PENDING').length;
+                if (pendingCount > 0) {
+                    adminPendingBannerHtml = `<div class="alert alert-warning py-2 px-3 mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div class="small fw-semibold"><i class="fa-solid fa-clipboard-check me-2"></i>${pendingCount} pending faculty leave / substitution item(s) require Admin Approval before forms unlock.</div>
+                        <button type="button" class="btn btn-sm btn-dark fw-semibold" onclick="window.openAdminLeaveApprovalModal?.();">
+                            <i class="fa-solid fa-check-double me-1"></i>Review &amp; Approve
+                        </button>
+                    </div>`;
+                }
             }
 
             const adminChangeNotifs = (typeof getFacultyAdminTtNotifications === 'function')
                 ? getFacultyAdminTtNotifications()
                 : [];
 
-            let adminChangeHtml = '';
+            let adminChangeHtml = approvalDecisionHtml + adminPendingBannerHtml;
             if (currentUserRole === 'FACULTY' && adminChangeNotifs.length > 0) {
-                adminChangeHtml = `<div class="mb-3">
+                adminChangeHtml += `<div class="mb-3">
             <h6 class="text-warning fw-bold mb-2"><i class="fa-solid fa-calendar-check me-2"></i>Timetable Changes by Admin</h6>
             <ul class="list-group list-group-flush mb-2">
                 ${adminChangeNotifs.map(n => `
@@ -3008,28 +4259,51 @@ async function initSubstitutionModal() {
         </div>`;
             }
 
-            const staffNames = Object.keys(todaysLeaves);
-            if (staffNames.length === 0) {
-                list.innerHTML = adminChangeHtml + '<div class="alert alert-success small py-2 mb-0"><i class="fa-solid fa-check-circle me-1"></i> No faculty members are on leave today.</div>';
+            if (visibleItems.length === 0) {
+                list.innerHTML = adminChangeHtml + '<div class="alert alert-success small py-2 mb-0"><i class="fa-solid fa-check-circle me-1"></i> No relevant leave or substitution alerts at this time.</div>';
+                window.updateAnnouncementTicker?.();
                 return;
             }
 
-            let html = adminChangeHtml + '<ul class="list-group list-group-flush">';
-            staffNames.forEach(staff => {
-                // deduplicate identical periods for the same staff
-                const uniquePeriods = [];
-                todaysLeaves[staff].forEach(r => {
-                    if (!uniquePeriods.find(x => x.pIdx === r.pIdx && x.section === r.section)) {
-                        uniquePeriods.push(r);
-                    }
-                });
+            // Group by date + absent staff
+            const grouped = new Map();
+            visibleItems.forEach(item => {
+                const gKey = `${item.date}__${item.originalFaculty}`;
+                if (!grouped.has(gKey)) {
+                    grouped.set(gKey, {
+                        date: item.date,
+                        day: item.day || _weekdayNameFromDateStr(item.date),
+                        staff: item.originalFaculty,
+                        items: []
+                    });
+                }
+                grouped.get(gKey).items.push(item);
+            });
 
-                const periodsDetails = uniquePeriods.sort((a, b) => parseInt(a.pIdx) - parseInt(b.pIdx)).map(r => {
-                    let detail = `Period ${parseInt(r.pIdx) + 1} (${r.section})`;
-                    if (r.status === 'ACCEPTED' && r.requestedBy) {
-                        detail += ` - <span class="text-success fw-bold">Substituted by ${r.requestedBy}</span>`;
+            let html = adminChangeHtml + '<ul class="list-group list-group-flush">';
+            grouped.forEach(group => {
+                const isToday = group.date === today;
+                const dateBadge = isToday
+                    ? `<span class="badge bg-danger ms-2">Today (${escapeHtml(group.date)})</span>`
+                    : `<span class="badge bg-warning text-dark ms-2">Upcoming: ${escapeHtml(group.date)} (${escapeHtml(group.day)})</span>`;
+                const hasPending = group.items.some(it => String(it.approvalStatus || '').toUpperCase() === 'PENDING');
+                const approvalPill = hasPending
+                    ? `<span class="badge bg-warning text-dark ms-2">Pending Admin Approval</span>`
+                    : `<span class="badge bg-success ms-2">Admin Approved</span>`;
+
+                const periodsDetails = group.items.map(r => {
+                    if (r.pIdx < 0) {
+                        return `<span class="text-info">Leave Applied${r.reason ? ' — ' + escapeHtml(r.reason) : ''}</span>`;
+                    }
+                    let detail = `Period ${r.pIdx + 1} (${escapeHtml(r.section || '-')})`;
+                    if (r.substituteFaculty || (r.status === 'ACCEPTED' && r.requestedBy)) {
+                        detail += ` - <span class="text-success fw-bold">Substituted by ${escapeHtml(r.substituteFaculty || r.requestedBy)}</span>`;
                     } else if (r.status === 'REQUESTED' && r.requestedBy) {
-                        detail += ` - <span class="text-warning">Requested by ${r.requestedBy}</span>`;
+                        detail += ` - <span class="text-warning fw-semibold">Requested by ${escapeHtml(r.requestedBy)}</span>`;
+                        if (currentUserRole === 'ADMIN' && r.coverageId) {
+                            detail += ` <button type="button" class="btn btn-xs btn-success py-0 px-2 ms-2" onclick="window.decidePendingCoveragePeriod?.('${escapeHtml(String(r.coverageId))}', 'APPROVE')"><i class="fa-solid fa-check me-1"></i>Approve</button>`
+                                + ` <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2 ms-1" onclick="window.decidePendingCoveragePeriod?.('${escapeHtml(String(r.coverageId))}', 'REJECT')"><i class="fa-solid fa-xmark me-1"></i>Decline</button>`;
+                        }
                     } else {
                         detail += ` - <span class="text-danger">Pending Substitution</span>`;
                     }
@@ -3037,12 +4311,17 @@ async function initSubstitutionModal() {
                 }).join('<br>');
 
                 html += `<li class="list-group-item bg-dark text-white border-secondary">
-            <strong class="text-danger"><i class="fa-solid fa-user-xmark me-2"></i> ${staff} is on leave</strong><br>
+            <div class="d-flex align-items-center flex-wrap">
+                <strong class="text-danger"><i class="fa-solid fa-user-xmark me-2"></i> ${escapeHtml(group.staff)} is on leave</strong>
+                ${dateBadge}
+                ${approvalPill}
+            </div>
             <div class="mt-2 small">${periodsDetails}</div>
         </li>`;
             });
             html += '</ul>';
             list.innerHTML = html;
+            window.updateAnnouncementTicker?.();
         }
 
         function renderTimetableGrid() {
@@ -3768,23 +5047,51 @@ async function initSubstitutionModal() {
             const refreshLeaveAndSubstitutionState = async () => {
                 try {
                     await Promise.all([
+                        syncStaffDirectoryFromBackend(),
+                        role === 'FACULTY' ? syncFacultyProfileFromBackend().catch(() => {}) : Promise.resolve(),
+                        role === 'FACULTY' ? syncFacultyAssignedPeriodsFromBackend().catch(() => {}) : Promise.resolve(),
                         syncSubstitutionsFromBackend(),
                         syncFacultyLeavesFromBackend(),
                         role === 'STUDENT' ? Promise.resolve() : syncCoverageRequestsFromBackend(),
                         fetchPeriodNotificationsFromAPI(),
                         typeof window.refreshDownloadTtSetting === 'function' ? window.refreshDownloadTtSetting() : Promise.resolve()
                     ]);
+                    if (role === 'FACULTY' && typeof syncLeavePlannerSectionTimetables === 'function') {
+                        const alertSecs = Array.from(new Set([
+                            ...Object.values(coverageRequests || {}).map(r => r?.section).filter(Boolean),
+                            ...Object.values(substitutions || {}).map(s => s?.section).filter(Boolean),
+                            ...(typeof loadPeriodNotifications === 'function' ? loadPeriodNotifications().map(n => n?.section).filter(Boolean) : [])
+                        ]));
+                        const needsSecFetch = alertSecs.some(sec => !leavePlannerSectionEntries[`SEC:${normalizeSectionCompare(sec)}`]);
+                        if (needsSecFetch) {
+                            await syncLeavePlannerSectionTimetables(alertSecs, false).catch(() => {});
+                        }
+                    }
                     renderTimetableGrid();
                     renderTodaysSubstitutions();
                     renderCoverageRequests();
                     renderStaffAvailability();
                     updateLeaveButtonState();
+                    window.renderMyUpcomingLeavesList?.();
+                    window.updateAdminPendingLeaveBadge?.();
+                    if (typeof updateAnnouncementTicker === 'function') updateAnnouncementTicker();
+                    window._coverageHistoryCache = null;
                     if (role === 'FACULTY' && typeof window.syncFacultyPersonalTtFromBackend === 'function') {
                         await window.syncFacultyPersonalTtFromBackend();
                         if (typeof window.renderFacultyPersonalTT === 'function') window.renderFacultyPersonalTT();
                     }
                     if (role === 'STUDENT' && typeof window.refreshStudentQuizVisibility === 'function') {
                         await window.refreshStudentQuizVisibility();
+                    }
+                    const adminNotifModal = document.getElementById('adminAbsentNotifModal');
+                    if (adminNotifModal && adminNotifModal.classList.contains('show')) {
+                        await renderAdminLeaveNotifications();
+                    }
+                    if (document.getElementById('facultyLeaveSubFormModal')?.classList.contains('show')) {
+                        await window.renderFacultyLeaveSubForm?.();
+                    }
+                    if (document.getElementById('facultyCoverageHistoryModal')?.classList.contains('show')) {
+                        await window.refreshCoverageHistoryIfOpen?.();
                     }
                     const notificationModal = document.getElementById('periodNotificationModal');
                     if (notificationModal && !notificationModal.classList.contains('d-none')) {
@@ -3803,7 +5110,16 @@ async function initSubstitutionModal() {
                 clearInterval(window._leaveSubstitutionRefreshTimer);
             }
             refreshLeaveAndSubstitutionState();
-            window._leaveSubstitutionRefreshTimer = setInterval(refreshLeaveAndSubstitutionState, 30000);
+            window._leaveSubstitutionRefreshTimer = setInterval(refreshLeaveAndSubstitutionState, 10000);
+            if (!window._leaveSubFocusListenerAdded) {
+                window._leaveSubFocusListenerAdded = true;
+                window.addEventListener('focus', () => {
+                    if (localStorage.getItem('jwt_token')) refreshLeaveAndSubstitutionState();
+                });
+                document.addEventListener('visibilitychange', () => {
+                    if (!document.hidden && localStorage.getItem('jwt_token')) refreshLeaveAndSubstitutionState();
+                });
+            }
             if (typeof window.renderFacultyPersonalTT === 'function') window.renderFacultyPersonalTT();
             if (role === 'FACULTY') {
                 if (typeof window.syncFacultyPersonalTtFromBackend === 'function') {
@@ -4003,6 +5319,10 @@ async function initSubstitutionModal() {
                     if (typeof window.syncFacultyPersonalTtFromBackend === 'function') {
                         await window.syncFacultyPersonalTtFromBackend();
                         if (typeof window.renderFacultyPersonalTT === 'function') window.renderFacultyPersonalTT();
+                    }
+                    window.dbSectionsCache = null;
+                    if (typeof syncLeavePlannerSectionTimetables === 'function') {
+                        syncLeavePlannerSectionTimetables([fullSectionName], true).catch(() => {});
                     }
                 } else if (res && res.status === 409) {
                     const errBody = await res.json().catch(() => ({}));
@@ -6972,6 +8292,9 @@ async function initSubstitutionModal() {
                     venue: '',
                     source: n.source || 'manual'
                 })).filter(n => n.date >= todayDateStr());
+                try {
+                    localStorage.setItem(PERIOD_NOTIFICATIONS_KEY, JSON.stringify(_periodNotifCache));
+                } catch (_) { }
                 updateWebsiteNotificationBadge(_periodNotifCache);
                 return _periodNotifCache;
             } catch (e) {
@@ -6986,23 +8309,32 @@ async function initSubstitutionModal() {
         function updateWebsiteNotificationBadge(notifList) {
             const badge = document.getElementById('headerNotifBadge');
             if (!badge) return;
+            const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
             const arr = Array.isArray(notifList) ? notifList : loadPeriodNotifications();
             let count = 0;
-            if (currentUserRole === 'STUDENT') {
+            if (role === 'STUDENT') {
                 const rec = typeof currentStudentRecord === 'function' ? currentStudentRecord() : null;
                 const studentSec = (rec && rec.sec) || localStorage.getItem('sece_last_viewed_section') || currentSection || '';
-                const normStu = normalizeSectionCompare(studentSec);
-                count = arr.filter(n => {
-                    const nSec = normalizeSectionCompare(n.section);
-                    return normStu && nSec && nSec === normStu;
-                }).length;
-            } else {
-                count = arr.length;
+                count = arr.filter(n => _isNotificationVisibleToCurrentUser(n, 'STUDENT', null, studentSec)).length;
+            } else if (role === 'ADMIN' || role === 'FACULTY') {
+                const visibleAlerts = _collectUnifiedLeaveAlerts(role);
+                const adminFacCount = (role === 'FACULTY' && typeof getFacultyAdminTtNotifications === 'function')
+                    ? getFacultyAdminTtNotifications().length
+                    : 0;
+                const otherManual = _dedupeLeaveDecisionNotifications(arr.filter(n =>
+                    n.source !== 'leave' &&
+                    n.source !== 'substitution' &&
+                    n.source !== 'admin_faculty_tt_change' &&
+                    _isNotificationVisibleToCurrentUser(n, role)
+                )).length;
+                count = visibleAlerts.length + adminFacCount + otherManual;
             }
+            window._lastBadgeCount = count;
             if (count > 0) {
                 badge.innerText = String(count);
                 badge.style.display = 'inline-block';
             } else {
+                badge.innerText = '0';
                 badge.style.display = 'none';
             }
         }
@@ -7047,9 +8379,11 @@ async function initSubstitutionModal() {
         }
 
         function savePeriodNotifications(a) {
-            // Keep localStorage in sync as a fallback
-            localStorage.setItem(PERIOD_NOTIFICATIONS_KEY, JSON.stringify(a));
-            if (_periodNotifCache !== null) _periodNotifCache = a;
+            // Keep localStorage in sync as a fallback & cross-tab storage trigger
+            const arr = Array.isArray(a) ? a : [];
+            localStorage.setItem(PERIOD_NOTIFICATIONS_KEY, JSON.stringify(arr));
+            if (_periodNotifCache !== null) _periodNotifCache = arr;
+            if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge(arr);
         }
         function getDateForDayName(dayName) {
             const today = new Date();
@@ -7075,7 +8409,6 @@ async function initSubstitutionModal() {
             // Filter to only show notifications for the CURRENT view's Section if applicable, unless they don't have a section attached.
             // Filter strictly to ONLY show notifications for the Student's own Class / Section
             let filteredArr = arr;
-            // Only strictly filter by section for Students. Faculty and Admins need to see all active notifications.
             if (currentUserRole === 'STUDENT') {
                 let studentSec = localStorage.getItem('sece_last_viewed_section') || currentSection || '';
                 if (typeof currentStudentRecord === 'function') {
@@ -7084,19 +8417,9 @@ async function initSubstitutionModal() {
                         studentSec = rec.sec;
                     }
                 }
-                if (studentSec && studentSec !== '') {
-                    filteredArr = arr.filter(n => !n.section || n.section === studentSec || n.section === 'All');
-                    const normStuSec = normalizeSectionCompare(studentSec);
-                    if (normStuSec) {
-                        filteredArr = arr.filter(n => {
-                            const normNSec = normalizeSectionCompare(n.section);
-                            if (normNSec === 'ALL' && n.source === 'manual') return true;
-                            return normNSec !== '' && normNSec === normStuSec;
-                        });
-                    } else {
-                        filteredArr = [];
-                    }
-                }
+                filteredArr = arr.filter(n => _isNotificationVisibleToCurrentUser(n, 'STUDENT', null, studentSec));
+            } else if (currentUserRole === 'FACULTY') {
+                filteredArr = _dedupeLeaveDecisionNotifications(arr.filter(n => _isNotificationVisibleToCurrentUser(n, 'FACULTY')));
             }
 
             if (filteredArr.length === 0) {
@@ -8679,101 +10002,87 @@ async function initSubstitutionModal() {
                 let announcements = JSON.parse(localStorage.getItem('sece_announcements') || '[]');
                 let badgeCount = 0;
 
-                if (typeof loadPeriodNotifications === 'function') {
-                    const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : '';
-                    const today = typeof todayDateStr === 'function' ? todayDateStr() : new Date().toISOString().split('T')[0];
-                    const allNotifs = loadPeriodNotifications().filter(n => n.date === today);
-                    const tickerPeriodKey = n =>
-                        `${n.date}__${n.section || ''}__${n.day || getTodayDayName()}__${Number(n.period) - 1}`;
-                    const leavePeriodKeys = new Set(
-                        allNotifs.filter(n => n.source === 'leave').map(tickerPeriodKey)
-                    );
-                    const tickerNotificationText = n => {
-                        const periodKey = tickerPeriodKey(n);
-                        const coverage = coverageRequests[periodKey];
-                        const substitution = substitutions[periodKey];
-                        const substituteFaculty = substitution?.substituteFaculty
-                            || (coverage?.status === 'ACCEPTED' ? coverage.requestedBy : '')
-                            || (n.staff && n.staff.trim().toLowerCase() !== 'coverage pending' ? n.staff : '');
-                        const periodLabel = `Period ${n.period} (${n.section})`;
+                const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+                const today = typeof todayDateStr === 'function' ? todayDateStr() : new Date().toISOString().split('T')[0];
 
-                        if (n.source === 'leave') {
-                            const facultyStatus = n.originalFaculty ? `Faculty ${n.originalFaculty} is on leave. ` : '';
-                            if (substituteFaculty) return `${facultyStatus}${periodLabel} is covered by ${substituteFaculty}.`;
-                            if (coverage?.status === 'REQUESTED' && coverage.requestedBy) {
-                                return `${facultyStatus}${periodLabel} coverage requested by ${coverage.requestedBy}.`;
-                            }
-                            return `${facultyStatus}${periodLabel} is open for coverage.`;
+                let studentSec = '';
+                if (role === 'STUDENT') {
+                    studentSec = (typeof currentStudentRecord === 'function' && currentStudentRecord()?.sec)
+                        || localStorage.getItem('sece_last_viewed_section')
+                        || window.currentSection
+                        || '';
+                }
+
+                const visibleLeaveAndSubAlerts = _collectUnifiedLeaveAlerts(role, null, studentSec);
+
+                const formatAlertDateText = (dateStr, dayStr) => {
+                    if (!dateStr || dateStr === today) return 'today';
+                    const wd = dayStr || _weekdayNameFromDateStr(dateStr);
+                    return `on ${dateStr}${wd ? ' (' + wd + ')' : ''}`;
+                };
+
+                const formatUnifiedTickerText = item => {
+                    const whenText = formatAlertDateText(item.date, item.day);
+                    const appStat = String(item.approvalStatus || 'APPROVED').toUpperCase();
+                    const approvalSuffix = (role === 'ADMIN' || role === 'FACULTY') && appStat === 'PENDING'
+                        ? ' [Pending Admin Approval]'
+                        : '';
+                    if (item.pIdx < 0) {
+                        return `Faculty ${item.originalFaculty} is on leave ${whenText}${item.reason ? ` (${item.reason})` : ''}.${approvalSuffix}`;
+                    }
+                    const periodLabel = `Period ${item.pIdx + 1} (${item.section})`;
+                    const facultyStatus = item.originalFaculty ? `Faculty ${item.originalFaculty} is on leave ${whenText}. ` : '';
+                    if (item.substituteFaculty) {
+                        return `${facultyStatus}${periodLabel} is covered by ${item.substituteFaculty}.${approvalSuffix}`;
+                    }
+                    if (item.status === 'REQUESTED' && item.requestedBy) {
+                        return `${facultyStatus}${periodLabel} coverage requested by ${item.requestedBy}.${approvalSuffix}`;
+                    }
+                    return `${facultyStatus}${periodLabel} is open for coverage.${approvalSuffix}`;
+                };
+
+                visibleLeaveAndSubAlerts.forEach(item => {
+                    announcements.push({ text: formatUnifiedTickerText(item) });
+                });
+
+                if (typeof loadPeriodNotifications === 'function') {
+                    const otherNotifs = _dedupeLeaveDecisionNotifications(loadPeriodNotifications().filter(n =>
+                        n.date >= today &&
+                        n.source !== 'leave' &&
+                        n.source !== 'substitution' &&
+                        n.source !== 'admin_faculty_tt_change' &&
+                        _isNotificationVisibleToCurrentUser(n, role, null, studentSec)
+                    ));
+                    otherNotifs.forEach(n => {
+                        const whenText = formatAlertDateText(n.date, n.day);
+                        const periodLabel = `Period ${n.period} (${n.section})`;
+                        if (n.source === 'leave_approved') {
+                            announcements.push({ text: n.reason || `Your leave (${n.date}) is approved by Admin.` });
+                        } else if (n.source === 'sub_approved') {
+                            announcements.push({ text: n.reason || `Your coverage request (${n.date}) is approved by Admin.` });
+                        } else if (n.source === 'sub_rejected' || n.source === 'leave_rejected') {
+                            announcements.push({ text: n.reason || `Your request (${n.date}) was declined by Admin.` });
+                        } else if (n.source === 'auto') {
+                            announcements.push({ text: `${periodLabel} assignment updated ${whenText} to ${n.staff}.` });
+                        } else {
+                            announcements.push({ text: `${periodLabel} handled ${whenText} by ${n.staff}.` });
                         }
-                        if (n.source === 'substitution') {
-                            return `${periodLabel} is covered by ${substituteFaculty || n.staff}.`;
-                        }
-                        if (n.source === 'auto') {
-                            return `${periodLabel} assignment updated to ${n.staff}.`;
-                        }
-                        return `${periodLabel} handled by ${n.staff}.`;
-                    };
+                    });
 
                     if (role === 'STUDENT') {
-                        let studentSec = window.currentSection;
-                        if (typeof currentStudentRecord === 'function') {
-                            const rec = currentStudentRecord();
-                            if (rec && rec.sec) studentSec = rec.sec;
-                        }
-
-                        // For the badge: match the modal logic which shows all relevant notifications
-                        const classNotifs = allNotifs.filter(n => !n.section || n.section === studentSec || n.section === 'All');
-                        badgeCount = classNotifs.length;
-
-                        // For the marquee: only show specific class substitutions
-                        const exactClassNotifs = allNotifs.filter(n =>
-                            n.section === window.currentSection
-                            && !(n.source === 'substitution' && leavePeriodKeys.has(tickerPeriodKey(n)))
-                        );
-                        exactClassNotifs.forEach(n => {
-                            announcements.push({ text: tickerNotificationText(n) });
-                        });
+                        badgeCount = visibleLeaveAndSubAlerts.length + otherNotifs.length;
                     } else if (role === 'ADMIN' || role === 'FACULTY') {
-                        allNotifs.filter(n =>
-                            n.source !== 'admin_faculty_tt_change'
-                            && !(n.source === 'substitution' && leavePeriodKeys.has(tickerPeriodKey(n)))
-                        ).forEach(n => {
-                            announcements.push({ text: tickerNotificationText(n) });
-                        });
-
-                        // Count only leave records and coverage requests in the leave notification badge.
-                        const todaysLeaves = {};
-                        if (typeof coverageRequests !== 'undefined') {
-                            Object.values(coverageRequests).forEach(req => {
-                                if (req.date === today && req.absentStaff) todaysLeaves[req.absentStaff] = true;
-                            });
-                        }
-                        allNotifs.filter(n => n.source === 'leave').forEach(n => {
-                            let fac = n.originalFaculty;
-                            if (!fac || fac.trim() === '') {
-                                const pIdx = parseInt(n.period) - 1;
-                                const sec = n.section || (typeof currentSection !== 'undefined' ? currentSection : 'II CSE C');
-                                let dayName = n.day;
-                                if (!dayName) {
-                                    const daysArr = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-                                    const dObj = new Date(n.date);
-                                    if (!isNaN(dObj.getTime())) dayName = daysArr[dObj.getDay()];
-                                }
-
-                                if (sec && dayName && timetableData[sec] && timetableData[sec][dayName] && timetableData[sec][dayName][pIdx]) {
-                                    fac = timetableData[sec][dayName][pIdx].faculty;
-                                }
-                                if (!fac || fac.trim() === '' || fac === '-') {
-                                    fac = 'Unknown/Vacant Faculty';
-                                }
-                            }
-                            todaysLeaves[fac] = true;
-                        });
                         const adminFacCount = (role === 'FACULTY' && typeof getFacultyAdminTtNotifications === 'function')
                             ? getFacultyAdminTtNotifications().length
                             : 0;
-                        badgeCount = Object.keys(todaysLeaves).length + adminFacCount;
+                        const approvalDecisionCount = (role === 'FACULTY')
+                            ? otherNotifs.filter(n => n.source === 'leave_approved' || n.source === 'leave_rejected' || n.source === 'sub_approved' || n.source === 'sub_rejected').length
+                            : 0;
+                        badgeCount = visibleLeaveAndSubAlerts.length + adminFacCount + approvalDecisionCount;
                     }
+                }
+                if (typeof window.updateAdminPendingLeaveBadge === 'function') {
+                    window.updateAdminPendingLeaveBadge();
                 }
 
                 // Update the notification badge on the bell icon only when changed
@@ -8782,8 +10091,9 @@ async function initSubstitutionModal() {
                     window._lastBadgeCount = badgeCount;
                     if (badgeCount > 0) {
                         badge.innerText = badgeCount;
-                        badge.style.display = 'block';
+                        badge.style.display = 'inline-block';
                     } else {
+                        badge.innerText = '0';
                         badge.style.display = 'none';
                     }
                 }
@@ -8792,6 +10102,7 @@ async function initSubstitutionModal() {
                     if (window._lastTickerVisible !== false) {
                         window._lastTickerVisible = false;
                         window._lastTickerHtml = '';
+                        marquee.innerHTML = '';
                         container.style.display = 'none';
                     }
                     return;
@@ -9622,6 +10933,10 @@ async function initSubstitutionModal() {
                     await window.syncFacultyPersonalTtFromBackend();
                     if (typeof window.renderFacultyPersonalTT === 'function') window.renderFacultyPersonalTT();
                 }
+                window.dbSectionsCache = null;
+                if (typeof syncLeavePlannerSectionTimetables === 'function') {
+                    syncLeavePlannerSectionTimetables([section], true).catch(() => {});
+                }
                 if (currentSection === section || !currentSection) {
                     currentSection = section;
                     renderTimetableGrid();
@@ -10339,6 +11654,10 @@ async function initSubstitutionModal() {
                             if (typeof populateSectionSelects === 'function') populateSectionSelects();
                             if (typeof window.loadTimetableData === 'function') await Promise.resolve(window.loadTimetableData());
                             if (typeof window.invalidateTtSuggestionCatalog === 'function') window.invalidateTtSuggestionCatalog(true);
+                            window.dbSectionsCache = null;
+                            if (typeof syncLeavePlannerSectionTimetables === 'function') {
+                                await syncLeavePlannerSectionTimetables(studentSync.affectedSections || [], true);
+                            }
                         } catch (_) { }
                     }
                     return { ok: true, syncedToDb: true, data: body };
@@ -13280,6 +14599,10 @@ async function initSubstitutionModal() {
                         await window.syncFacultyPersonalTtFromBackend();
                         if (typeof window.renderFacultyPersonalTT === 'function') window.renderFacultyPersonalTT();
                     }
+                    window.dbSectionsCache = null;
+                    if (typeof syncLeavePlannerSectionTimetables === 'function') {
+                        syncLeavePlannerSectionTimetables([fullSectionName], true).catch(() => {});
+                    }
                     if (typeof renderTimetableGrid === 'function') renderTimetableGrid();
                     if (typeof renderCourseRefTable === 'function') renderCourseRefTable();
 
@@ -15685,18 +17008,23 @@ async function initSubstitutionModal() {
             ? String(toDate)
             : startDate;
 
-        const myAllSubs = (Array.isArray(substitutionsList) ? substitutionsList : []).filter(sub =>
+        const isApprovedRecord = (rec) => String(rec?.approvalStatus || 'APPROVED').trim().toUpperCase() === 'APPROVED';
+
+        const myScopeSubs = (Array.isArray(substitutionsList) ? substitutionsList : []).filter(sub =>
             matchesMe(sub.originalFaculty) ||
             matchesMe(sub.substituteFaculty) ||
             (myUser && String(sub.assignedBy || '').trim().toLowerCase() === myUser)
-        );
-
-        const filteredSubs = myAllSubs.filter(sub => {
+        ).filter(sub => {
             const d = String(sub.date || '');
             if (scope === 'ALL') return true;
             if (scope === 'RANGE') return d >= startDate && d <= endDate;
             return d === startDate;
-        }).sort((a, b) => {
+        });
+
+        const pendingSubsCount = myScopeSubs.filter(sub => String(sub?.approvalStatus || '').trim().toUpperCase() === 'PENDING').length;
+        const rejectedSubsCount = myScopeSubs.filter(sub => String(sub?.approvalStatus || '').trim().toUpperCase() === 'REJECTED').length;
+
+        const filteredSubs = myScopeSubs.filter(isApprovedRecord).sort((a, b) => {
             const dCmp = String(a.date || '').localeCompare(String(b.date || ''));
             if (dCmp !== 0) return dCmp;
             const pA = Number.isInteger(Number(a.pIdx)) ? Number(a.pIdx) : Number(a.periodIndex || 0);
@@ -15705,14 +17033,25 @@ async function initSubstitutionModal() {
         });
 
         // Collect matching leave records for the selected date / range / all
-        const activeLeaves = (Array.isArray(leavesList) ? leavesList : []).filter(lv => {
+        const myScopeLeaves = (Array.isArray(leavesList) ? leavesList : []).filter(lv => {
             const isMine = (myTeacher?.id && String(lv.teacherId) === String(myTeacher.id)) || matchesMe(lv.staffName);
             if (!isMine) return false;
             const d = String(lv.date || '');
             if (scope === 'ALL') return true;
             if (scope === 'RANGE') return d >= startDate && d <= endDate;
             return d === startDate;
-        }).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+        });
+
+        const pendingLeavesCount = myScopeLeaves.filter(lv => String(lv?.approvalStatus || '').trim().toUpperCase() === 'PENDING').length;
+        const rejectedLeavesCount = myScopeLeaves.filter(lv => String(lv?.approvalStatus || '').trim().toUpperCase() === 'REJECTED').length;
+
+        const activeLeaves = myScopeLeaves.filter(isApprovedRecord)
+            .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+
+        state.evaluatedApproval = true;
+        state.approvedCount = filteredSubs.length + activeLeaves.length;
+        state.pendingCount = pendingSubsCount + pendingLeavesCount;
+        state.rejectedCount = rejectedSubsCount + rejectedLeavesCount;
 
         const distinctReasons = Array.from(new Set(
             activeLeaves.map(lv => String(lv.reason || '').trim()).filter(Boolean)
@@ -15746,10 +17085,153 @@ async function initSubstitutionModal() {
                 : `On Leave — Leave Only (${leaveReasonText || 'No Substitutions Arranged'})`)
             : (filteredSubs.length > 0
                 ? `Substitution Arranged${firstSubReason ? ' (' + firstSubReason + ')' : ''}`
-                : 'Available / No Leave Marked');
+                : (state.pendingCount > 0
+                    ? 'Pending Admin Approval (Form Locked Until Approved)'
+                    : (state.rejectedCount > 0
+                        ? 'Declined by Admin'
+                        : 'Available / No Approved Leave Marked')));
 
-        const rowsHtml = filteredSubs.length > 0
-            ? filteredSubs.map(sub => {
+        const approvalStatusBanner = state.pendingCount > 0
+            ? `<div class="alert alert-warning mb-3 w-100" style="max-width:980px;">
+                    <strong><i class="fa-solid fa-hourglass-half me-2"></i>Pending Admin Approval:</strong>
+                    You have ${state.pendingCount} leave / substitution request(s) awaiting Admin approval for ${scope === 'ALL' ? 'your account' : escapeHtml(absentDateLabel)}.
+                    The official Leave &amp; Substitution Form and PDF/Image downloads unlock only after Admin approves.
+               </div>`
+            : (state.rejectedCount > 0 && state.approvedCount === 0
+                ? `<div class="alert alert-danger mb-3 w-100" style="max-width:980px;">
+                        <strong><i class="fa-solid fa-circle-xmark me-2"></i>Declined by Admin:</strong>
+                        Your leave / substitution request(s) for this selection were declined by Admin and do not reflect in the official form.
+                   </div>`
+                : '');
+
+        const uncoveredNilRows = [];
+        const normSecSafe = (s) => (typeof normalizeSectionCompare === 'function'
+            ? normalizeSectionCompare(s)
+            : String(s || '').trim().toUpperCase());
+
+        activeLeaves.forEach(lv => {
+            const dateStr = String(lv.date || '').trim();
+            if (!dateStr) return;
+            const weekday = _formatWeekday(dateStr);
+            const weekdayLower = String(weekday || '').toLowerCase();
+            if (!weekdayLower || weekdayLower === 'sunday') return;
+
+            const scheduledMap = new Map();
+            const addScheduled = (pIdxVal, secVal, subjVal, venVal) => {
+                const pIdx = Number(pIdxVal);
+                const sec = String(secVal || '').trim();
+                if (!Number.isInteger(pIdx) || pIdx < 0 || !sec) return;
+                const k = `${normSecSafe(sec)}_${pIdx}`;
+                if (!scheduledMap.has(k)) {
+                    scheduledMap.set(k, {
+                        pIdx,
+                        section: sec,
+                        subject: String(subjVal || '').trim(),
+                        venue: String(venVal || '').trim()
+                    });
+                } else {
+                    const prev = scheduledMap.get(k);
+                    if (!prev.subject && subjVal) prev.subject = String(subjVal).trim();
+                    if (!prev.venue && venVal) prev.venue = String(venVal).trim();
+                }
+            };
+
+            (Array.isArray(coverageList) ? coverageList : []).forEach(c => {
+                if (String(c.date || '') === dateStr && matchesMe(c.absentStaff)) {
+                    const pIdx = Number.isInteger(Number(c.periodIndex)) ? Number(c.periodIndex) : Number(c.pIdx);
+                    addScheduled(pIdx, c.sectionName || c.section, c.subjectName || c.subject, c.venueName || c.venue);
+                }
+            });
+
+            const combinedTt = [
+                ...(Array.isArray(teacherEntries) ? teacherEntries : []),
+                ...(Array.isArray(allEntries) ? allEntries : []).filter(e =>
+                    (myTeacher?.id && e.teacherId && String(myTeacher.id) === String(e.teacherId)) || matchesMe(e.teacherName)
+                )
+            ];
+            combinedTt.forEach(e => {
+                if (String(e.day || '').trim().toLowerCase() === weekdayLower && Number(e.slotNumber) >= 1) {
+                    addScheduled(Number(e.slotNumber) - 1, e.sectionName || e.section, e.subjectName || e.subjectCode, e.roomNumber || e.labName);
+                }
+            });
+
+            if (typeof findPeriodsForStaffOnDay === 'function') {
+                try {
+                    findPeriodsForStaffOnDay(myName, weekday).forEach(p => {
+                        addScheduled(p.pIdx, p.section, p.subject, p.venue);
+                    });
+                } catch (_) { }
+            }
+
+            scheduledMap.forEach(slot => {
+                const alreadyCoveredByMeLeave = filteredSubs.some(sub => {
+                    const subPIdx = Number.isInteger(Number(sub.pIdx)) ? Number(sub.pIdx) : Number(sub.periodIndex);
+                    const subSec = sub.sectionName || sub.section || '';
+                    return String(sub.date || '') === dateStr &&
+                        subPIdx === slot.pIdx &&
+                        normSecSafe(subSec) === normSecSafe(slot.section) &&
+                        matchesMe(sub.originalFaculty);
+                });
+                if (!alreadyCoveredByMeLeave) {
+                    uncoveredNilRows.push({
+                        kind: 'NIL',
+                        sortDate: dateStr,
+                        sortPIdx: slot.pIdx,
+                        date: dateStr,
+                        day: weekday,
+                        pIdx: slot.pIdx,
+                        section: slot.section,
+                        subject: slot.subject,
+                        venue: slot.venue,
+                        reason: lv.reason || ''
+                    });
+                }
+            });
+        });
+
+        const combinedFormItems = [
+            ...filteredSubs.map(sub => ({
+                kind: 'SUB',
+                sortDate: String(sub.date || ''),
+                sortPIdx: Number.isInteger(Number(sub.pIdx)) ? Number(sub.pIdx) : Number(sub.periodIndex || 0),
+                sub
+            })),
+            ...uncoveredNilRows
+        ].sort((a, b) => {
+            const dCmp = String(a.sortDate).localeCompare(String(b.sortDate));
+            if (dCmp !== 0) return dCmp;
+            return (a.sortPIdx ?? 0) - (b.sortPIdx ?? 0);
+        });
+
+        const rowsHtml = combinedFormItems.length > 0
+            ? combinedFormItems.map(item => {
+                if (item.kind === 'NIL') {
+                    const meta = _getTimetableSlotMeta(
+                        { date: item.date, day: item.day, pIdx: item.pIdx, section: item.section },
+                        myTeacher,
+                        coverageList,
+                        teacherEntries,
+                        allEntries
+                    );
+                    const absentFacultyLabel = myEmpId !== '-' ? `${myName} (${myEmpId})` : myName;
+                    const periodLabel = `Period ${item.pIdx + 1}${item.section ? ' (' + item.section + ')' : ''}`;
+                    const subjText = (meta.subjectDisplay && meta.subjectDisplay !== '-')
+                        ? meta.subjectDisplay
+                        : (item.subject || myTeacher?.subjectHandling || '-');
+                    const venueText = (meta.venue && meta.venue !== '-') ? meta.venue : (item.venue || '-');
+                    return `
+                        <tr>
+                            <td style="border:1px solid #334155;padding:7px 8px;white-space:nowrap;">${escapeHtml(item.date)}</td>
+                            <td style="border:1px solid #334155;padding:7px 8px;">${escapeHtml(absentFacultyLabel)}</td>
+                            <td style="border:1px solid #334155;padding:7px 8px;font-weight:600;">${escapeHtml(periodLabel)}</td>
+                            <td style="border:1px solid #334155;padding:7px 8px;white-space:nowrap;">${escapeHtml(meta.timing)}</td>
+                            <td style="border:1px solid #334155;padding:7px 8px;">${escapeHtml(venueText)}</td>
+                            <td style="border:1px solid #334155;padding:7px 8px;">${escapeHtml(subjText)}</td>
+                            <td style="border:1px solid #334155;padding:7px 8px;font-weight:700;color:#b45309;font-style:italic;">No Faculty Cover on That Period (NIL)</td>
+                        </tr>`;
+                }
+
+                const sub = item.sub;
                 const pIdx = Number.isInteger(Number(sub.pIdx)) ? Number(sub.pIdx) : Number(sub.periodIndex);
                 const absentTeacher = _findTeacherForForm(sub.originalFaculty, teachers)
                     || (matchesMe(sub.originalFaculty) ? myTeacher : null);
@@ -15795,12 +17277,14 @@ async function initSubstitutionModal() {
                         <td style="border:1px solid #334155;padding:7px 8px;color:#475569;font-style:italic;">No Substitution (Reason: ${escapeHtml(lv.reason || 'On Leave')})</td>
                     </tr>`).join('')
                 : `<tr>
-                    <td colspan="7" style="border:1px solid #334155;padding:18px;text-align:center;color:#64748b;">
-                        No leave or period substitutions recorded for ${scope === 'ALL' ? 'your account' : absentDateLabel}. Apply Leave or assign a substitute in <strong>Availability / Sub</strong> to auto-populate this form.
+                    <td colspan="7" style="border:1px solid #334155;padding:18px;text-align:center;color:${state.pendingCount > 0 ? '#92400e' : '#64748b'};font-weight:${state.pendingCount > 0 ? '600' : '400'};">
+                        ${state.pendingCount > 0
+                            ? 'Awaiting Admin Approval — Your submitted leave / substitution request will appear in this form once approved by Admin.'
+                            : `No approved leave or period substitutions recorded for ${scope === 'ALL' ? 'your account' : escapeHtml(absentDateLabel)}. Apply Leave or assign a substitute in <strong>Availability / Sub</strong> and get Admin approval to auto-populate this form.`}
                     </td>
                 </tr>`);
 
-        return `
+        return `<div class="d-flex flex-column align-items-center w-100">${approvalStatusBanner}
             <div id="facultyLeaveSubFormSheet" style="width:100%;max-width:980px;background:#ffffff;color:#0f172a;padding:28px 32px;border-radius:6px;border:1px solid #cbd5e1;box-shadow:0 8px 24px rgba(0,0,0,0.25);font-family:'Inter',Arial,sans-serif;">
                 <!-- Centered High-Quality Official College Banner (PIC 1) -->
                 <div style="width:100%;display:flex;align-items:center;justify-content:center;border-bottom:2px solid #0f172a;padding-bottom:14px;margin-bottom:16px;text-align:center;">
@@ -15872,7 +17356,8 @@ async function initSubstitutionModal() {
                 <div style="text-align:right;font-size:10.5px;color:#64748b;margin-top:10px;">
                     Auto-generated on ${escapeHtml(new Date().toLocaleString())}
                 </div>
-            </div>`;
+            </div>
+        </div>`;
     }
 
     async function _loadLeaveSubFormData(focusDate) {
@@ -15931,8 +17416,19 @@ async function initSubstitutionModal() {
 
         container.innerHTML = '<div class="text-center text-white py-5"><span class="spinner-border spinner-border-sm me-2"></span>Generating Leave / Substitution Form...</div>';
         const data = await _loadLeaveSubFormData(focusDate);
-        window._facultyLeaveSubFormState = { ...data, focusDate, toDate, scope };
-        container.innerHTML = _buildLeaveSubFormHtml(window._facultyLeaveSubFormState);
+        const nextState = { ...data, focusDate, toDate, scope };
+        container.innerHTML = _buildLeaveSubFormHtml(nextState);
+        window._facultyLeaveSubFormState = nextState;
+
+        const formLocked = Boolean(nextState.evaluatedApproval && Number(nextState.approvedCount || 0) === 0);
+        ['downloadSubFormPngBtn', 'downloadSubFormPdfBtn', 'printSubFormBtn'].forEach(btnId => {
+            const btn = document.getElementById(btnId);
+            if (!btn) return;
+            btn.disabled = formLocked;
+            btn.title = formLocked
+                ? (nextState.pendingCount > 0 ? 'Unlocks after Admin approves your leave / substitution request' : 'No Admin-approved leave or substitution records for this selection')
+                : '';
+        });
     };
 
     window.openFacultyLeaveSubFormModal = async function (options = {}) {
@@ -15952,11 +17448,27 @@ async function initSubstitutionModal() {
         if (autoBadge) autoBadge.classList.toggle('d-none', !options.autoGenerated);
 
         if (!options.keepOpen) {
-            try {
-                const subModalEl = document.getElementById('substitutionModal');
-                const subInst = subModalEl ? bootstrap.Modal.getInstance(subModalEl) : null;
-                if (subInst && subModalEl.classList.contains('show')) subInst.hide();
-            } catch (_) { }
+            const hideIfOpen = async (id) => {
+                const el = document.getElementById(id);
+                if (!el || !el.classList.contains('show')) return;
+                await new Promise((resolve) => {
+                    let doneFlag = false;
+                    const done = () => { if (!doneFlag) { doneFlag = true; resolve(); } };
+                    el.addEventListener('hidden.bs.modal', done, { once: true });
+                    try {
+                        bootstrap.Modal.getOrCreateInstance(el).hide();
+                    } catch (_) {
+                        done();
+                    }
+                    setTimeout(done, 250);
+                });
+            };
+            await hideIfOpen('adminAbsentNotifModal');
+            await hideIfOpen('substitutionModal');
+            document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
+            document.body.classList.remove('modal-open');
+            document.body.style.removeProperty('padding-right');
+
             const modalEl = document.getElementById('facultyLeaveSubFormModal');
             if (modalEl) {
                 bootstrap.Modal.getOrCreateInstance(modalEl).show();
@@ -16074,12 +17586,27 @@ async function initSubstitutionModal() {
         if (!isUrl) setTimeout(() => URL.revokeObjectURL(url), 4000);
     }
 
+    function _assertLeaveSubFormDownloadAllowed() {
+        const st = window._facultyLeaveSubFormState;
+        if (st && st.evaluatedApproval && Number(st.approvedCount || 0) === 0) {
+            const msg = Number(st.pendingCount || 0) > 0
+                ? 'Your leave / substitution request is pending Admin approval. Downloads unlock only after Admin approves.'
+                : 'No Admin-approved leave or substitution records found for the selected date / range.';
+            if (typeof showToast === 'function') {
+                showToast('Admin Approval Required', msg, 'warning');
+            }
+            return false;
+        }
+        return true;
+    }
+
     window.downloadFacultySubFormPNG = async function () {
         if (currentUserRole !== 'FACULTY') return;
         try {
             if (!document.getElementById('facultyLeaveSubFormSheet')) {
                 await window.renderFacultyLeaveSubForm();
             }
+            if (!_assertLeaveSubFormDownloadAllowed()) return;
             const canvas = await _captureLeaveSubFormCanvas();
             const fileName = `${_getLeaveSubFormFileBase()}.png`;
             if (typeof canvas.toBlob === 'function') {
@@ -16105,6 +17632,7 @@ async function initSubstitutionModal() {
             if (!document.getElementById('facultyLeaveSubFormSheet')) {
                 await window.renderFacultyLeaveSubForm();
             }
+            if (!_assertLeaveSubFormDownloadAllowed()) return;
             const [canvas] = await Promise.all([
                 _captureLeaveSubFormCanvas(),
                 _ensureScriptLoaded('/js/vendor/jspdf.umd.min.js', () => Boolean(window.jspdf && window.jspdf.jsPDF))
@@ -16138,6 +17666,7 @@ async function initSubstitutionModal() {
 
     window.printFacultySubForm = async function () {
         if (currentUserRole !== 'FACULTY') return;
+        if (!_assertLeaveSubFormDownloadAllowed()) return;
         const sheet = document.getElementById('facultyLeaveSubFormSheet');
         if (!sheet) return;
         const dataUrl = await _getBannerDataUrl().catch(() => null);
@@ -16200,7 +17729,43 @@ async function initSubstitutionModal() {
 
         const isAdmin = role === 'ADMIN';
         const teacherList = Array.isArray(teachers) ? teachers : [];
-        const subsList = Array.isArray(substitutionsList) ? substitutionsList : [];
+        const normSecSafe = (s) => (typeof normalizeSectionCompare === 'function'
+            ? normalizeSectionCompare(s)
+            : String(s || '').trim().toUpperCase());
+        // Keep all past & present APPROVED substitution history permanently in DB/UI; hide unapproved PENDING/REJECTED rows
+        const rawApprovedSubs = (Array.isArray(substitutionsList) ? substitutionsList : [])
+            .filter(sub => String(sub?.approvalStatus || 'APPROVED').trim().toUpperCase() === 'APPROVED');
+        const subSlotMap = new Map();
+        rawApprovedSubs.forEach(sub => {
+            if (!sub) return;
+            const pIdxVal = Number.isInteger(Number(sub.pIdx)) ? Number(sub.pIdx) : Number(sub.periodIndex);
+            const secVal = String(sub.sectionName || sub.section || '').trim();
+            const slotKey = `${String(sub.date || '')}__${normSecSafe(secVal)}__${pIdxVal}`;
+            const prev = subSlotMap.get(slotKey);
+            if (!prev || (Number(sub.id) || 0) >= (Number(prev.id) || 0)) {
+                subSlotMap.set(slotKey, sub);
+            }
+        });
+        (Array.isArray(coverageList) ? coverageList : []).forEach(cov => {
+            if (!cov || String(cov.status || '').trim().toUpperCase() !== 'ACCEPTED' || !cov.requestedBy) return;
+            const pIdxVal = Number.isInteger(Number(cov.pIdx)) ? Number(cov.pIdx) : Number(cov.periodIndex);
+            const secVal = String(cov.sectionName || cov.section || '').trim();
+            const slotKey = `${String(cov.date || '')}__${normSecSafe(secVal)}__${pIdxVal}`;
+            if (!subSlotMap.has(slotKey)) {
+                subSlotMap.set(slotKey, {
+                    id: cov.id ? `COV-${cov.id}` : slotKey,
+                    date: cov.date,
+                    sectionName: secVal,
+                    day: cov.day,
+                    periodIndex: pIdxVal,
+                    originalFaculty: cov.absentStaff || '',
+                    substituteFaculty: cov.requestedBy,
+                    reason: cov.reason || 'Period Coverage Approved',
+                    approvalStatus: 'APPROVED'
+                });
+            }
+        });
+        const subsList = Array.from(subSlotMap.values());
         const queryLower = String(searchQuery || '').trim().toLowerCase();
 
         // Normalize every substitution record with timing, venue, subject, absent & substitute teacher metadata
@@ -16359,6 +17924,7 @@ async function initSubstitutionModal() {
         if (currentUserRole !== 'ADMIN' && currentUserRole !== 'FACULTY') return;
         const summaryBody = document.getElementById('coverageHistorySummaryBody');
         const detailBody = document.getElementById('coverageHistoryDetailBody');
+        window._coverageHistoryCache = null;
         const countBadge = document.getElementById('covHistDetailCountBadge');
         if (!summaryBody || !detailBody) return;
 
@@ -16370,17 +17936,37 @@ async function initSubstitutionModal() {
         }
 
         const facSelect = document.getElementById('covHistFacultyFilter');
-        if (facSelect && currentUserRole === 'ADMIN') {
-            const prevVal = facSelect.value || 'ALL';
-            const optsHtml = ['<option value="ALL">All Faculty</option>']
-                .concat((state.teachers || [])
-                    .slice()
-                    .sort((a, b) => _getFacultyDisplayName(a).localeCompare(_getFacultyDisplayName(b)))
-                    .map(t => `<option value="${escapeHtml(_teacherKey(t))}">${escapeHtml(_getFacultyDisplayName(t))}${t.employeeId ? ' (' + escapeHtml(t.employeeId) + ')' : ''}</option>`))
-                .join('');
-            facSelect.innerHTML = optsHtml;
-            if (Array.from(facSelect.options).some(o => o.value === prevVal)) {
-                facSelect.value = prevVal;
+        const resetFacSelect = document.getElementById('covHistResetFacultySelect');
+        if (currentUserRole === 'ADMIN') {
+            const sortedTeachers = (state.teachers || [])
+                .slice()
+                .sort((a, b) => _getFacultyDisplayName(a).localeCompare(_getFacultyDisplayName(b)));
+            if (facSelect) {
+                const prevVal = facSelect.value || 'ALL';
+                const optsHtml = ['<option value="ALL">All Faculty</option>']
+                    .concat(sortedTeachers.map(t =>
+                        `<option value="${escapeHtml(_teacherKey(t))}">${escapeHtml(_getFacultyDisplayName(t))}${t.employeeId ? ' (' + escapeHtml(t.employeeId) + ')' : ''}</option>`
+                    )).join('');
+                facSelect.innerHTML = optsHtml;
+                if (Array.from(facSelect.options).some(o => o.value === prevVal)) {
+                    facSelect.value = prevVal;
+                }
+            }
+            if (resetFacSelect) {
+                const prevResetVal = resetFacSelect.value || 'ALL';
+                const resetOptsHtml = ['<option value="ALL">Select All Faculty History (Clear All)</option>']
+                    .concat(sortedTeachers.map(t => {
+                        const empId = t.employeeId ? String(t.employeeId).trim() : '';
+                        const dispName = _getFacultyDisplayName(t);
+                        const dept = t.department?.code || t.department?.name || '';
+                        const label = `${empId ? empId + ' — ' : ''}${dispName}${dept ? ' (' + dept + ')' : ''}`;
+                        const val = t.id != null ? String(t.id) : `NAME:${dispName}`;
+                        return `<option value="${escapeHtml(val)}" data-name="${escapeHtml(dispName)}" data-empid="${escapeHtml(empId)}">${escapeHtml(label)}</option>`;
+                    })).join('');
+                resetFacSelect.innerHTML = resetOptsHtml;
+                if (Array.from(resetFacSelect.options).some(o => o.value === prevResetVal)) {
+                    resetFacSelect.value = prevResetVal;
+                }
             }
         }
 
@@ -16465,6 +18051,7 @@ async function initSubstitutionModal() {
         }
         const summaryBody = document.getElementById('coverageHistorySummaryBody');
         const detailBody = document.getElementById('coverageHistoryDetailBody');
+        window._coverageHistoryCache = null;
         if (summaryBody) summaryBody.innerHTML = `<tr><td colspan="${currentUserRole === 'ADMIN' ? 8 : 7}" class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm me-2"></span>Loading coverage history...</td></tr>`;
         if (detailBody) detailBody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm me-2"></span>Loading details...</td></tr>';
 
@@ -16506,5 +18093,593 @@ async function initSubstitutionModal() {
             'Reason': r.reason || ''
         }));
         window._exportRowsToExcel(headers, rows, 'Coverage History', 'faculty_coverage_history', 'coverage history record(s)');
+    };
+
+    // =========================================================
+    // ADMIN-ONLY RESET / CLEAR COVERAGE & SUBSTITUTION HISTORY
+    // =========================================================
+    window.toggleAdminResetCovHistPanel = function (forceState) {
+        if (currentUserRole !== 'ADMIN') return;
+        const panel = document.getElementById('adminResetCoverageHistoryPanel');
+        if (!panel) return;
+        const shouldShow = typeof forceState === 'boolean' ? forceState : panel.classList.contains('d-none');
+        panel.classList.toggle('d-none', !shouldShow);
+    };
+
+    window.clearAdminCovHistResetDates = function () {
+        const fromEl = document.getElementById('covHistResetFromDate');
+        const toEl = document.getElementById('covHistResetToDate');
+        if (fromEl) fromEl.value = '';
+        if (toEl) toEl.value = '';
+    };
+
+    window.selectAllAndClearCoverageHistory = async function () {
+        if (currentUserRole !== 'ADMIN') return;
+        const facEl = document.getElementById('covHistResetFacultySelect');
+        const roleEl = document.getElementById('covHistResetRoleScope');
+        const fromEl = document.getElementById('covHistResetFromDate');
+        const toEl = document.getElementById('covHistResetToDate');
+        const incEl = document.getElementById('covHistResetIncludeLeavesCheck');
+        if (facEl) facEl.value = 'ALL';
+        if (roleEl) roleEl.value = 'ALL';
+        if (fromEl) fromEl.value = '';
+        if (toEl) toEl.value = '';
+        if (incEl) incEl.checked = true;
+        await window.executeAdminClearCoverageHistory({ resetAll: true });
+    };
+
+    window.executeAdminClearCoverageHistory = async function (opts = {}) {
+        if (currentUserRole !== 'ADMIN') {
+            alert('Only Admin can clear or reset substitution & coverage history.');
+            return;
+        }
+        const facEl = document.getElementById('covHistResetFacultySelect');
+        const roleEl = document.getElementById('covHistResetRoleScope');
+        const fromEl = document.getElementById('covHistResetFromDate');
+        const toEl = document.getElementById('covHistResetToDate');
+        const incEl = document.getElementById('covHistResetIncludeLeavesCheck');
+
+        const selectedVal = opts.resetAll ? 'ALL' : (facEl?.value || 'ALL');
+        const roleScope = opts.resetAll ? 'ALL' : (roleEl?.value || 'ALL');
+        const fromDate = opts.resetAll ? '' : (fromEl?.value || '').trim();
+        const toDate = opts.resetAll ? '' : (toEl?.value || '').trim();
+        const clearFacultyLeaves = opts.resetAll ? true : Boolean(incEl?.checked);
+
+        if (fromDate && toDate && fromDate > toDate) {
+            alert('From Date cannot be later than To Date.');
+            return;
+        }
+
+        const isAll = selectedVal === 'ALL';
+        let teacherId = null;
+        let facultyName = '';
+        let facultyLabel = 'ALL FACULTY HISTORY';
+        if (!isAll && facEl) {
+            const selectedOpt = facEl.options[facEl.selectedIndex];
+            facultyLabel = selectedOpt ? selectedOpt.textContent.trim() : selectedVal;
+            if (selectedVal.startsWith('NAME:')) {
+                facultyName = selectedVal.slice(5);
+            } else {
+                const parsedId = Number(selectedVal);
+                if (Number.isInteger(parsedId) && parsedId > 0) teacherId = parsedId;
+                facultyName = selectedOpt?.dataset?.name || '';
+            }
+        }
+
+        const dateDesc = (fromDate && toDate)
+            ? `from ${fromDate} to ${toDate}`
+            : (fromDate ? `from ${fromDate} onward` : (toDate ? `up to ${toDate}` : 'for ALL dates'));
+
+        const confirmMsg = isAll
+            ? `Are you sure you want to CLEAR & RESET ${facultyLabel} (${dateDesc}) from the database? This will permanently erase recorded substitutions and period coverage counts.`
+            : `Delete substitution & coverage history for ${facultyLabel} (${dateDesc})? This action cannot be undone.`;
+
+        if (typeof confirm === 'function' && !confirm(confirmMsg)) {
+            return;
+        }
+
+        const execBtn = document.getElementById('adminResetCovHistExecuteBtn');
+        const allBtn = document.getElementById('adminResetAllCovHistBtn');
+        if (execBtn) execBtn.disabled = true;
+        if (allBtn) allBtn.disabled = true;
+
+        try {
+            const payload = {
+                scope: isAll ? 'ALL' : 'FACULTY',
+                teacherId,
+                facultyName,
+                roleScope,
+                fromDate,
+                toDate,
+                clearFacultyLeaves
+            };
+            const result = await operationsApiRequest('/api/operations/substitutions/clear-history', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
+
+            window._coverageHistoryCache = null;
+            window._lastBadgeCount = -1;
+            window._lastTickerHtml = '';
+
+            await Promise.allSettled([
+                syncSubstitutionsFromBackend(),
+                syncCoverageRequestsFromBackend(),
+                syncFacultyLeavesFromBackend(),
+                fetchPeriodNotificationsFromAPI()
+            ]);
+
+            await window.renderCoverageHistory();
+            if (typeof renderTimetableGrid === 'function') renderTimetableGrid();
+            if (typeof renderTodaysSubstitutions === 'function') renderTodaysSubstitutions();
+            if (typeof renderCoverageRequests === 'function') renderCoverageRequests();
+            if (typeof window.updateAdminPendingLeaveBadge === 'function') window.updateAdminPendingLeaveBadge();
+            if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
+            if (typeof window.updateAnnouncementTicker === 'function') window.updateAnnouncementTicker();
+
+            const delSubs = Number(result?.deletedSubstitutions || 0);
+            const delLeaves = Number(result?.deletedLeaves || 0);
+            if (typeof showToast === 'function') {
+                showToast(
+                    'History Cleared',
+                    `Cleared ${delSubs} substitution / coverage record(s)${delLeaves > 0 ? ` and ${delLeaves} leave record(s)` : ''} from DB.`,
+                    'success'
+                );
+            }
+        } catch (err) {
+            console.error('Failed to clear coverage history:', err);
+            alert('Failed to clear coverage history: ' + (err.message || err));
+        } finally {
+            if (execBtn) execBtn.disabled = false;
+            if (allBtn) allBtn.disabled = false;
+        }
+    };
+
+    // =========================================================
+    // ADMIN LEAVE & SUBSTITUTION APPROVAL WORKFLOW (ADMIN VIEW ONLY)
+    // =========================================================
+    function _buildAdminLeaveApprovalGroups(leavesArr, subsArr, statusFilter = 'PENDING', searchQuery = '', coverageArr = null) {
+        const leaves = Array.isArray(leavesArr) ? leavesArr : [];
+        const subs = Array.isArray(subsArr) ? subsArr : [];
+        const covs = Array.isArray(coverageArr)
+            ? coverageArr
+            : ((typeof window !== 'undefined' && window._coverageRequestsListSynced && Array.isArray(window.coverageRequestsList))
+                ? window.coverageRequestsList
+                : (typeof coverageRequests !== 'undefined' ? Object.values(coverageRequests || {}) : []));
+        const query = String(searchQuery || '').trim().toLowerCase();
+        const groupMap = new Map();
+
+        const ensureGroup = (staffName, dateStr) => {
+            const normName = normalizeStaffCompare(staffName || '');
+            const key = `${dateStr}__${normName}`;
+            if (!groupMap.has(key)) {
+                groupMap.set(key, {
+                    key,
+                    staffName: staffName || 'Faculty',
+                    teacherId: null,
+                    date: String(dateStr || ''),
+                    weekday: _formatWeekday(String(dateStr || '')),
+                    leaveIds: [],
+                    substitutionIds: [],
+                    coverageRequestIds: [],
+                    reasons: [],
+                    periods: [],
+                    statuses: [],
+                    approvedBy: '',
+                    approvedAt: '',
+                    approvalRemarks: ''
+                });
+            }
+            return groupMap.get(key);
+        };
+
+        leaves.forEach(lv => {
+            if (!lv || !lv.date || !lv.staffName) return;
+            const g = ensureGroup(lv.staffName, lv.date);
+            if (lv.id != null) g.leaveIds.push(lv.id);
+            if (lv.teacherId != null && g.teacherId == null) g.teacherId = lv.teacherId;
+            if (lv.reason && !g.reasons.includes(lv.reason)) g.reasons.push(lv.reason);
+            g.statuses.push(String(lv.approvalStatus || 'APPROVED').trim().toUpperCase());
+            if (lv.approvedBy) g.approvedBy = lv.approvedBy;
+            if (lv.approvedAt) g.approvedAt = lv.approvedAt;
+            if (lv.approvalRemarks) g.approvalRemarks = lv.approvalRemarks;
+        });
+
+        subs.forEach(sub => {
+            if (!sub || !sub.date || !sub.originalFaculty) return;
+            const g = ensureGroup(sub.originalFaculty, sub.date);
+            if (sub.id != null) g.substitutionIds.push(sub.id);
+            if (sub.reason && !g.reasons.includes(sub.reason)) g.reasons.push(sub.reason);
+            const subApp = String(sub.approvalStatus || 'APPROVED').trim().toUpperCase();
+            g.statuses.push(subApp);
+            if (sub.approvedBy) g.approvedBy = sub.approvedBy;
+            if (sub.approvedAt) g.approvedAt = sub.approvedAt;
+            if (sub.approvalRemarks) g.approvalRemarks = sub.approvalRemarks;
+            const pIdx = Number.isInteger(Number(sub.pIdx)) ? Number(sub.pIdx) : Number(sub.periodIndex);
+            const timing = (Number.isInteger(pIdx) && FACULTY_SUB_PERIOD_TIMINGS[pIdx]) ? FACULTY_SUB_PERIOD_TIMINGS[pIdx] : '';
+            g.periods.push({
+                periodNumber: Number.isInteger(pIdx) ? pIdx + 1 : 0,
+                section: sub.sectionName || sub.section || '-',
+                substituteFaculty: sub.substituteFaculty || '-',
+                timing,
+                approvalStatus: subApp
+            });
+        });
+
+        covs.forEach(req => {
+            if (!req || !req.date || !req.absentStaff) return;
+            if (String(req.status || '').toUpperCase() !== 'REQUESTED' || !req.requestedBy) return;
+            const pIdx = Number.isInteger(Number(req.pIdx)) ? Number(req.pIdx) : Number(req.periodIndex);
+            const periodNumber = Number.isInteger(pIdx) ? pIdx + 1 : 0;
+            const sec = req.sectionName || req.section || '-';
+            const g = ensureGroup(req.absentStaff, req.date);
+            const hasApprovedPeriodSub = g.periods.some(p =>
+                p.periodNumber === periodNumber
+                && normalizeSectionCompare(p.section) === normalizeSectionCompare(sec)
+                && !p.isCoverageRequest
+                && String(p.approvalStatus || '').toUpperCase() === 'APPROVED'
+            );
+            if (hasApprovedPeriodSub) {
+                return;
+            }
+            const alreadySameRequester = g.periods.some(p =>
+                p.periodNumber === periodNumber
+                && normalizeSectionCompare(p.section) === normalizeSectionCompare(sec)
+                && (
+                    (req.id != null && p.coverageId != null && String(p.coverageId) === String(req.id))
+                    || normalizeStaffCompare(p.substituteFaculty) === normalizeStaffCompare(req.requestedBy)
+                )
+            );
+            if (alreadySameRequester) {
+                return;
+            }
+            if (req.id != null) g.coverageRequestIds.push(req.id);
+            if (req.reason && !g.reasons.includes(req.reason)) g.reasons.push(req.reason);
+            g.statuses.push('PENDING');
+            const timing = (Number.isInteger(pIdx) && FACULTY_SUB_PERIOD_TIMINGS[pIdx]) ? FACULTY_SUB_PERIOD_TIMINGS[pIdx] : '';
+            g.periods.push({
+                periodNumber,
+                section: sec,
+                substituteFaculty: req.requestedBy,
+                timing,
+                coverageId: req.id || null,
+                isCoverageRequest: true,
+                approvalStatus: 'PENDING'
+            });
+        });
+
+        return Array.from(groupMap.values()).map(g => {
+            let groupStatus = 'APPROVED';
+            if (g.statuses.includes('PENDING')) groupStatus = 'PENDING';
+            else if (g.statuses.length > 0 && g.statuses.every(s => s === 'REJECTED')) groupStatus = 'REJECTED';
+            g.approvalStatus = groupStatus;
+            g.periods.sort((a, b) => a.periodNumber - b.periodNumber);
+            return g;
+        }).filter(g => {
+            if (statusFilter && statusFilter !== 'ALL' && g.approvalStatus !== statusFilter) return false;
+            if (!query) return true;
+            const blob = [
+                g.staffName,
+                g.date,
+                g.reasons.join(' '),
+                g.periods.map(p => `${p.section} ${p.substituteFaculty}`).join(' ')
+            ].join(' ').toLowerCase();
+            return blob.includes(query);
+        }).sort((a, b) => {
+            const pOrder = { PENDING: 0, APPROVED: 1, REJECTED: 2 };
+            const sCmp = (pOrder[a.approvalStatus] ?? 9) - (pOrder[b.approvalStatus] ?? 9);
+            if (sCmp !== 0) return sCmp;
+            return String(b.date).localeCompare(String(a.date));
+        });
+    }
+
+    window._buildAdminLeaveApprovalGroups = _buildAdminLeaveApprovalGroups;
+
+    window.updateAdminPendingLeaveBadge = function () {
+        const subsArr = typeof substitutions !== 'undefined' ? Object.values(substitutions) : [];
+        const leavesArr = typeof facultyLeaves !== 'undefined' && Array.isArray(facultyLeaves) ? facultyLeaves : [];
+        const covArr = (typeof window !== 'undefined' && window._coverageRequestsListSynced && Array.isArray(window.coverageRequestsList))
+            ? window.coverageRequestsList
+            : (typeof coverageRequests !== 'undefined' ? Object.values(coverageRequests) : []);
+        const pendingGroups = _buildAdminLeaveApprovalGroups(leavesArr, subsArr, 'PENDING', '', covArr);
+        const count = pendingGroups.length;
+        const navBadge = document.getElementById('adminPendingLeaveNavBadge');
+        if (navBadge) {
+            const showNavBadge = count > 0 && currentUserRole === 'ADMIN';
+            navBadge.textContent = String(count);
+            navBadge.classList.toggle('d-none', !showNavBadge);
+            navBadge.style.display = showNavBadge ? 'inline-block' : 'none';
+        }
+        const modalBadge = document.getElementById('adminApprovalPendingCountBadge');
+        if (modalBadge) {
+            modalBadge.textContent = `${count} Pending`;
+        }
+        return count;
+    };
+
+    window.renderAdminLeaveApprovalList = function () {
+        const tbody = document.getElementById('adminLeaveApprovalBody');
+        if (!tbody) return;
+        const statusFilter = document.getElementById('adminLeaveApprovalStatusFilter')?.value || 'PENDING';
+        const searchQuery = document.getElementById('adminLeaveApprovalSearchInput')?.value || '';
+        const subsArr = typeof substitutions !== 'undefined' ? Object.values(substitutions) : [];
+        const leavesArr = typeof facultyLeaves !== 'undefined' && Array.isArray(facultyLeaves) ? facultyLeaves : [];
+        const covArr = (typeof window !== 'undefined' && window._coverageRequestsListSynced && Array.isArray(window.coverageRequestsList))
+            ? window.coverageRequestsList
+            : (typeof coverageRequests !== 'undefined' ? Object.values(coverageRequests) : []);
+        const groups = _buildAdminLeaveApprovalGroups(leavesArr, subsArr, statusFilter, searchQuery, covArr);
+        window.updateAdminPendingLeaveBadge();
+
+        if (groups.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-4">No ${statusFilter === 'ALL' ? '' : statusFilter.toLowerCase() + ' '}faculty leave or substitution requests found.</td></tr>`;
+            return;
+        }
+
+        const dirList = typeof teachers !== 'undefined' && Array.isArray(teachers) ? teachers : (typeof staffDirectory !== 'undefined' && Array.isArray(staffDirectory) ? staffDirectory : []);
+        window._adminApprovalGroupsByKey = Object.fromEntries(groups.map(g => [g.key, g]));
+        tbody.innerHTML = groups.map(g => {
+            const st = g.approvalStatus;
+            const badgeHtml = st === 'PENDING'
+                ? '<span class="badge bg-warning text-dark">Pending Approval</span>'
+                : (st === 'REJECTED'
+                    ? '<span class="badge bg-danger">Declined</span>'
+                    : '<span class="badge bg-success">Approved</span>');
+            const matchedTeacher = typeof _findTeacherForForm === 'function' ? _findTeacherForForm(g.staffName, dirList) : null;
+            const empId = matchedTeacher?.employeeId || '';
+            const dept = matchedTeacher?.department?.code || matchedTeacher?.department?.name || matchedTeacher?.dept || '-';
+            const detailLines = g.periods.length > 0
+                ? g.periods.map(p => {
+                    if (p.isCoverageRequest && p.coverageId != null) {
+                        const covIdArg = escapeHtml(String(p.coverageId));
+                        return `<div class="mb-2 p-1 rounded border border-warning bg-warning bg-opacity-10 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                            <div>
+                                <span class="badge bg-warning text-dark me-1">P${p.periodNumber} Requested</span>
+                                <strong>${escapeHtml(p.section)}</strong> &rarr; Requested by <span class="text-warning fw-bold">${escapeHtml(p.substituteFaculty)}</span>${p.timing ? ` <small class="text-muted">(${escapeHtml(p.timing)})</small>` : ''}
+                            </div>
+                            <div class="d-flex gap-1">
+                                <button type="button" class="btn btn-xs btn-success py-0 px-2 fw-semibold" onclick="window.decidePendingCoveragePeriod('${covIdArg}', 'APPROVE')"><i class="fa-solid fa-check me-1"></i>Approve P${p.periodNumber}</button>
+                                <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2" onclick="window.decidePendingCoveragePeriod('${covIdArg}', 'REJECT')"><i class="fa-solid fa-xmark me-1"></i>Decline P${p.periodNumber}</button>
+                            </div>
+                        </div>`;
+                    }
+                    const pAppPill = p.approvalStatus === 'APPROVED'
+                        ? ' <span class="badge bg-success bg-opacity-75 ms-1">Approved</span>'
+                        : (p.approvalStatus === 'REJECTED' ? ' <span class="badge bg-danger ms-1">Declined</span>' : '');
+                    return `<div class="mb-1"><span class="badge bg-dark border border-secondary me-1">P${p.periodNumber}</span><strong>${escapeHtml(p.section)}</strong> &rarr; Covered by <span class="text-info fw-semibold">${escapeHtml(p.substituteFaculty)}</span>${p.timing ? ` <small class="text-muted">(${escapeHtml(p.timing)})</small>` : ''}${pAppPill}</div>`;
+                }).join('')
+                : '<span class="badge bg-info text-dark">Open Covering / Leave Only</span>';
+            const reasonText = g.reasons.length > 0 ? g.reasons.join('; ') : 'On Leave';
+            const metaText = g.approvedBy ? `<div class="small text-muted mt-1">By ${escapeHtml(g.approvedBy)}${g.approvalRemarks ? ' • ' + escapeHtml(g.approvalRemarks) : ''}</div>` : '';
+            const safeKey = encodeURIComponent(g.key);
+            const actionsHtml = st === 'PENDING'
+                ? `<div class="d-flex gap-1 justify-content-center flex-wrap">
+                        <button type="button" class="btn btn-sm btn-success fw-semibold" onclick="window.decideFacultyLeaveGroup(decodeURIComponent('${safeKey}'), 'APPROVE')">
+                            <i class="fa-solid fa-check me-1"></i>Approve
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.decideFacultyLeaveGroup(decodeURIComponent('${safeKey}'), 'REJECT')">
+                            <i class="fa-solid fa-xmark me-1"></i>Decline
+                        </button>
+                   </div>`
+                : `<span class="text-muted small">${st === 'APPROVED' ? 'Form Unlocked' : 'Declined'}</span>`;
+
+            return `<tr>
+                <td><strong>${escapeHtml(g.staffName)}</strong>${empId ? `<br><small class="text-info">${escapeHtml(empId)}</small>` : ''}</td>
+                <td><span class="badge bg-secondary">${escapeHtml(dept)}</span></td>
+                <td class="text-nowrap"><strong>${escapeHtml(g.date)}</strong>${g.weekday ? `<br><small class="text-muted">${escapeHtml(g.weekday)}</small>` : ''}</td>
+                <td class="small">${escapeHtml(reasonText)}</td>
+                <td class="small">${detailLines}</td>
+                <td>${badgeHtml}${metaText}</td>
+                <td class="text-center">${actionsHtml}</td>
+            </tr>`;
+        }).join('');
+    };
+
+    window.openAdminLeaveApprovalModal = async function (options = {}) {
+        if (currentUserRole !== 'ADMIN') {
+            alert('Admin Leave Approvals is available only in Admin View.');
+            return;
+        }
+        const notifModalEl = document.getElementById('adminAbsentNotifModal');
+        const modalEl = document.getElementById('adminLeaveApprovalModal');
+
+        const showApprovalModal = () => {
+            if (modalEl && !options.keepOpen) {
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            }
+        };
+
+        if (notifModalEl && notifModalEl.classList.contains('show')) {
+            await new Promise((resolve) => {
+                let resolved = false;
+                const done = () => {
+                    if (resolved) return;
+                    resolved = true;
+                    resolve();
+                };
+                notifModalEl.addEventListener('hidden.bs.modal', done, { once: true });
+                bootstrap.Modal.getOrCreateInstance(notifModalEl).hide();
+                setTimeout(done, 250);
+            });
+            // Remove any stray backdrop before opening the approval modal
+            document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
+            document.body.classList.remove('modal-open');
+            document.body.style.removeProperty('padding-right');
+        }
+        showApprovalModal();
+
+        const tbody = document.getElementById('adminLeaveApprovalBody');
+        if (tbody) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading faculty leave &amp; substitution requests...</td></tr>';
+        }
+        await Promise.allSettled([
+            syncStaffDirectoryFromBackend(),
+            syncFacultyLeavesFromBackend(),
+            syncSubstitutionsFromBackend(),
+            syncCoverageRequestsFromBackend()
+        ]);
+        window.renderAdminLeaveApprovalList();
+    };
+
+    window.decidePendingCoveragePeriod = async function (coverageId, action) {
+        if (currentUserRole !== 'ADMIN') return;
+        const isApprove = String(action || '').toUpperCase() === 'APPROVE';
+        const remarks = document.getElementById('adminLeaveApprovalRemarksInput')?.value?.trim() || '';
+        const endpoint = isApprove
+            ? `/api/operations/coverage/${encodeURIComponent(coverageId)}/approve`
+            : `/api/operations/coverage/${encodeURIComponent(coverageId)}/reject`;
+
+        try {
+            const res = await apiFetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ remarks })
+            });
+            if (!res || !res.ok) {
+                const errText = res ? await res.text().catch(() => '') : '';
+                alert('Failed to process period coverage request: ' + (errText || 'Server error'));
+                return;
+            }
+            const data = await res.json().catch(() => ({}));
+            const cov = data?.coverage;
+            if (isApprove && cov?.sectionName && typeof notifyClassStudentsViaEmail === 'function') {
+                await notifyClassStudentsViaEmail('SUBSTITUTION', {
+                    sectionName: cov.sectionName,
+                    date: cov.date,
+                    day: cov.day,
+                    periodNumber: Number(cov.periodIndex) + 1,
+                    subject: cov.subjectName || 'Scheduled Class',
+                    venue: cov.venueName || '',
+                    originalFaculty: cov.absentStaff || '',
+                    substituteFaculty: cov.requestedBy || data?.substitution?.substituteFaculty || '',
+                    reason: cov.reason || 'Approved by Admin'
+                }).catch(() => {});
+            }
+            window._coverageHistoryCache = null;
+            await Promise.allSettled([
+                syncFacultyLeavesFromBackend(),
+                syncSubstitutionsFromBackend(),
+                syncCoverageRequestsFromBackend(),
+                fetchPeriodNotificationsFromAPI()
+            ]);
+            window.renderAdminLeaveApprovalList();
+            window.updateAdminPendingLeaveBadge();
+            window.updateAnnouncementTicker?.();
+            if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
+            if (typeof renderStaffLeaveList === 'function') renderStaffLeaveList();
+            if (typeof renderCoverageRequests === 'function') renderCoverageRequests();
+            if (typeof renderTodaysSubstitutions === 'function') renderTodaysSubstitutions();
+            if (typeof renderTimetableGrid === 'function') renderTimetableGrid();
+            if (document.getElementById('adminAbsentNotifModal')?.classList.contains('show')) {
+                await renderAdminLeaveNotifications();
+            }
+            if (document.getElementById('facultyLeaveSubFormModal')?.classList.contains('show')) {
+                window.renderFacultyLeaveSubForm?.();
+            }
+            if (document.getElementById('facultyCoverageHistoryModal')?.classList.contains('show')) {
+                window.renderCoverageHistory?.();
+            }
+            if (typeof showToast === 'function') {
+                const pLabel = cov?.periodIndex != null ? `Period ${Number(cov.periodIndex) + 1} (${cov.sectionName || ''})` : 'Period';
+                showToast(
+                    isApprove ? 'Period Coverage Approved' : 'Period Coverage Declined',
+                    isApprove
+                        ? `${pLabel} approved. Absent faculty's Leave Form, Notifications & Marquee Ticker updated.`
+                        : `${pLabel} coverage request declined and reopened.`,
+                    isApprove ? 'success' : 'warning'
+                );
+            }
+        } catch (err) {
+            console.error('Coverage period approval error:', err);
+            alert('Unable to update period coverage request: ' + (err.message || err));
+        }
+    };
+
+    window.decideFacultyLeaveGroup = async function (groupKey, action) {
+        if (currentUserRole !== 'ADMIN') return;
+        const group = window._adminApprovalGroupsByKey?.[groupKey];
+        if (!group) return;
+
+        const isApprove = String(action || '').toUpperCase() === 'APPROVE';
+        const remarks = document.getElementById('adminLeaveApprovalRemarksInput')?.value?.trim() || '';
+        const endpoint = isApprove ? '/api/faculty-leaves/approve' : '/api/faculty-leaves/reject';
+
+        try {
+            const res = await apiFetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    staffName: group.staffName,
+                    dates: [group.date],
+                    leaveIds: group.leaveIds,
+                    substitutionIds: group.substitutionIds,
+                    remarks
+                })
+            });
+            if (!res || !res.ok) {
+                const errText = res ? await res.text().catch(() => '') : '';
+                alert('Failed to update approval status: ' + (errText || 'Server error'));
+                return;
+            }
+            if (Array.isArray(group.coverageRequestIds) && group.coverageRequestIds.length > 0) {
+                const covEndpointAction = isApprove ? 'approve' : 'reject';
+                await Promise.allSettled(group.coverageRequestIds.map(covId =>
+                    apiFetch(`/api/operations/coverage/${encodeURIComponent(covId)}/${covEndpointAction}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ remarks })
+                    })
+                ));
+            }
+            const nextStatus = isApprove ? 'APPROVED' : 'REJECTED';
+            if (Array.isArray(facultyLeaves)) {
+                facultyLeaves.forEach(lv => {
+                    if (String(lv.date || '') === group.date && isMatchingFaculty(lv.staffName, { name: group.staffName, displayName: group.staffName })) {
+                        lv.approvalStatus = nextStatus;
+                        lv.approvalRemarks = remarks;
+                    }
+                });
+            }
+            if (typeof substitutions !== 'undefined') {
+                Object.values(substitutions).forEach(sub => {
+                    if (String(sub.date || '') === group.date && isMatchingFaculty(sub.originalFaculty, { name: group.staffName, displayName: group.staffName })) {
+                        sub.approvalStatus = nextStatus;
+                        sub.approvalRemarks = remarks;
+                    }
+                });
+            }
+            window._coverageHistoryCache = null;
+            await Promise.allSettled([
+                syncFacultyLeavesFromBackend(),
+                syncSubstitutionsFromBackend(),
+                syncCoverageRequestsFromBackend(),
+                fetchPeriodNotificationsFromAPI()
+            ]);
+            window.renderAdminLeaveApprovalList();
+            window.updateAdminPendingLeaveBadge();
+            window.updateAnnouncementTicker?.();
+            if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
+            if (typeof renderStaffLeaveList === 'function') renderStaffLeaveList();
+            if (typeof renderCoverageRequests === 'function') renderCoverageRequests();
+            if (typeof renderTodaysSubstitutions === 'function') renderTodaysSubstitutions();
+            if (typeof renderTimetableGrid === 'function') renderTimetableGrid();
+            if (document.getElementById('facultyLeaveSubFormModal')?.classList.contains('show')) {
+                window.renderFacultyLeaveSubForm?.();
+            }
+            if (document.getElementById('facultyCoverageHistoryModal')?.classList.contains('show')) {
+                window.renderCoverageHistory?.();
+            }
+            if (typeof showToast === 'function') {
+                showToast(
+                    isApprove ? 'Leave Approved' : 'Leave Declined',
+                    isApprove
+                        ? `${group.staffName} (${group.date}) approved. Faculty notified in ticker & notifications, and Leave Form download unlocked.`
+                        : `${group.staffName} (${group.date}) declined.`,
+                    isApprove ? 'success' : 'warning'
+                );
+            }
+        } catch (err) {
+            console.error('Approval update error:', err);
+            alert('Unable to update approval status: ' + (err.message || err));
+        }
     };
 })();
