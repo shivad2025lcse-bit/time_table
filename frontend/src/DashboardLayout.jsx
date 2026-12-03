@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import "./index.css";
 
-const EXPECTED_LEGACY_VER = "66";
+const EXPECTED_LEGACY_VER = "77";
 
 export default function DashboardLayout() {
     const location = useLocation();
@@ -419,7 +419,7 @@ export default function DashboardLayout() {
                         <nav className="d-flex flex-column gap-2 flex-shrink-0">
                             {isAdmin && (
                                 <>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageStudentsModal" onClick={() => window.innerWidth <= 992 && setIsSidebarOpen(false)}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageStudentsModal" onClick={() => { window.openManageStudentsModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-users fa-fw me-3" style={{ color: '#a855f7' }}></i> Add Students
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageAnnouncementsModal" onClick={() => { window.renderManageAnnouncementsList && window.renderManageAnnouncementsList(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
@@ -428,7 +428,7 @@ export default function DashboardLayout() {
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageClassAdvisorsModal" onClick={() => { window.renderManageClassAdvisors && window.renderManageClassAdvisors(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-user-tie fa-fw me-3 text-warning"></i> Manage Class Advisors
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageRosterModal" onClick={() => window.innerWidth <= 992 && setIsSidebarOpen(false)}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageRosterModal" onClick={() => { window.openManageStudentsModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-users-gear fa-fw me-3" style={{ color: 'var(--sece-indigo)' }}></i> Manage Roster
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminAbsentNotifModal" onClick={() => { window.renderAdminLeaveNotifications?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
@@ -436,6 +436,9 @@ export default function DashboardLayout() {
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewFacultyModal" onClick={() => window.innerWidth <= 992 && setIsSidebarOpen(false)}>
                                         <i className="fa-solid fa-address-card fa-fw me-3 text-info"></i> View Faculty Details
+                                    </button>
+                                    <button id="adminCoverageHistoryNavBtn" className="sidebar-nav-link" onClick={() => { window.openCoverageHistoryModal && window.openCoverageHistoryModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-clock-rotate-left fa-fw me-3 text-warning"></i> Coverage History
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminFacultyTimetableModal" onClick={() => { if (typeof window.openAdminFacultyTimetableModal === 'function') { window.openAdminFacultyTimetableModal(); } else { window.location.reload(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-calendar-week fa-fw me-3 text-primary"></i> View Faculty Timetable
@@ -471,6 +474,12 @@ export default function DashboardLayout() {
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#substitutionModal" onClick={() => { window.initSubstitutionModal && window.initSubstitutionModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-people-arrows fa-fw me-3 text-info"></i> Availability / Sub
+                                    </button>
+                                    <button id="facultyLeaveSubFormNavBtn" className="sidebar-nav-link" onClick={() => { window.openFacultyLeaveSubFormModal && window.openFacultyLeaveSubFormModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-file-contract fa-fw me-3 text-warning"></i> Leave / Sub Form
+                                    </button>
+                                    <button id="facultyCoverageHistoryNavBtn" className="sidebar-nav-link" onClick={() => { window.openCoverageHistoryModal && window.openCoverageHistoryModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-clock-rotate-left fa-fw me-3 text-info"></i> Coverage History
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#viewSectionsModal" onClick={() => { window.renderSectionsList && window.renderSectionsList(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-school fa-fw me-3 text-success"></i> Classes
@@ -873,6 +882,15 @@ export default function DashboardLayout() {
                                                                 </div>
                                                             </div>
                                                         </div>
+                                                        <div className="col-lg-4 col-md-6 col-sm-12">
+                                                            <div id="adminCoverageHistoryCard" className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} onClick={() => window.openCoverageHistoryModal && window.openCoverageHistoryModal()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(255,193,7,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                                <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
+                                                                    <i className="fa-solid fa-clock-rotate-left text-warning mb-3" style={{ fontSize: "2.5rem" }}></i>
+                                                                    <h5 className="text-light fw-bold mb-2">Coverage History</h5>
+                                                                    <p className="text-muted small mb-0">Total periods covered per faculty and substitution history.</p>
+                                                                </div>
+                                                            </div>
+                                                        </div>
                                                         {isAdmin && (
                                                             <div className="col-lg-4 col-md-6 col-sm-12">
                                                                 <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#viewCredentialsModal" onClick={() => window.renderCredentialsList && window.renderCredentialsList()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(0,255,150,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
@@ -1243,16 +1261,28 @@ export default function DashboardLayout() {
                                                         <form id="addStudentForm" onSubmit={(event) => window.handleAddStudent(event)} >
                                                             <div className="row g-2 mb-2">
                                                                 <div className="col-md-4">
-                                                                    <label className="form-label small">First Name <span className="text-danger">*</span></label>
-                                                                    <input type="text" id="rsFirstName" className="form-control form-control-sm bg-dark text-white" required />
+                                                                    <label className="form-label small">Name <span className="text-danger">*</span></label>
+                                                                    <input type="text" id="rsFirstName" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. Renius K" />
                                                                 </div>
                                                                 <div className="col-md-4">
-                                                                    <label className="form-label small">Last Name <span className="text-danger">*</span></label>
-                                                                    <input type="text" id="rsLastName" className="form-control form-control-sm bg-dark text-white" required />
+                                                                    <label className="form-label small">Roll Number <span className="text-danger">*</span></label>
+                                                                    <input type="text" id="rsLastName" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. 24CS001" />
                                                                 </div>
                                                                 <div className="col-md-4">
                                                                     <label className="form-label small">Register Number <span className="text-danger">*</span></label>
-                                                                    <input type="text" id="rsRegNo" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. 71812423001" />
+                                                                    <input
+                                                                        type="text"
+                                                                        id="rsRegNo"
+                                                                        inputMode="numeric"
+                                                                        minLength={12}
+                                                                        maxLength={12}
+                                                                        pattern="\d{12}"
+                                                                        title="Register Number must be a 12-digit integer number"
+                                                                        onInput={(e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 12); }}
+                                                                        className="form-control form-control-sm bg-dark text-white"
+                                                                        required
+                                                                        placeholder="e.g. 718124230001"
+                                                                    />
                                                                 </div>
                                                             </div>
                                                             <div className="row g-2 mb-2">
@@ -1326,7 +1356,8 @@ export default function DashboardLayout() {
                                                         <table className="table table-dark table-striped table-hover align-middle text-sm mb-0">
                                                             <thead>
                                                                 <tr>
-                                                                    <th>Roll No</th>
+                                                                    <th>Register Number</th>
+                                                                    <th>Roll Number</th>
                                                                     <th>Name</th>
                                                                     <th>Department & Sec</th>
                                                                     <th>Email</th>
@@ -1335,7 +1366,7 @@ export default function DashboardLayout() {
                                                                 </tr>
                                                             </thead>
                                                             <tbody id="enrolledStudentsRosterBody">
-                                                                <tr><td colSpan="6" className="text-center text-muted">Select filters to view students</td></tr>
+                                                                <tr><td colSpan="7" className="text-center text-muted">Select filters to view students</td></tr>
                                                             </tbody>
                                                         </table>
                                                     </div>
@@ -1481,10 +1512,10 @@ export default function DashboardLayout() {
                                                 </div>
                                             </div>
                                             <div className="modal-body">
-                                                <div className="alert alert-info py-2 small">Faculty can view all faculty email details here. You can edit only your own email details. Both Personal Email and College Mail ID are compulsory.</div>
+                                                <div className="alert alert-info py-2 small">Faculty can view all faculty college email details here. You can edit only your own college email details. College Mail ID is compulsory.</div>
                                                 <div className="table-responsive">
                                                     <table className="table table-dark table-striped table-hover align-middle small">
-                                                        <thead><tr><th>Faculty</th><th>Department</th><th>Username</th><th>Personal Email</th><th>College Mail ID</th><th>Action</th></tr></thead>
+                                                        <thead><tr><th>Faculty</th><th>Department</th><th>Username</th><th>College Mail ID</th><th>Action</th></tr></thead>
                                                         <tbody id="facultyDetailsBody"></tbody>
                                                     </table>
                                                 </div>
@@ -1495,7 +1526,8 @@ export default function DashboardLayout() {
                                                     <table className="table table-dark table-striped table-hover text-sm mb-0">
                                                         <thead>
                                                             <tr>
-                                                                <th>Roll No</th>
+                                                                <th>Register Number</th>
+                                                                <th>Roll Number</th>
                                                                 <th>Name</th>
                                                                 <th>Department & Sec</th>
                                                                 <th>Email</th>
@@ -1516,10 +1548,10 @@ export default function DashboardLayout() {
                                                 </div>
                                                 <div id="facultyEmailDirectoryPanel" className="mb-4 d-none">
                                                     <h6 id="facultyEmailDirectory" className="text-info fw-bold border-bottom border-secondary pb-2">Faculty Email Directory — Faculty & Admin Only</h6>
-                                                    <p className="small text-muted mb-2">Both Personal Email and College Mail ID are compulsory for every faculty member. Students cannot access this directory.</p>
+                                                    <p className="small text-muted mb-2">College Mail ID is compulsory for every faculty member. Students cannot access this directory.</p>
                                                     <div className="table-responsive" style={{ maxHeight: "240px", overflowY: "auto" }}>
                                                         <table className="table table-dark table-striped table-hover text-sm mb-0">
-                                                            <thead><tr><th>Faculty</th><th>Department</th><th>Username</th><th>Personal Email</th><th>College Mail ID</th><th>Action</th></tr></thead>
+                                                            <thead><tr><th>Faculty</th><th>Department</th><th>Username</th><th>College Mail ID</th><th>Action</th></tr></thead>
                                                             <tbody id="facultyEmailDirectoryBody"></tbody>
                                                         </table>
                                                     </div>
@@ -1849,7 +1881,7 @@ export default function DashboardLayout() {
 
 
                                 <div className="modal fade" id="substitutionModal" tabIndex="-1">
-                                    <div className="modal-dialog modal-lg modal-dialog-centered">
+                                    <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
                                         <div className="modal-content bg-dark text-white border-secondary">
                                             <div className="modal-header border-secondary">
                                                 <h5 className="modal-title text-warning fw-bold"><i className="fa-solid fa-people-arrows me-2"></i> Staff Availability &amp; Period Substitution</h5>
@@ -1911,7 +1943,22 @@ export default function DashboardLayout() {
                                                                 <input type="text" id="subOriginalFaculty" className="form-control form-control-sm bg-dark text-white border-secondary" readOnly />
                                                             </div>
                                                             <div className="mb-2">
-                                                                <label className="form-label small">Substitute Faculty (only staff marked Available are listed)</label>
+                                                                <label className="form-label small">Substitute Selection Choice</label>
+                                                                <div className="row g-2">
+                                                                    <div className="col-md-7">
+                                                                        <select id="subFacultyFilterMode" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.populateSubstituteFacultyOptions?.()}>
+                                                                            <option value="SAME_SUBJECT">1. Same Subject Handling Faculty</option>
+                                                                            <option value="CLASS_FACULTY">2. Class Handling Faculty (by Student Class TT)</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    <div className="col-md-5 d-none" id="subClassFilterWrap">
+                                                                        <select id="subClassFacultySectionSelect" className="form-select form-select-sm bg-dark text-info border-secondary" onChange={() => window.populateSubstituteFacultyOptions?.()}>
+                                                                        </select>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                            <div className="mb-2">
+                                                                <label className="form-label small">Substitute Faculty (<span id="subFacultyFilterHint">Same subject handling faculty</span>)</label>
                                                                 <select id="subSubstituteFaculty" className="form-select form-select-sm bg-dark text-white border-secondary" required>
 
                                                                 </select>
@@ -1946,6 +1993,13 @@ export default function DashboardLayout() {
                                                         <ul className="list-group list-group-flush rounded bg-dark" id="todaysSubstitutionsList">
 
                                                         </ul>
+                                                        {isFaculty && (
+                                                            <div className="mt-3 d-flex justify-content-end">
+                                                                <button type="button" id="openSubFormFromModalBtn" className="btn btn-sm btn-outline-warning fw-semibold" onClick={() => window.openFacultyLeaveSubFormModal?.()}>
+                                                                    <i className="fa-solid fa-file-pdf me-1"></i> Generate Leave / Sub Form (PDF / Image)
+                                                                </button>
+                                                            </div>
+                                                        )}
                                                     </div>
 
 
@@ -1956,13 +2010,62 @@ export default function DashboardLayout() {
                                                                 <option value="">-- Select your name --</option>
 
                                                             </select>
-                                                            <div className="form-text text-muted">{isFaculty ? 'Locked to your account — you can submit leave and arrange substitutions for your own periods only. Affected class students are notified automatically.' : 'Remembered for next time you log in.'}</div>
+                                                            <div className="form-text text-muted">{isFaculty ? 'Locked to your account — submit single-day, earlier, or long leave and optionally arrange substitutions for your own periods.' : 'Remembered for next time you log in.'}</div>
+                                                        </div>
+                                                        <div className="row g-2 mb-2 align-items-end">
+                                                            <div className="col-md-4">
+                                                                <label className="form-label small mb-1">Leave From Date</label>
+                                                                <input type="date" id="leaveFromDateInput" className="form-control form-control-sm bg-dark text-white border-secondary" onChange={() => window.onLeaveDateRangeChange?.('from')} />
+                                                            </div>
+                                                            <div className="col-md-4">
+                                                                <label className="form-label small mb-1">Leave To Date <span className="text-muted">(same date for 1 day, or later for long leave)</span></label>
+                                                                <input type="date" id="leaveToDateInput" className="form-control form-control-sm bg-dark text-white border-secondary" onChange={() => window.onLeaveDateRangeChange?.('to')} />
+                                                            </div>
+                                                            <div className="col-md-4 d-flex gap-2 align-items-center flex-wrap">
+                                                                <button type="button" className="btn btn-sm btn-outline-info" onClick={() => window.setLeavePlannerToday?.()}>
+                                                                    <i className="fa-solid fa-calendar-day me-1"></i> Today
+                                                                </button>
+                                                                <span id="leaveDateRangeSummaryBadge" className="badge bg-secondary">1 Day</span>
+                                                            </div>
                                                         </div>
                                                         <div className="mb-3">
-                                                            <label className="form-label small">Reason (optional)</label>
-                                                            <input type="text" id="leaveReasonInput" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Medical leave, personal work" />
+                                                            <label className="form-label small">Reason <span className="text-muted">(recommended — shown on Leave Form)</span></label>
+                                                            <input type="text" id="leaveReasonInput" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Medical leave, personal work, FDP / seminar" />
                                                             <div id="leaveActionBtnGroup" className="mt-2 d-flex gap-2 flex-wrap align-items-center"></div>
                                                         </div>
+
+                                                        {isFaculty && (
+                                                            <div className="card bg-black bg-opacity-25 border-secondary mb-3" id="leavePeriodsPlannerCard">
+                                                                <div className="card-header border-secondary py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                                                    <span className="fw-bold text-info small">
+                                                                        <i className="fa-solid fa-calendar-week me-1"></i> Scheduled Periods for Selected Leave Date(s)
+                                                                    </span>
+                                                                    <small className="text-muted">Optionally pick a substitute faculty per period, or leave blank to generate a Leave Form alone.</small>
+                                                                </div>
+                                                                <div className="card-body p-2">
+                                                                    <div id="leavePeriodsPlannerContainer" className="small text-muted">
+                                                                        Select a date above to view your scheduled periods.
+                                                                    </div>
+                                                                    <div className="mt-2 d-flex gap-2 flex-wrap justify-content-end">
+                                                                        <button type="button" id="saveLeaveOnlyAndFormBtn" className="btn btn-sm btn-outline-warning fw-semibold" onClick={() => window.submitPlannedFacultyLeave?.(false)}>
+                                                                            <i className="fa-solid fa-file-lines me-1"></i> Save Leave Alone &amp; Generate Form
+                                                                        </button>
+                                                                        <button type="button" id="saveLeaveWithSubsAndFormBtn" className="btn btn-sm btn-warning fw-bold text-dark" onClick={() => window.submitPlannedFacultyLeave?.(true)}>
+                                                                            <i className="fa-solid fa-check-double me-1"></i> Save Leave &amp; Substitutions &amp; Generate Form
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        )}
+
+                                                        {isFaculty && (
+                                                            <div className="mb-3" id="myScheduledLeavesSection">
+                                                                <h6 className="fw-bold text-info small mb-2"><i className="fa-solid fa-calendar-check me-1"></i> My Saved Leave Dates</h6>
+                                                                <ul className="list-group list-group-flush rounded bg-dark" id="myUpcomingLeavesList">
+
+                                                                </ul>
+                                                            </div>
+                                                        )}
 
                                                         <hr className="border-secondary" />
                                                         <h6 className="fw-bold text-success mb-2"><i className="fa-solid fa-bell me-1"></i> Today's Leave &amp; Coverage Activity</h6>
@@ -1970,6 +2073,13 @@ export default function DashboardLayout() {
                                                         <ul className="list-group list-group-flush rounded bg-dark" id="coverageRequestsList">
 
                                                         </ul>
+                                                        {isFaculty && (
+                                                            <div className="mt-3 d-flex justify-content-end">
+                                                                <button type="button" id="openSubFormFromLeaveTabBtn" className="btn btn-sm btn-outline-warning fw-semibold" onClick={() => window.openFacultyLeaveSubFormModal?.()}>
+                                                                    <i className="fa-solid fa-file-pdf me-1"></i> Generate Leave / Sub Form (PDF / Image)
+                                                                </button>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </div>
                                             </div>
@@ -1977,11 +2087,168 @@ export default function DashboardLayout() {
                                     </div>
                                 </div>
 
+                                {isFaculty && (
+                                    <div className="modal fade" id="facultyLeaveSubFormModal" tabIndex="-1">
+                                        <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+                                            <div className="modal-content bg-dark text-white border-secondary">
+                                                <div className="modal-header border-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                    <div>
+                                                        <h5 className="modal-title text-warning fw-bold mb-0">
+                                                            <i className="fa-solid fa-file-contract me-2"></i> Faculty Leave &amp; Substitution Form
+                                                        </h5>
+                                                        <small id="facultyLeaveSubFormAutoBadge" className="text-info d-none">Auto-generated from latest faculty leave &amp; substitutions</small>
+                                                    </div>
+                                                    <div className="d-flex flex-wrap align-items-center gap-2">
+                                                        <select id="facultySubFormScope" className="form-select form-select-sm bg-dark text-white border-secondary" style={{ width: 'auto' }} onChange={() => window.renderFacultyLeaveSubForm?.()}>
+                                                            <option value="DATE">Selected Date</option>
+                                                            <option value="RANGE">Date Range (Long Leave)</option>
+                                                            <option value="ALL">All Recorded</option>
+                                                        </select>
+                                                        <input type="date" id="facultySubFormDate" className="form-control form-control-sm bg-dark text-white border-secondary" style={{ width: 'auto' }} title="From Date" onChange={() => { const sc = document.getElementById('facultySubFormScope'); const toEl = document.getElementById('facultySubFormToDate'); if (sc && sc.value === 'ALL') sc.value = 'DATE'; if (toEl && (!toEl.value || toEl.value < document.getElementById('facultySubFormDate').value)) toEl.value = document.getElementById('facultySubFormDate').value; window.renderFacultyLeaveSubForm?.(); }} />
+                                                        <span className="small text-muted">to</span>
+                                                        <input type="date" id="facultySubFormToDate" className="form-control form-control-sm bg-dark text-white border-secondary" style={{ width: 'auto' }} title="To Date (Long Leave)" onChange={() => { const sc = document.getElementById('facultySubFormScope'); const fromEl = document.getElementById('facultySubFormDate'); const toEl = document.getElementById('facultySubFormToDate'); if (sc && fromEl && toEl && toEl.value && toEl.value !== fromEl.value) sc.value = 'RANGE'; window.renderFacultyLeaveSubForm?.(); }} />
+                                                        <button type="button" className="btn btn-sm btn-outline-light" onClick={() => window.openFacultyLeaveSubFormModal?.({ keepOpen: true })} title="Refresh Form">
+                                                            <i className="fa-solid fa-rotate"></i>
+                                                        </button>
+                                                        <button type="button" id="downloadSubFormPngBtn" className="btn btn-sm btn-info fw-semibold" onClick={() => window.downloadFacultySubFormPNG?.()}>
+                                                            <i className="fa-solid fa-file-image me-1"></i> Download Image
+                                                        </button>
+                                                        <button type="button" id="downloadSubFormPdfBtn" className="btn btn-sm btn-danger fw-semibold" onClick={() => window.downloadFacultySubFormPDF?.()}>
+                                                            <i className="fa-solid fa-file-pdf me-1"></i> Download PDF
+                                                        </button>
+                                                        <button type="button" id="printSubFormBtn" className="btn btn-sm btn-outline-warning" onClick={() => window.printFacultySubForm?.()}>
+                                                            <i className="fa-solid fa-print me-1"></i> Print
+                                                        </button>
+                                                        <button type="button" className="btn-close btn-close-white ms-1" data-bs-dismiss="modal"></button>
+                                                    </div>
+                                                </div>
+                                                <div className="modal-body bg-secondary bg-opacity-25 p-3">
+                                                    <div id="facultyLeaveSubFormContainer" className="d-flex justify-content-center">
+                                                        <div className="text-center text-muted py-5">Loading Leave / Substitution Form...</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {!isStudent && (
+                                    <div className="modal fade" id="facultyCoverageHistoryModal" tabIndex="-1">
+                                        <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+                                            <div className="modal-content bg-dark text-white border-secondary">
+                                                <div className="modal-header border-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                    <div>
+                                                        <h5 id="covHistModalTitle" className="modal-title text-info fw-bold mb-0">
+                                                            <i className="fa-solid fa-clock-rotate-left me-2 text-warning"></i>
+                                                            {isAdmin ? 'All Faculty Substitution & Coverage History' : 'My Substitution & Coverage History'}
+                                                        </h5>
+                                                        <small id="covHistModalSubtitle" className="text-muted">
+                                                            {isAdmin ? 'Select any faculty to view total periods covered and detailed substitution history.' : 'Your total covered periods and substitution history details.'}
+                                                        </small>
+                                                    </div>
+                                                    <div className="d-flex flex-wrap align-items-center gap-2">
+                                                        <button type="button" id="covHistDownloadExcelBtn" className="btn btn-sm btn-outline-success" onClick={() => window.downloadCoverageHistoryExcel?.()}>
+                                                            <i className="fa-solid fa-file-excel me-1"></i> Export Excel
+                                                        </button>
+                                                        <button type="button" className="btn btn-sm btn-outline-light" onClick={() => window.openCoverageHistoryModal?.({ keepOpen: true })} title="Refresh History">
+                                                            <i className="fa-solid fa-rotate"></i>
+                                                        </button>
+                                                        <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                                                    </div>
+                                                </div>
+                                                <div className="modal-body">
+                                                    <div className="row g-2 mb-3 align-items-end">
+                                                        {isAdmin && (
+                                                            <div className="col-md-3">
+                                                                <label className="form-label small text-muted mb-1">Select Faculty</label>
+                                                                <select id="covHistFacultyFilter" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()}>
+                                                                    <option value="ALL">All Faculty</option>
+                                                                </select>
+                                                            </div>
+                                                        )}
+                                                        <div className={isAdmin ? 'col-md-3' : 'col-md-4'}>
+                                                            <label className="form-label small text-muted mb-1">Filter Type</label>
+                                                            <select id="covHistRoleFilter" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()}>
+                                                                <option value="ALL">All Substitution Activity</option>
+                                                                <option value="COVERED_BY">{isAdmin ? 'Periods Covered By Faculty' : 'Periods Covered By Me'}</option>
+                                                                <option value="COVERED_FOR">{isAdmin ? 'Periods Substituted (Absent)' : 'My Periods Covered By Others'}</option>
+                                                            </select>
+                                                        </div>
+                                                        <div className={isAdmin ? 'col-md-3' : 'col-md-4'}>
+                                                            <label className="form-label small text-muted mb-1">Date (blank = All Dates)</label>
+                                                            <div className="input-group input-group-sm">
+                                                                <input type="date" id="covHistDateFilter" className="form-control bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()} />
+                                                                <button type="button" className="btn btn-outline-secondary" onClick={() => { const el = document.getElementById('covHistDateFilter'); if (el) el.value = ''; window.renderCoverageHistory?.(); }}>All</button>
+                                                            </div>
+                                                        </div>
+                                                        <div className={isAdmin ? 'col-md-3' : 'col-md-4'}>
+                                                            <label className="form-label small text-muted mb-1">Search</label>
+                                                            <input type="text" id="covHistSearchInput" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="Name, section, venue, subject..." onInput={() => window.renderCoverageHistory?.()} />
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="mb-4">
+                                                        <h6 className="fw-bold text-warning mb-2"><i className="fa-solid fa-chart-simple me-1"></i> Total Periods Covered by Faculty</h6>
+                                                        <div className="table-responsive" style={{ maxHeight: '220px', overflowY: 'auto' }}>
+                                                            <table id="coverageHistorySummaryTable" className="table table-dark table-striped table-hover table-sm align-middle small mb-0">
+                                                                <thead className="table-secondary sticky-top">
+                                                                    <tr>
+                                                                        <th>Faculty ID</th>
+                                                                        <th>Faculty Name</th>
+                                                                        <th>Designation</th>
+                                                                        <th>Department</th>
+                                                                        <th className="text-center">Total Periods Covered</th>
+                                                                        <th className="text-center">Periods Substituted (Absent)</th>
+                                                                        <th className="text-center">Total Records</th>
+                                                                        {isAdmin && <th className="text-center">Action</th>}
+                                                                    </tr>
+                                                                </thead>
+                                                                <tbody id="coverageHistorySummaryBody">
+                                                                    <tr><td colSpan={isAdmin ? 8 : 7} className="text-center text-muted py-3">Loading summary...</td></tr>
+                                                                </tbody>
+                                                            </table>
+                                                        </div>
+                                                    </div>
+
+                                                    <div>
+                                                        <div className="d-flex justify-content-between align-items-center mb-2">
+                                                            <h6 className="fw-bold text-info mb-0"><i className="fa-solid fa-list-check me-1"></i> Detailed Substitution &amp; Coverage History</h6>
+                                                            <span id="covHistDetailCountBadge" className="badge bg-info text-dark">0 records</span>
+                                                        </div>
+                                                        <div className="table-responsive" style={{ maxHeight: '320px', overflowY: 'auto' }}>
+                                                            <table id="coverageHistoryDetailTable" className="table table-dark table-striped table-hover table-sm align-middle small mb-0">
+                                                                <thead className="table-secondary sticky-top">
+                                                                    <tr>
+                                                                        <th>Date</th>
+                                                                        <th>Period &amp; Timings</th>
+                                                                        <th>Class / Section</th>
+                                                                        <th>Venue</th>
+                                                                        <th>Subject</th>
+                                                                        <th>Absent / Assigning Faculty</th>
+                                                                        <th>Handled By (Substitute)</th>
+                                                                        <th>Reason / Role</th>
+                                                                    </tr>
+                                                                </thead>
+                                                                <tbody id="coverageHistoryDetailBody">
+                                                                    <tr><td colSpan="8" className="text-center text-muted py-3">Loading substitution history...</td></tr>
+                                                                </tbody>
+                                                            </table>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div className="modal-footer border-secondary">
+                                                    <button type="button" className="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
                                 <div className="modal fade" id="adminAbsentNotifModal" tabIndex="-1">
                                     <div className="modal-dialog modal-dialog-centered">
                                         <div className="modal-content bg-dark text-white border-secondary">
                                             <div className="modal-header border-secondary">
-                                                <h5 className="modal-title text-info fw-bold"><i className="fa-solid fa-bell me-2"></i> Faculty on Leave Today</h5>
+                                                <h5 className="modal-title text-info fw-bold"><i className="fa-solid fa-bell me-2"></i> Faculty Leave &amp; Substitution Alerts</h5>
                                                 <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                                             </div>
                                             <div className="modal-body">
@@ -2036,7 +2303,7 @@ export default function DashboardLayout() {
 
                                                 <div className="table-responsive">
                                                     <table className="table table-dark table-striped table-hover align-middle small">
-                                                        <thead><tr><th>Roll No</th><th>Name</th><th>Class / Section</th><th>Personal Email</th><th>College Mail ID</th><th>Mobile</th><th>Parent Mobile 1</th><th>Parent Mobile 2</th><th>Username</th><th>Password</th><th>Action</th></tr></thead>
+                                                        <thead><tr><th>Register Number</th><th>Roll Number</th><th>Name</th><th>Class / Section</th><th>Personal Email</th><th>College Mail ID</th><th>Mobile</th><th>Parent Mobile 1</th><th>Parent Mobile 2</th><th>Username</th><th>Password</th><th>Action</th></tr></thead>
                                                         <tbody id="studentDetailsOnlyBody"></tbody>
                                                     </table>
                                                 </div>
@@ -2058,20 +2325,32 @@ export default function DashboardLayout() {
                                             </div>
                                             <div className="modal-body">
                                                 <div id="editStudentAlert" className="alert d-none small py-2"></div>
-                                                <form id="editStudentForm" onSubmit={(e) => { e.preventDefault(); try { window.submitEditStudentForm(e); } catch (err) { alert("Error submitting form: " + err.message); } }}>
+                                                <form id="editStudentForm" noValidate onSubmit={(e) => { e.preventDefault(); try { window.submitEditStudentForm(e); } catch (err) { alert("Error submitting form: " + err.message); } }}>
                                                     <input type="hidden" id="esId" />
                                                     <div className="row g-2 mb-2">
                                                         <div className="col-md-4">
-                                                            <label className="form-label small">First Name <span className="text-danger">*</span></label>
-                                                            <input type="text" id="esFirstName" className="form-control form-control-sm bg-dark text-white" required />
+                                                            <label className="form-label small">Name <span className="text-danger">*</span></label>
+                                                            <input type="text" id="esFirstName" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. Renius K" />
                                                         </div>
                                                         <div className="col-md-4">
-                                                            <label className="form-label small">Last Name <span className="text-danger">*</span></label>
-                                                            <input type="text" id="esLastName" className="form-control form-control-sm bg-dark text-white" required />
+                                                            <label className="form-label small">Roll Number <span className="text-danger">*</span></label>
+                                                            <input type="text" id="esLastName" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. 24CS001" />
                                                         </div>
                                                         <div className="col-md-4">
                                                             <label className="form-label small">Register No <span className="text-danger">*</span></label>
-                                                            <input type="text" id="esRegNo" className="form-control form-control-sm bg-dark text-white" required />
+                                                            <input
+                                                                type="text"
+                                                                id="esRegNo"
+                                                                inputMode="numeric"
+                                                                minLength={12}
+                                                                maxLength={12}
+                                                                pattern="\d{12}"
+                                                                title="Register Number must be a 12-digit integer number"
+                                                                onInput={(e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 12); }}
+                                                                placeholder="e.g. 718124230001"
+                                                                className="form-control form-control-sm bg-dark text-white"
+                                                                required
+                                                            />
                                                         </div>
                                                     </div>
                                                     <div className="row g-2 mb-2">
@@ -2165,16 +2444,28 @@ export default function DashboardLayout() {
                                                 <form id="manageStudentsForm" onSubmit={(e) => { e.preventDefault(); try { window.submitManageStudentForm(e); } catch (err) { alert("Error submitting form: " + err.message); } }}>
                                                     <div className="row g-2 mb-2">
                                                         <div className="col-md-4">
-                                                            <label className="form-label small">First Name <span className="text-danger">*</span></label>
-                                                            <input type="text" id="msFirstName" className="form-control form-control-sm bg-dark text-white" required />
+                                                            <label className="form-label small">Name <span className="text-danger">*</span></label>
+                                                            <input type="text" id="msFirstName" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. Renius K" />
                                                         </div>
                                                         <div className="col-md-4">
-                                                            <label className="form-label small">Last Name <span className="text-danger">*</span></label>
-                                                            <input type="text" id="msLastName" className="form-control form-control-sm bg-dark text-white" required />
+                                                            <label className="form-label small">Roll Number <span className="text-danger">*</span></label>
+                                                            <input type="text" id="msLastName" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. 24CS001" />
                                                         </div>
                                                         <div className="col-md-4">
                                                             <label className="form-label small">Register Number <span className="text-danger">*</span></label>
-                                                            <input type="text" id="msRegNo" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. 71812423001" />
+                                                            <input
+                                                                type="text"
+                                                                id="msRegNo"
+                                                                inputMode="numeric"
+                                                                minLength={12}
+                                                                maxLength={12}
+                                                                pattern="\d{12}"
+                                                                title="Register Number must be a 12-digit integer number"
+                                                                onInput={(e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 12); }}
+                                                                className="form-control form-control-sm bg-dark text-white"
+                                                                required
+                                                                placeholder="e.g. 718124230001"
+                                                            />
                                                         </div>
                                                     </div>
                                                     <div className="row g-2 mb-2">
@@ -2240,6 +2531,7 @@ export default function DashboardLayout() {
                                                             <tr>
                                                                 <th>#</th>
                                                                 <th>Register Number</th>
+                                                                <th>Roll Number</th>
                                                                 <th>Name</th>
                                                                 <th>Personal Email</th>
                                                                 <th>College Email</th>
@@ -2251,11 +2543,11 @@ export default function DashboardLayout() {
                                                                 <th>Section</th>
                                                                 <th>Sem</th>
                                                                 <th>Resident</th>
-                                                                <th className="text-center">Action</th>
+                                                                <th className="text-center" style={{ position: 'sticky', right: 0, zIndex: 3, backgroundColor: '#41464b' }}>Action</th>
                                                             </tr>
                                                         </thead>
                                                         <tbody id="manageStudentsList">
-                                                            <tr><td colSpan="14" className="text-center text-muted">No students added yet.</td></tr>
+                                                            <tr><td colSpan="15" className="text-center text-muted">No students added yet.</td></tr>
                                                         </tbody>
                                                     </table>
                                                 </div>
@@ -2267,36 +2559,51 @@ export default function DashboardLayout() {
                                     </div>
                                 </div>
 
-                                {/* Manage Class Advisors Modal */}
+                                {/* Manage Class Advisors & Tutors Modal */}
                                 <div className="modal fade" id="manageClassAdvisorsModal" tabIndex="-1">
-                                    <div className="modal-dialog modal-lg modal-dialog-centered">
+                                    <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
                                         <div className="modal-content bg-dark text-white border-secondary">
                                             <div className="modal-header border-secondary">
-                                                <h5 className="modal-title text-warning fw-bold"><i className="fa-solid fa-user-tie me-2"></i> Manage Class Advisors</h5>
+                                                <h5 className="modal-title text-warning fw-bold"><i className="fa-solid fa-user-tie me-2"></i> Manage Class Advisors &amp; Tutors</h5>
                                                 <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                                             </div>
                                             <div className="modal-body">
-                                                <form id="assignClassAdvisorForm" onSubmit={(e) => { e.preventDefault(); window.assignClassAdvisor(); }} className="row g-3 mb-4">
-                                                    <div className="col-md-5">
-                                                        <label className="form-label small">Select Faculty</label>
-                                                        <select id="advisorSelectFaculty" className="form-select form-select-sm bg-dark text-white border-secondary" required></select>
+                                                <div id="manageAdvisorAlert" className="alert d-none small py-2 mb-3"></div>
+                                                <form id="assignClassAdvisorForm" onSubmit={(e) => { e.preventDefault(); window.assignClassAdvisor(); }} className="row g-2 mb-4 align-items-end">
+                                                    <div className="col-md-3">
+                                                        <label className="form-label small">Select Class / Section <span className="text-danger">*</span></label>
+                                                        <select id="advisorSelectClass" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.onClassMentorSelectChange?.('class')} required></select>
                                                     </div>
-                                                    <div className="col-md-5">
-                                                        <label className="form-label small">Select Class / Section</label>
-                                                        <select id="advisorSelectClass" className="form-select form-select-sm bg-dark text-white border-secondary" required></select>
+                                                    <div className="col-md-3">
+                                                        <label className="form-label small">Class Advisor (1 Only) <span className="text-danger">*</span></label>
+                                                        <select id="advisorSelectFaculty" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.onClassMentorSelectChange?.('advisor')} required></select>
+                                                    </div>
+                                                    <div className="col-md-2">
+                                                        <label className="form-label small">Tutor 1 (Optional)</label>
+                                                        <select id="advisorSelectTutor1" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.onClassMentorSelectChange?.('tutor1')}></select>
+                                                    </div>
+                                                    <div className="col-md-2">
+                                                        <label className="form-label small">Tutor 2 (Optional)</label>
+                                                        <select id="advisorSelectTutor2" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.onClassMentorSelectChange?.('tutor2')}></select>
                                                     </div>
                                                     <div className="col-md-2 d-flex align-items-end">
-                                                        <button type="submit" className="btn btn-sm btn-success w-100">Assign</button>
+                                                        <button type="submit" id="assignClassAdvisorBtn" className="btn btn-sm btn-success w-100 fw-semibold">Assign</button>
                                                     </div>
                                                 </form>
+                                                <div className="small text-muted mb-3">
+                                                    <i className="fa-solid fa-circle-info me-1 text-info"></i>
+                                                    Each class has <strong>1 Class Advisor</strong> and up to <strong>2 Tutors</strong> selected from the Faculty list. The same faculty member cannot be both Class Advisor and Tutor.
+                                                </div>
                                                 <hr className="border-secondary" />
-                                                <h6 className="text-info mb-3">Current Class Advisors</h6>
+                                                <h6 className="text-info mb-3">Current Class Advisors &amp; Tutors</h6>
                                                 <div className="table-responsive">
-                                                    <table className="table table-dark table-striped table-hover text-sm">
+                                                    <table className="table table-dark table-striped table-hover align-middle text-sm">
                                                         <thead>
                                                             <tr>
-                                                                <th>Faculty Name</th>
                                                                 <th>Assigned Class</th>
+                                                                <th>Class Advisor (1)</th>
+                                                                <th>Tutor 1</th>
+                                                                <th>Tutor 2</th>
                                                                 <th className="text-center">Action</th>
                                                             </tr>
                                                         </thead>
@@ -2323,9 +2630,9 @@ export default function DashboardLayout() {
                                                             <tr>
                                                                 <th>Faculty ID</th>
                                                                 <th>Name</th>
+                                                                <th>Designation</th>
                                                                 <th>Department</th>
                                                                 <th>Subject Handling</th>
-                                                                <th>Personal Email</th>
                                                                 <th>College Email</th>
                                                                 <th>Mobile 1</th>
                                                                 <th>Mobile 2</th>
@@ -2353,33 +2660,25 @@ export default function DashboardLayout() {
                                             <div className="modal-body">
                                                 <input type="hidden" id="editFacultyId" />
                                                 <div className="row g-3">
-                                                    <div className="col-md-6">
-                                                        <label className="form-label small">Faculty ID</label>
+                                                    <div className="col-md-4">
+                                                        <label className="form-label small">Name <span className="text-danger">*</span></label>
+                                                        <input id="editFacultyFirstName" className="form-control bg-dark text-white border-secondary" placeholder="e.g. Dr. Arunprakash P" />
+                                                    </div>
+                                                    <div className="col-md-4">
+                                                        <label className="form-label small">Designation</label>
+                                                        <input id="editFacultyDesignation" list="facultyDesignationOptions" className="form-control bg-dark text-white border-secondary" placeholder="e.g. Assistant Professor" />
+                                                    </div>
+                                                    <div className="col-md-4">
+                                                        <label className="form-label small">Faculty ID <span className="text-danger">*</span></label>
                                                         <input id="editFacultyEmpId" className="form-control bg-dark text-white border-secondary" placeholder="Faculty ID" />
                                                     </div>
                                                     <div className="col-md-6">
-                                                        <label className="form-label small">First Name</label>
-                                                        <input id="editFacultyFirstName" className="form-control bg-dark text-white border-secondary" placeholder="First Name" />
-                                                    </div>
-                                                    <div className="col-md-6">
-                                                        <label className="form-label small">Last Name</label>
-                                                        <input id="editFacultyLastName" className="form-control bg-dark text-white border-secondary" placeholder="Last Name" />
+                                                        <label className="form-label small">College Email <span className="text-danger">*</span></label>
+                                                        <input id="editFacultyCollegeEmail" type="email" className="form-control bg-dark text-white border-secondary" placeholder="College Email" />
                                                     </div>
                                                     <div className="col-md-6">
                                                         <label className="form-label small">Department</label>
                                                         <input id="editFacultyDept" className="form-control bg-dark text-white border-secondary" placeholder="Department" />
-                                                    </div>
-                                                    <div className="col-md-6">
-                                                        <label className="form-label small">Subject Handling</label>
-                                                        <input id="editFacultySubject" className="form-control bg-dark text-white border-secondary" placeholder="Subject Handling" />
-                                                    </div>
-                                                    <div className="col-md-6">
-                                                        <label className="form-label small">Personal Email</label>
-                                                        <input id="editFacultyPersonalEmail" type="email" className="form-control bg-dark text-white border-secondary" placeholder="Personal Email" />
-                                                    </div>
-                                                    <div className="col-md-6">
-                                                        <label className="form-label small">College Email</label>
-                                                        <input id="editFacultyCollegeEmail" type="email" className="form-control bg-dark text-white border-secondary" placeholder="College Email" />
                                                     </div>
                                                     <div className="col-md-6">
                                                         <label className="form-label small">Mobile 1</label>
@@ -2388,6 +2687,10 @@ export default function DashboardLayout() {
                                                     <div className="col-md-6">
                                                         <label className="form-label small">Mobile 2</label>
                                                         <input id="editFacultyPhone2" className="form-control bg-dark text-white border-secondary" placeholder="Mobile 2" />
+                                                    </div>
+                                                    <div className="col-12">
+                                                        <label className="form-label small">Subject Handling</label>
+                                                        <input id="editFacultySubject" className="form-control bg-dark text-white border-secondary" placeholder="Subject Handling" />
                                                     </div>
                                                 </div>
                                             </div>
@@ -2422,24 +2725,36 @@ export default function DashboardLayout() {
                                                 <p className="small text-muted mb-3">Add new faculty members. A backend User account will be automatically provisioned for them.</p>
                                                 <div id="manageFacultyAlert" className="alert d-none small py-2"></div>
                                                 <form id="manageFacultyForm" onSubmit={(e) => { e.preventDefault(); window.submitAddFacultyForm(e); }}>
+                                                    <datalist id="facultyDesignationOptions">
+                                                        <option value="Professor" />
+                                                        <option value="Associate Professor" />
+                                                        <option value="Assistant Professor" />
+                                                        <option value="HoD" />
+                                                        <option value="Lecturer" />
+                                                        <option value="Lab Instructor" />
+                                                    </datalist>
                                                     <div className="row g-2 mb-2">
-                                                        <div className="col-md-6">
-                                                            <label className="form-label small">First Name <span className="text-danger">*</span></label>
-                                                            <input type="text" id="mfFirstName" className="form-control form-control-sm bg-dark text-white" required />
+                                                        <div className="col-md-4">
+                                                            <label className="form-label small">Name <span className="text-danger">*</span></label>
+                                                            <input type="text" id="mfFirstName" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. Dr. Arunprakash P" />
                                                         </div>
-                                                        <div className="col-md-6">
-                                                            <label className="form-label small">Last Name <span className="text-danger">*</span></label>
-                                                            <input type="text" id="mfLastName" className="form-control form-control-sm bg-dark text-white" required />
+                                                        <div className="col-md-4">
+                                                            <label className="form-label small">Designation <span className="text-danger">*</span></label>
+                                                            <input type="text" id="mfDesignation" list="facultyDesignationOptions" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. Assistant Professor" />
+                                                        </div>
+                                                        <div className="col-md-4">
+                                                            <label className="form-label small">Faculty ID <span className="text-danger">*</span></label>
+                                                            <input type="text" id="mfLastName" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. fpa012345" />
                                                         </div>
                                                     </div>
                                                     <div className="row g-2 mb-2">
                                                         <div className="col-md-6">
-                                                            <label className="form-label small">Personal Email <span className="text-danger">*</span></label>
-                                                            <input type="email" id="mfPersonalEmail" className="form-control form-control-sm bg-dark text-white" required />
-                                                        </div>
-                                                        <div className="col-md-6">
                                                             <label className="form-label small">College Email <span className="text-danger">*</span></label>
                                                             <input type="email" id="mfCollegeEmail" className="form-control form-control-sm bg-dark text-white" required />
+                                                        </div>
+                                                        <div className="col-md-6">
+                                                            <label className="form-label small">Department <span className="text-danger">*</span></label>
+                                                            <input type="text" id="mfDept" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. CSE" />
                                                         </div>
                                                     </div>
                                                     <div className="row g-2 mb-2">
@@ -2453,11 +2768,7 @@ export default function DashboardLayout() {
                                                         </div>
                                                     </div>
                                                     <div className="row g-2 mb-3">
-                                                        <div className="col-md-6">
-                                                            <label className="form-label small">Department <span className="text-danger">*</span></label>
-                                                            <input type="text" id="mfDept" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. CSE" />
-                                                        </div>
-                                                        <div className="col-md-6">
+                                                        <div className="col-12">
                                                             <label className="form-label small">Subject Handling <span className="text-danger">*</span></label>
                                                             <input type="text" id="mfSubjectHandling" className="form-control form-control-sm bg-dark text-white" required placeholder="e.g. Software Engineering" />
                                                         </div>
@@ -2697,7 +3008,7 @@ export default function DashboardLayout() {
                                                             <tr>
                                                                 <th><i className="fa-solid fa-id-card me-1 text-info"></i>Faculty Profile</th>
                                                                 <th><i className="fa-solid fa-building-columns me-1 text-warning"></i>Department & Subject</th>
-                                                                <th><i className="fa-solid fa-envelope me-1 text-primary"></i>Email Addresses</th>
+                                                                <th><i className="fa-solid fa-envelope me-1 text-primary"></i>College Email</th>
                                                                 <th><i className="fa-solid fa-phone me-1 text-success"></i>Contact Numbers</th>
                                                                 <th><i className="fa-solid fa-gear me-1 text-secondary"></i>Action</th>
                                                             </tr>

@@ -19,6 +19,24 @@ function escapeHtml(value) {
 }
 window.escapeHtml = escapeHtml;
 
+function _getStudentDisplayName(s) {
+    if (!s) return '-';
+    const f = String(s.firstName || '').trim();
+    const lRaw = String(s.lastName || '').trim();
+    const l = lRaw && lRaw !== '.' ? lRaw : '';
+    const combined = `${f}${l ? ' ' + l : ''}`.trim();
+    return combined || String(s.name || s.studentName || '').trim() || '-';
+}
+
+function _getFacultyDisplayName(t) {
+    if (!t) return '-';
+    const f = String(t.firstName || '').trim();
+    const lRaw = String(t.lastName || '').trim();
+    const l = lRaw && lRaw !== '.' ? lRaw : '';
+    const combined = `${f}${l ? ' ' + l : ''}`.trim();
+    return combined || String(t.displayName || t.name || '').trim() || '-';
+}
+
 function normalizeNamePart(name) {
     return String(name || '').toLowerCase().replace(/[^a-z]/g, '');
 }
@@ -836,15 +854,22 @@ function leaveStateKey(staffName) {
     return LEAVE_STATE_KEY_PREFIX + staffName.replace(/\s+/g, '_') + '_' + todayDateStr();
 }
 
-// Returns true if the given staff name is recorded as on leave today
-function isStaffOnLeaveToday(staffName) {
+// Returns true if the given staff name is recorded as on leave on a specific YYYY-MM-DD date
+function isStaffOnLeaveOnDate(staffName, dateStr) {
+    if (!staffName || !dateStr) return false;
     const staff = staffDirectory.find(item => isMatchingFaculty(item.name, { name: staffName, displayName: staffName }));
     const hasSharedLeave = facultyLeaves.some(leave =>
-        leave.date === todayDateStr() &&
+        String(leave.date || '') === String(dateStr) &&
         (isMatchingFaculty(leave.staffName, { name: staffName, displayName: staffName }) ||
             (staff?.id && String(leave.teacherId) === String(staff.id)))
     );
-    return hasSharedLeave || localStorage.getItem(leaveStateKey(staffName)) === 'true';
+    if (hasSharedLeave) return true;
+    return dateStr === todayDateStr() && localStorage.getItem(leaveStateKey(staffName)) === 'true';
+}
+
+// Returns true if the given staff name is recorded as on leave today
+function isStaffOnLeaveToday(staffName) {
+    return isStaffOnLeaveOnDate(staffName, todayDateStr());
 }
 
 // Staff availability directory + today's period substitutions + leave/coverage requests
@@ -860,15 +885,16 @@ const CLASS_ADVISOR_ASSIGNMENTS = { 'adkeerj012345': 'II CSE C' };
 let substitutions = loadSubstitutions();
 let coverageRequests = loadCoverageRequests();
 let facultyLeaves = loadFacultyLeaves();
+let leavePlannerSectionEntries = {};
 
 function loadStaffDirectory() {
     try {
         const saved = localStorage.getItem(STAFF_STORAGE_KEY);
         const data = saved ? JSON.parse(saved) : JSON.parse(JSON.stringify(DEFAULT_STAFF_DIRECTORY));
-        return data.map(staff => ({ ...staff, personalEmail: staff.personalEmail || '', collegeEmail: staff.collegeEmail || '' }));
+        return data.map(staff => ({ ...staff, collegeEmail: staff.collegeEmail || '' }));
     } catch (error) {
         console.error('Unable to load staff directory:', error);
-        return JSON.parse(JSON.stringify(DEFAULT_STAFF_DIRECTORY)).map(staff => ({ ...staff, personalEmail: '', collegeEmail: '' }));
+        return JSON.parse(JSON.stringify(DEFAULT_STAFF_DIRECTORY)).map(staff => ({ ...staff, collegeEmail: '' }));
     }
 }
 
@@ -935,9 +961,10 @@ async function syncStaffDirectoryFromBackend() {
             userUsername: teacher.user?.username || '',
             name,
             displayName,
+            designation: teacher.designation || '',
+            subjectHandling: teacher.subjectHandling || '',
             dept: teacher.department?.code || teacher.department?.name || '',
             status: 'Available',
-            personalEmail: teacher.personalEmail || old?.personalEmail || '',
             collegeEmail: teacher.collegeEmail || old?.collegeEmail || '',
             classAdvisorFor: teacher.classAdvisorFor || old?.classAdvisorFor || ''
         };
@@ -956,9 +983,10 @@ async function syncFacultyProfileFromBackend() {
         userUsername: String(userInfo.username || localStorage.getItem('sece_logged_in_user') || '').toLowerCase(),
         name,
         displayName: teacher.displayName || name,
+        designation: teacher.designation || '',
+        subjectHandling: teacher.subjectHandling || '',
         dept: teacher.department?.code || teacher.department?.name || '',
         status: 'Available',
-        personalEmail: teacher.personalEmail || '',
         collegeEmail: teacher.collegeEmail || '',
         classAdvisorFor: teacher.classAdvisorFor || ''
     };
@@ -1019,6 +1047,7 @@ async function syncSubstitutionsFromBackend() {
         };
     });
     saveSubstitutions();
+    window.refreshCoverageHistoryIfOpen?.();
 }
 
 async function syncFacultyAssignedPeriodsFromBackend(faculty = resolveLoggedInFacultyRecord()) {
@@ -1030,8 +1059,36 @@ async function syncFacultyAssignedPeriodsFromBackend(faculty = resolveLoggedInFa
     window.currentFacultyTimetableEntries = rows;
 }
 
+async function syncLeavePlannerSectionTimetables() {
+    const entries = [
+        ...(Array.isArray(window.currentFacultyTimetableEntries) ? window.currentFacultyTimetableEntries : []),
+        ...(Array.isArray(window.currentTimetableEntries) ? window.currentTimetableEntries : [])
+    ];
+    const sections = new Map();
+    entries.forEach(entry => {
+        if (!entry.sectionId) return;
+        const semester = Number(entry.semester);
+        const key = `${entry.sectionId}:${Number.isInteger(semester) && semester > 0 ? semester : ''}`;
+        if (!sections.has(key)) sections.set(key, { sectionId: entry.sectionId, semester });
+    });
+
+    await Promise.all(Array.from(sections.entries()).map(async ([key, section]) => {
+        const semesterQuery = Number.isInteger(section.semester) && section.semester > 0
+            ? `?semester=${encodeURIComponent(section.semester)}`
+            : '';
+        const rows = await operationsApiRequest(
+            `/api/timetable/section/${encodeURIComponent(section.sectionId)}${semesterQuery}`
+        );
+        if (!Array.isArray(rows)) throw new Error(`Timetable response was invalid for section ${section.sectionId}.`);
+        leavePlannerSectionEntries[key] = rows;
+    }));
+}
+
 async function syncFacultyLeavesFromBackend() {
-    const rows = await operationsApiRequest(`/api/faculty-leaves?date=${encodeURIComponent(todayDateStr())}`);
+    const query = currentUserRole === 'STUDENT'
+        ? `?date=${encodeURIComponent(todayDateStr())}`
+        : '';
+    const rows = await operationsApiRequest(`/api/faculty-leaves${query}`);
     if (!Array.isArray(rows)) throw new Error('Faculty leave response was invalid.');
     facultyLeaves = rows;
     saveFacultyLeaves();
@@ -1525,6 +1582,13 @@ async function handleArrangeSubstitution(e) {
         ? ` Emailed ${mailRes.totalRecipients} verified student(s) in ${targetSection}.`
         : ` Website Period Notification posted for ${targetSection} students.`;
     showToast('Substitute Assigned!', `${substituteFaculty} will cover Period ${pIdx + 1} (${targetSection}) today in place of ${originalFaculty}.${mailNote}`);
+    window.refreshCoverageHistoryIfOpen?.();
+
+    if (currentUserRole === 'FACULTY' && typeof window.openFacultyLeaveSubFormModal === 'function') {
+        setTimeout(() => {
+            window.openFacultyLeaveSubFormModal({ autoGenerated: true, focusDate: subNotifDate });
+        }, 350);
+    }
 }
 
 function renderTodaysSubstitutions() {
@@ -1625,6 +1689,7 @@ async function cancelSubstitution(key) {
     renderTimetableGrid();
     renderTodaysSubstitutions();
     window.updateAnnouncementTicker?.();
+    window.refreshCoverageHistoryIfOpen?.();
     showToast('Substitution Cancelled', 'Reverted back to the original scheduled faculty for that period.');
 }
 
@@ -1645,10 +1710,10 @@ function saveCoverageRequests() {
     localStorage.setItem(COVERAGE_REQUESTS_KEY, JSON.stringify(coverageRequests));
 }
 
-// Scan every section's schedule for today and find every period this staff member teaches.
-// Checks both the backend-loaded timetable (window.currentTimetableEntries) and the local static timetableData.
-function findTodaysPeriodsForStaff(staffName) {
-    const todayName = getTodayDayName();
+// Scan every section's schedule for any weekday (Monday..Saturday) and find every period this staff member teaches.
+// Checks backend-loaded timetable (window.currentFacultyTimetableEntries / window.currentTimetableEntries), static timetableData, and saved personal timetable.
+function findPeriodsForStaffOnDay(staffName, dayName) {
+    if (!staffName || !dayName || String(dayName).toLowerCase() === 'sunday') return [];
     const results = [];
     const seen = new Set();
     const targetRec = staffDirectory.find(staff => isMatchingFaculty(staffName, staff))
@@ -1662,7 +1727,7 @@ function findTodaysPeriodsForStaff(staffName) {
         timetableEntries.forEach(entry => {
             const matchesTeacherId = targetRec.id && entry.teacherId && String(targetRec.id) === String(entry.teacherId);
             if (!matchesTeacherId && !isMatchingFaculty(entry.teacherName, targetRec)) return;
-            if (String(entry.day || '').toLowerCase() !== todayName.toLowerCase()) return;
+            if (String(entry.day || '').toLowerCase() !== String(dayName).toLowerCase()) return;
             const slotNumber = Number(entry.slotNumber);
             if (!Number.isInteger(slotNumber) || slotNumber < 1 || slotNumber > 7) return;
             const pIdx = slotNumber - 1;
@@ -1673,7 +1738,9 @@ function findTodaysPeriodsForStaff(staffName) {
             seen.add(key);
             results.push({
                 section,
-                day: todayName,
+                sectionId: entry.sectionId || '',
+                semester: entry.semester || '',
+                day: dayName,
                 pIdx,
                 subject: entry.subjectName || entry.subjectCode || '',
                 venue: entry.roomNumber || entry.labName || ''
@@ -1682,7 +1749,7 @@ function findTodaysPeriodsForStaff(staffName) {
     }
 
     Object.keys(timetableData).forEach(section => {
-        const dayData = timetableData[section] && timetableData[section][todayName];
+        const dayData = timetableData[section] && timetableData[section][dayName];
         if (!dayData) return;
         dayData.forEach((p, pIdx) => {
             if (!p || !p.faculty) return;
@@ -1690,7 +1757,7 @@ function findTodaysPeriodsForStaff(staffName) {
             const key = `${normalizeSectionCompare(section)}_${pIdx}`;
             if (seen.has(key)) return;
             seen.add(key);
-            results.push({ section, day: todayName, pIdx, subject: p.sub, venue: p.venue });
+            results.push({ section, day: dayName, pIdx, subject: p.sub, venue: p.venue });
         });
     });
 
@@ -1698,7 +1765,7 @@ function findTodaysPeriodsForStaff(staffName) {
     if (myRec && isMatchingFaculty(staffName, myRec)) {
         try {
             const saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}');
-            const dayCells = saved[todayName] || {};
+            const dayCells = saved[dayName] || {};
             const colToPIdx = { P1: 0, P2: 1, P3: 2, P4: 3, P5: 4, P6: 5, P7: 6 };
             Object.entries(colToPIdx).forEach(([colKey, pIdx]) => {
                 const raw = String(dayCells[colKey] || '').trim();
@@ -1717,7 +1784,18 @@ function findTodaysPeriodsForStaff(staffName) {
                     const key = `${normalizeSectionCompare(secName)}_${pIdx}`;
                     if (!seen.has(key)) {
                         seen.add(key);
-                        results.push({ section: secName, day: todayName, pIdx, subject: subj || 'Scheduled Period', venue: ven });
+                        const sectionEntry = timetableEntries.find(entry =>
+                            normalizeSectionCompare(entry.sectionName || entry.section) === normalizeSectionCompare(secName)
+                        );
+                        results.push({
+                            section: secName,
+                            sectionId: sectionEntry?.sectionId || '',
+                            semester: sectionEntry?.semester || '',
+                            day: dayName,
+                            pIdx,
+                            subject: subj || 'Scheduled Period',
+                            venue: ven
+                        });
                     }
                 }
             });
@@ -1725,6 +1803,11 @@ function findTodaysPeriodsForStaff(staffName) {
     }
 
     return results.sort((a, b) => a.pIdx - b.pIdx);
+}
+
+// Scan every section's schedule for today and find every period this staff member teaches.
+function findTodaysPeriodsForStaff(staffName) {
+    return findPeriodsForStaffOnDay(staffName, getTodayDayName());
 }
 
 function getMyStaffIdentity() {
@@ -2023,6 +2106,526 @@ function updateLeaveButtonState() {
     }
 }
 
+const LEAVE_PLANNER_TIMINGS = [
+    '08.40 - 09.40',
+    '09.40 - 10.40',
+    '11.00 - 12.00',
+    '12.00 - 01.00',
+    '01.40 - 02.30',
+    '02.30 - 03.20',
+    '03.20 - 04.10'
+];
+
+function _weekdayNameFromDateStr(dateStr) {
+    if (!dateStr) return '';
+    const d = new Date(`${dateStr}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return '';
+    return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()] || '';
+}
+
+function _enumerateLeaveDates(fromStr, toStr) {
+    if (!fromStr) return [];
+    const endStr = (toStr && toStr >= fromStr) ? toStr : fromStr;
+    const dates = [];
+    const cur = new Date(`${fromStr}T00:00:00`);
+    const end = new Date(`${endStr}T00:00:00`);
+    if (Number.isNaN(cur.getTime()) || Number.isNaN(end.getTime())) return [];
+    let guard = 0;
+    while (cur <= end && guard < 62) {
+        const iso = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
+        const isSunday = cur.getDay() === 0;
+        if (!isSunday || fromStr === endStr) {
+            dates.push(iso);
+        }
+        cur.setDate(cur.getDate() + 1);
+        guard++;
+    }
+    return dates;
+}
+
+function _findFacultyBusySlotNote(staffRec, dateStr, dayName, pIdx) {
+    if (!staffRec || !dayName || String(dayName).toLowerCase() === 'sunday') return '';
+    const slotNum = pIdx + 1;
+    const ttEntries = Array.isArray(window.currentTimetableEntries) ? window.currentTimetableEntries : [];
+    const busyEntry = ttEntries.find(e =>
+        Number(e.slotNumber) === slotNum &&
+        String(e.day || '').toLowerCase() === String(dayName).toLowerCase() &&
+        ((staffRec.id && e.teacherId && String(staffRec.id) === String(e.teacherId)) || isMatchingFaculty(e.teacherName, staffRec))
+    );
+    if (busyEntry) {
+        return `Class: ${busyEntry.sectionName || busyEntry.section || 'Scheduled'}`;
+    }
+    for (const sec of Object.keys(timetableData || {})) {
+        const slot = timetableData[sec]?.[dayName]?.[pIdx];
+        if (slot && slot.faculty && isMatchingFaculty(slot.faculty, staffRec)) {
+            return `Class: ${sec}`;
+        }
+    }
+    const existingSub = Object.values(substitutions || {}).find(s =>
+        s.date === dateStr && Number(s.pIdx) === Number(pIdx) && isMatchingFaculty(s.substituteFaculty, staffRec)
+    );
+    if (existingSub) {
+        return `Already Subbing: ${existingSub.section}`;
+    }
+    return '';
+}
+
+function _getLeavePlannerSubstituteOptionsHtml(dateStr, dayName, pIdx, selfRec, selectedName = '') {
+    const candidates = (Array.isArray(staffDirectory) ? staffDirectory : []).filter(s => {
+        if (selfRec && isMatchingFaculty(s.name, selfRec)) return false;
+        if (isStaffOnLeaveOnDate(s.name, dateStr)) return false;
+        return true;
+    }).map(s => {
+        const busyNote = _findFacultyBusySlotNote(s, dateStr, dayName, pIdx);
+        return { staff: s, busyNote };
+    }).sort((a, b) => {
+        if (Boolean(a.busyNote) !== Boolean(b.busyNote)) return a.busyNote ? 1 : -1;
+        return String(a.staff.name || '').localeCompare(String(b.staff.name || ''));
+    });
+
+    const opts = ['<option value="">-- No Substitution (Leave Only) --</option>'];
+    candidates.forEach(({ staff, busyNote }) => {
+        const isSel = selectedName && isMatchingFaculty(selectedName, staff);
+        const deptTag = staff.dept ? ` (${staff.dept})` : '';
+        const statusTag = busyNote ? ` [Busy: ${busyNote}]` : '';
+        opts.push(`<option value="${escapeHtml(staff.name)}" ${isSel ? 'selected' : ''}>${escapeHtml(staff.name + deptTag + statusTag)}</option>`);
+    });
+    return opts.join('');
+}
+
+window.setLeavePlannerToday = function () {
+    const today = todayDateStr();
+    const fromEl = document.getElementById('leaveFromDateInput');
+    const toEl = document.getElementById('leaveToDateInput');
+    if (fromEl) fromEl.value = today;
+    if (toEl) toEl.value = today;
+    window.onLeaveDateRangeChange?.('today');
+};
+
+window.onLeaveDateRangeChange = function (changedField) {
+    const fromEl = document.getElementById('leaveFromDateInput');
+    const toEl = document.getElementById('leaveToDateInput');
+    const badge = document.getElementById('leaveDateRangeSummaryBadge');
+    const today = todayDateStr();
+    if (!fromEl || !toEl) return;
+
+    if (!fromEl.value) fromEl.value = today;
+    if (!toEl.value || changedField === 'from' && toEl.value < fromEl.value) {
+        toEl.value = fromEl.value;
+    }
+    if (toEl.value < fromEl.value) {
+        toEl.value = fromEl.value;
+    }
+
+    const dates = _enumerateLeaveDates(fromEl.value, toEl.value);
+    if (badge) {
+        if (fromEl.value === toEl.value) {
+            const wd = _weekdayNameFromDateStr(fromEl.value);
+            badge.className = 'badge bg-info text-dark';
+            badge.innerText = `1 Day (${wd || 'Selected'})`;
+        } else {
+            badge.className = 'badge bg-warning text-dark';
+            badge.innerText = `Long Leave: ${dates.length} Working Day(s)`;
+        }
+    }
+    window.renderLeaveDatePeriodsPreview?.();
+};
+
+window.renderLeaveDatePeriodsPreview = function () {
+    const container = document.getElementById('leavePeriodsPlannerContainer');
+    if (!container) return;
+
+    const myRec = resolveLoggedInFacultyRecord();
+    if (!myRec || !myRec.name) {
+        container.innerHTML = '<div class="text-warning small">Faculty profile unavailable. Refresh or log in as Faculty.</div>';
+        return;
+    }
+
+    const fromEl = document.getElementById('leaveFromDateInput');
+    const toEl = document.getElementById('leaveToDateInput');
+    const fromStr = fromEl?.value || todayDateStr();
+    const toStr = (toEl?.value && toEl.value >= fromStr) ? toEl.value : fromStr;
+    if (fromEl && !fromEl.value) fromEl.value = fromStr;
+    if (toEl && !toEl.value) toEl.value = toStr;
+
+    const dates = _enumerateLeaveDates(fromStr, toStr);
+    if (dates.length === 0) {
+        container.innerHTML = '<div class="text-warning small">Select valid working dates (From Date to To Date).</div>';
+        return;
+    }
+
+    const rowsHtml = [];
+    let totalPeriods = 0;
+
+    dates.forEach(dateStr => {
+        const dayName = _weekdayNameFromDateStr(dateStr);
+        const periods = findPeriodsForStaffOnDay(myRec.name, dayName);
+        if (!periods.length) {
+            rowsHtml.push(`
+                <tr>
+                    <td class="text-nowrap"><strong>${escapeHtml(dateStr)}</strong><br><small class="text-muted">${escapeHtml(dayName)}</small></td>
+                    <td colspan="4" class="text-muted fst-italic">No classes scheduled on this date (Leave Only)</td>
+                </tr>
+            `);
+            return;
+        }
+        periods.forEach(p => {
+            totalPeriods++;
+            const subKey = substitutionKey(dateStr, p.section, dayName, p.pIdx);
+            const existingSub = substitutions[subKey];
+            const timing = LEAVE_PLANNER_TIMINGS[p.pIdx] || '-';
+            const optionsHtml = _getLeavePlannerSubstituteOptionsHtml(
+                dateStr,
+                dayName,
+                p.pIdx,
+                myRec,
+                existingSub?.substituteFaculty || ''
+            );
+            rowsHtml.push(`
+                <tr>
+                    <td class="text-nowrap"><strong>${escapeHtml(dateStr)}</strong><br><small class="text-info">${escapeHtml(dayName)}</small></td>
+                    <td class="text-nowrap"><strong>Period ${p.pIdx + 1}</strong><br><small class="text-muted">${escapeHtml(timing)}</small></td>
+                    <td><span class="badge bg-secondary">${escapeHtml(p.section)}</span>${p.venue ? `<br><small class="text-muted">${escapeHtml(p.venue)}</small>` : ''}</td>
+                    <td>${escapeHtml(p.subject || '-')}</td>
+                    <td style="min-width:210px;">
+                        <select class="form-select form-select-sm bg-dark text-white border-secondary leave-planner-sub-select"
+                                data-date="${escapeHtml(dateStr)}"
+                                data-day="${escapeHtml(dayName)}"
+                                data-section="${escapeHtml(p.section)}"
+                                data-pidx="${p.pIdx}"
+                                data-subject="${escapeHtml(p.subject || '')}"
+                                data-venue="${escapeHtml(p.venue || '')}">
+                            ${optionsHtml}
+                        </select>
+                        ${existingSub ? `<small class="text-success d-block mt-1"><i class="fa-solid fa-check-circle me-1"></i>Saved: ${escapeHtml(existingSub.substituteFaculty)}</small>` : ''}
+                    </td>
+                </tr>
+            `);
+        });
+    });
+
+    const summaryBar = `<div class="d-flex justify-content-between align-items-center mb-2 small text-info">
+        <span><i class="fa-solid fa-list-check me-1"></i>Showing <strong>${dates.length}</strong> date(s) &bull; <strong>${totalPeriods}</strong> scheduled period(s)</span>
+        <span class="text-muted">${totalPeriods > 0 ? 'Assign substitute faculty where needed, or leave blank for Leave Form alone' : 'No classes affected — generate Leave Form alone'}</span>
+    </div>`;
+
+    container.innerHTML = `${summaryBar}
+        <div class="table-responsive" style="max-height: 260px; overflow-y: auto;">
+            <table class="table table-dark table-striped table-sm align-middle mb-0">
+                <thead class="table-secondary sticky-top">
+                    <tr>
+                        <th>Date</th>
+                        <th>Period &amp; Time</th>
+                        <th>Class / Venue</th>
+                        <th>Subject</th>
+                        <th>Substitute Faculty (Optional)</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml.join('')}</tbody>
+            </table>
+        </div>`;
+};
+
+window.renderMyUpcomingLeavesList = function () {
+    const listEl = document.getElementById('myUpcomingLeavesList');
+    if (!listEl) return;
+    const myRec = resolveLoggedInFacultyRecord();
+    if (!myRec) {
+        listEl.innerHTML = '';
+        return;
+    }
+    const myLeaves = (Array.isArray(facultyLeaves) ? facultyLeaves : [])
+        .filter(lv =>
+            (myRec.id && String(lv.teacherId) === String(myRec.id)) ||
+            isMatchingFaculty(lv.staffName, myRec)
+        )
+        .slice()
+        .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+
+    if (myLeaves.length === 0) {
+        listEl.innerHTML = '<li class="list-group-item bg-dark text-muted small">No saved leave dates yet. Use the date picker above to apply for Today, Earlier, or Long Leave.</li>';
+        return;
+    }
+
+    const firstDate = myLeaves[0].date;
+    const lastDate = myLeaves[myLeaves.length - 1].date;
+    const rangeActionHtml = myLeaves.length > 1
+        ? `<li class="list-group-item bg-dark border-info d-flex justify-content-between align-items-center flex-wrap gap-2 small">
+                <span class="text-info"><i class="fa-solid fa-layer-group me-1"></i> Combined Leave Range: <strong>${escapeHtml(firstDate)}</strong> to <strong>${escapeHtml(lastDate)}</strong> (${myLeaves.length} day(s))</span>
+                <button type="button" class="btn btn-xs btn-outline-warning py-0 px-2" onclick="window.openFacultyLeaveSubFormModal({ focusDate: '${escapeHtml(firstDate)}', toDate: '${escapeHtml(lastDate)}', scope: 'RANGE' })">
+                    <i class="fa-solid fa-file-pdf me-1"></i> Full Range Form
+                </button>
+           </li>`
+        : '';
+
+    const itemsHtml = myLeaves.map(lv => {
+        const dayName = _weekdayNameFromDateStr(lv.date);
+        const daySubs = Object.values(substitutions || {}).filter(s =>
+            s.date === lv.date && isMatchingFaculty(s.originalFaculty, myRec)
+        );
+        const subBadge = daySubs.length > 0
+            ? `<span class="badge bg-success">${daySubs.length} Sub(s) Arranged</span>`
+            : '<span class="badge bg-secondary">Leave Only</span>';
+        return `<li class="list-group-item bg-dark text-white small d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <div>
+                <strong>${escapeHtml(lv.date)}</strong> <span class="text-info">(${escapeHtml(dayName)})</span>
+                ${lv.reason ? ` &mdash; <span class="text-warning">${escapeHtml(lv.reason)}</span>` : ''}
+                <div class="mt-1">${subBadge}</div>
+            </div>
+            <div class="d-flex gap-1">
+                <button type="button" class="btn btn-xs btn-outline-warning py-0 px-2" onclick="window.openFacultyLeaveSubFormModal({ focusDate: '${escapeHtml(lv.date)}', toDate: '${escapeHtml(lv.date)}', scope: 'DATE' })">
+                    <i class="fa-solid fa-file-lines me-1"></i> Form
+                </button>
+                <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2" onclick="window.cancelPlannedLeaveDate('${escapeHtml(String(lv.id || ''))}', '${escapeHtml(lv.date)}')">
+                    Cancel
+                </button>
+            </div>
+        </li>`;
+    }).join('');
+
+    listEl.innerHTML = rangeActionHtml + itemsHtml;
+};
+
+window.cancelPlannedLeaveDate = async function (leaveId, dateStr) {
+    if (!canManageSubstitutions()) return;
+    const myRec = resolveLoggedInFacultyRecord();
+    if (dateStr === todayDateStr() && myRec?.name) {
+        await cancelStaffLeave(myRec.name);
+        window.renderMyUpcomingLeavesList?.();
+        window.renderLeaveDatePeriodsPreview?.();
+        return;
+    }
+    try {
+        if (leaveId) {
+            await operationsApiRequest(`/api/faculty-leaves/${encodeURIComponent(leaveId)}`, { method: 'DELETE' });
+        }
+        facultyLeaves = facultyLeaves.filter(lv => String(lv.id) !== String(leaveId) && lv.date !== dateStr);
+        saveFacultyLeaves();
+
+        for (const key of Object.keys(coverageRequests)) {
+            const req = coverageRequests[key];
+            if (req.date === dateStr && req.status === 'OPEN' && myRec && isMatchingFaculty(req.absentStaff, myRec)) {
+                if (req.id) {
+                    await operationsApiRequest(`/api/operations/coverage/${req.id}`, { method: 'DELETE' }).catch(() => {});
+                }
+                delete coverageRequests[key];
+            }
+        }
+        saveCoverageRequests();
+        window._coverageHistoryCache = null;
+        window.renderMyUpcomingLeavesList?.();
+        window.renderLeaveDatePeriodsPreview?.();
+        window.updateLeaveButtonState?.();
+        showToast('Leave Cancelled', `Cancelled planned leave for ${dateStr}.`);
+    } catch (error) {
+        showToast('Cancel Failed', error.message || 'Could not cancel this leave date.');
+    }
+};
+
+window.submitPlannedFacultyLeave = async function (withSubstitutions = true) {
+    if (!canManageSubstitutions()) {
+        alert('Only Faculty and Admin can apply for leave.');
+        return;
+    }
+    const myRec = currentUserRole === 'FACULTY'
+        ? resolveLoggedInFacultyRecord()
+        : staffDirectory.find(s => s.name === (document.getElementById('myStaffIdentitySelect')?.value || ''));
+    if (!myRec?.name) {
+        alert('Could not resolve your faculty profile.');
+        return;
+    }
+
+    const fromEl = document.getElementById('leaveFromDateInput');
+    const toEl = document.getElementById('leaveToDateInput');
+    const reasonEl = document.getElementById('leaveReasonInput');
+    const fromDate = fromEl?.value || todayDateStr();
+    const toDate = (toEl?.value && toEl.value >= fromDate) ? toEl.value : fromDate;
+    const reason = (reasonEl?.value || '').trim() || 'On Leave';
+
+    const targetDates = _enumerateLeaveDates(fromDate, toDate);
+    if (targetDates.length === 0) {
+        alert('Please select valid working dates for leave.');
+        return;
+    }
+
+    try {
+        await syncStaffDirectoryFromBackend();
+        const staff = staffDirectory.find(item =>
+            (myRec.id && String(item.id) === String(myRec.id)) ||
+            isMatchingFaculty(item.name, myRec)
+        );
+        if (!staff?.id) {
+            throw new Error('Could not find this faculty member in the server directory.');
+        }
+        await syncFacultyAssignedPeriodsFromBackend(staff);
+
+        const batchRes = await operationsApiRequest('/api/faculty-leaves/batch', {
+            method: 'POST',
+            body: JSON.stringify({
+                teacherId: staff.id,
+                fromDate,
+                toDate,
+                reason,
+                includeSundays: fromDate === toDate
+            })
+        });
+
+        const savedLeaves = Array.isArray(batchRes?.leaves) ? batchRes.leaves : [];
+        const savedDateSet = new Set(savedLeaves.map(lv => String(lv.date || '')));
+        facultyLeaves = facultyLeaves.filter(item =>
+            !(String(item.teacherId) === String(staff.id) && savedDateSet.has(String(item.date || '')))
+        ).concat(savedLeaves);
+        saveFacultyLeaves();
+
+        if (savedDateSet.has(todayDateStr())) {
+            staff.status = 'Unavailable';
+            saveStaffDirectory();
+            const dayKey = 'sece_staff_availability_' + todayDateStr();
+            const daily = JSON.parse(localStorage.getItem(dayKey) || '{}');
+            daily[staff.name] = false;
+            localStorage.setItem(dayKey, JSON.stringify(daily));
+            localStorage.setItem(leaveStateKey(staff.name), 'true');
+        }
+
+        const subSelects = Array.from(document.querySelectorAll('#leavePeriodsPlannerContainer .leave-planner-sub-select'));
+        const chosenRows = withSubstitutions
+            ? subSelects.filter(sel => sel.value && sel.value.trim() !== '')
+            : [];
+
+        const savedSubs = [];
+        for (const sel of chosenRows) {
+            const subDate = sel.dataset.date || '';
+            const dayName = sel.dataset.day || _weekdayNameFromDateStr(subDate);
+            const section = sel.dataset.section || '';
+            const pIdx = Number.parseInt(sel.dataset.pidx, 10);
+            const subject = sel.dataset.subject || '';
+            const venue = sel.dataset.venue || '';
+            const substituteFaculty = sel.value.trim();
+            if (!subDate || !section || !Number.isInteger(pIdx) || !substituteFaculty) continue;
+
+            const subKey = substitutionKey(subDate, section, dayName, pIdx);
+            const substitution = {
+                id: substitutions[subKey]?.id || undefined,
+                date: subDate,
+                section,
+                day: dayName,
+                pIdx,
+                originalFaculty: staff.name,
+                substituteFaculty,
+                reason,
+                assignedBy: localStorage.getItem('sece_logged_in_user') || currentUserRole,
+                assignedAt: new Date().toISOString()
+            };
+            const savedSub = await saveSubstitutionToBackend(substitution);
+            substitutions[subKey] = { ...substitution, id: savedSub.id };
+            savedSubs.push(substitutions[subKey]);
+
+            const existingCov = coverageRequests[subKey] || {
+                date: subDate,
+                section,
+                day: dayName,
+                pIdx,
+                subject,
+                venue,
+                absentStaff: staff.name,
+                createdAt: new Date().toISOString()
+            };
+            existingCov.status = 'ACCEPTED';
+            existingCov.requestedBy = substituteFaculty;
+            existingCov.reason = reason;
+            existingCov.decidedAt = new Date().toISOString();
+            const savedCov = await saveCoverageRequestToBackend(existingCov);
+            coverageRequests[subKey] = { ...existingCov, id: savedCov.id };
+
+            await savePeriodNotificationToAPI({
+                date: subDate,
+                day: dayName,
+                period: pIdx + 1,
+                section,
+                originalFaculty: staff.name,
+                staff: substituteFaculty,
+                subject: subject || 'Substitution arranged',
+                reason,
+                source: 'substitution'
+            }).catch(() => {});
+
+            await notifyClassStudentsViaEmail('SUBSTITUTION', {
+                sectionName: section,
+                date: subDate,
+                day: dayName,
+                periodNumber: pIdx + 1,
+                subject: subject || 'Scheduled Class',
+                venue,
+                originalFaculty: staff.name,
+                substituteFaculty,
+                reason
+            }).catch(() => {});
+        }
+
+        // For any scheduled period without a chosen substitute on the leave date(s), mark OPEN coverage request + student notice
+        for (const dateStr of savedDateSet) {
+            const dayName = _weekdayNameFromDateStr(dateStr);
+            const periods = findPeriodsForStaffOnDay(staff.name, dayName);
+            for (const p of periods) {
+                const key = substitutionKey(dateStr, p.section, dayName, p.pIdx);
+                if (substitutions[key]) continue;
+                const req = coverageRequests[key] || {
+                    date: dateStr,
+                    section: p.section,
+                    day: dayName,
+                    pIdx: p.pIdx,
+                    subject: p.subject,
+                    venue: p.venue,
+                    absentStaff: staff.name,
+                    status: 'OPEN',
+                    requestedBy: null,
+                    createdAt: new Date().toISOString()
+                };
+                req.reason = reason;
+                const savedReq = await saveCoverageRequestToBackend(req);
+                coverageRequests[key] = { ...req, id: savedReq.id };
+            }
+        }
+
+        saveSubstitutions();
+        saveCoverageRequests();
+        window._coverageHistoryCache = null;
+
+        renderStaffAvailability();
+        populateSubstituteFacultyOptions();
+        renderCoverageRequests();
+        renderTodaysSubstitutions();
+        renderTimetableGrid();
+        updateLeaveButtonState();
+        window.renderMyUpcomingLeavesList?.();
+        window.renderLeaveDatePeriodsPreview?.();
+        window.updateAnnouncementTicker?.();
+        window.refreshCoverageHistoryIfOpen?.();
+
+        const rangeText = fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`;
+        showToast(
+            savedSubs.length > 0 ? 'Leave & Substitutions Saved' : 'Leave Form Saved',
+            savedSubs.length > 0
+                ? `Saved ${savedLeaves.length} leave day(s) (${rangeText}) and ${savedSubs.length} substitution(s). Opening form & updating Coverage History.`
+                : `Saved ${savedLeaves.length} leave day(s) (${rangeText}) with reason "${reason}". Generating Leave Form.`
+        );
+
+        if (currentUserRole === 'FACULTY' && typeof window.openFacultyLeaveSubFormModal === 'function') {
+            setTimeout(() => {
+                window.openFacultyLeaveSubFormModal({
+                    autoGenerated: true,
+                    focusDate: fromDate,
+                    toDate,
+                    scope: fromDate === toDate ? 'DATE' : 'RANGE'
+                });
+            }, 250);
+        }
+    } catch (error) {
+        console.error('Unable to submit planned leave:', error);
+        showToast('Leave Submission Failed', error.message || 'Could not save planned leave.');
+    }
+};
+
 async function requestToCover(key) {
     if (!canManageSubstitutions()) {
         alert('Only Faculty and Admin can request to cover a period.');
@@ -2143,6 +2746,13 @@ async function respondToCoverageRequest(key, accept) {
         renderTodaysSubstitutions();
         renderAdminLeaveNotifications();
         window.updateAnnouncementTicker?.();
+        window.refreshCoverageHistoryIfOpen?.();
+
+        if (accept && currentUserRole === 'FACULTY' && typeof window.openFacultyLeaveSubFormModal === 'function') {
+            setTimeout(() => {
+                window.openFacultyLeaveSubFormModal({ autoGenerated: true, focusDate: req.date });
+            }, 350);
+        }
     }
 
     function renderCoverageRequests() {
@@ -2282,6 +2892,14 @@ async function initSubstitutionModal() {
     renderTodaysSubstitutions();
     renderCoverageRequests();
     updateLeaveButtonState();
+
+    const today = todayDateStr();
+    const fromEl = document.getElementById('leaveFromDateInput');
+    const toEl = document.getElementById('leaveToDateInput');
+    if (fromEl && !fromEl.value) fromEl.value = today;
+    if (toEl && !toEl.value) toEl.value = fromEl?.value || today;
+    window.onLeaveDateRangeChange?.('init');
+    window.renderMyUpcomingLeavesList?.();
 
     if (loadErrors.length) {
         showToast('Some Availability Data Did Not Load', loadErrors.join(' | '));
@@ -3590,12 +4208,12 @@ async function initSubstitutionModal() {
             const thead = table ? table.querySelector('thead tr') : null;
             if (thead) {
                 thead.innerHTML = isStudent
-                    ? '<th>Roll No</th><th>Name</th><th>Department & Sec</th><th>Mobile</th><th>Parent Mobile 1</th><th>Parent Mobile 2</th>'
-                    : currentUserRole === 'ADMIN' ? '<th>Roll No</th><th>Name</th><th>Department & Sec</th><th>Username</th><th>Password</th><th>Personal Email</th><th>College Mail ID</th><th>Phone</th><th>Parent 1</th><th>Parent 2</th><th class="text-center">Action</th>' : '<th>Roll No</th><th>Name</th><th>Department & Sec</th><th>Username</th><th>Personal Email</th><th>College Mail ID</th><th>Phone</th><th>Parent 1</th><th>Parent 2</th><th class="text-center">Action</th>';
+                    ? '<th>Register Number</th><th>Roll Number</th><th>Name</th><th>Department & Sec</th><th>Mobile</th><th>Parent Mobile 1</th><th>Parent Mobile 2</th>'
+                    : currentUserRole === 'ADMIN' ? '<th>Register Number</th><th>Roll Number</th><th>Name</th><th>Department & Sec</th><th>Username</th><th>Password</th><th>Personal Email</th><th>College Mail ID</th><th>Phone</th><th>Parent 1</th><th>Parent 2</th><th class="text-center">Action</th>' : '<th>Register Number</th><th>Roll Number</th><th>Name</th><th>Department & Sec</th><th>Username</th><th>Personal Email</th><th>College Mail ID</th><th>Phone</th><th>Parent 1</th><th>Parent 2</th><th class="text-center">Action</th>';
             }
 
             if (visibleStudents.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="${isStudent ? 6 : (currentUserRole === 'ADMIN' ? 11 : 10)}" class="text-center text-muted py-3">${isStudent ? 'Your enrolled student profile was not found.' : 'No students saved yet. Use "Add New Student" above to enroll one.'
+                tbody.innerHTML = `<tr><td colspan="${isStudent ? 7 : (currentUserRole === 'ADMIN' ? 12 : 11)}" class="text-center text-muted py-3">${isStudent ? 'Your enrolled student profile was not found.' : 'No students saved yet. Use "Add New Student" above to enroll one.'
                     }</td></tr>`;
             }
 
@@ -3604,26 +4222,28 @@ async function initSubstitutionModal() {
                 const tr = document.createElement('tr');
                 if (isStudent) {
                     tr.innerHTML = `
-                <td><strong class="text-info">${s.roll || '-'}</strong></td>
-                <td>${s.name || '-'}</td>
-                <td>${s.sec || '-'}</td>
+                <td><strong class="text-info">${escapeHtml(s.registerNumber || s.roll || '-')}</strong></td>
+                <td>${escapeHtml(s.rollNumber || '-')}</td>
+                <td>${escapeHtml(_getStudentDisplayName(s))}</td>
+                <td>${escapeHtml(s.sec || '-')}</td>
                 <td>${maskStudentPhone(s.phone)}</td>
                 <td>${maskStudentPhone(s.parentPhone1)}</td>
                 <td>${maskStudentPhone(s.parentPhone2)}</td>`;
                 } else {
                     const actualIdx = studentsRoster.indexOf(s);
                     tr.innerHTML = `
-                <td><strong class="text-info">${s.roll || '-'}</strong></td>
-                <td>${s.name || '-'}</td>
-                <td>${s.sec || '-'}</td>
-                <td>${username || '-'}</td>
-                ${currentUserRole === 'ADMIN' ? `<td><code class="text-warning">${getStoredPassword(username) || getStudentPassword(s)}</code></td>` : ''}
-                <td>${s.email || '-'}</td>
-                <td>${s.collegeEmail || '-'}</td>
-                <td>${s.phone || '-'}</td>
-                <td>${s.parentPhone1 || '-'}</td>
-                <td>${s.parentPhone2 || '-'}</td>
-                <td>${canManage ? `<button class="btn btn-sm btn-outline-danger" onclick="removeStudent(${actualIdx})"><i class="fa-solid fa-trash"></i></button>` : '<span class="badge bg-secondary">View Only</span>'}</td>`;
+                <td><strong class="text-info">${escapeHtml(s.registerNumber || s.roll || '-')}</strong></td>
+                <td>${escapeHtml(s.rollNumber || '-')}</td>
+                <td>${escapeHtml(_getStudentDisplayName(s))}</td>
+                <td>${escapeHtml(s.sec || '-')}</td>
+                <td>${escapeHtml(username || '-')}</td>
+                ${currentUserRole === 'ADMIN' ? `<td><code class="text-warning">${escapeHtml(getStoredPassword(username) || getStudentPassword(s))}</code></td>` : ''}
+                <td>${escapeHtml(s.email || '-')}</td>
+                <td>${escapeHtml(s.collegeEmail || '-')}</td>
+                <td>${escapeHtml(s.phone || '-')}</td>
+                <td>${escapeHtml(s.parentPhone1 || '-')}</td>
+                <td>${escapeHtml(s.parentPhone2 || '-')}</td>
+                <td class="text-nowrap">${canManage ? `<button class="btn btn-sm btn-outline-warning me-1" onclick="window.editPersistentStudent(${s.id || `'${s.registerNumber || s.roll}'`})" title="Edit student"><i class="fa-solid fa-pen"></i></button><button class="btn btn-sm btn-outline-danger" onclick="removeStudent(${actualIdx})"><i class="fa-solid fa-trash"></i></button>` : '<span class="badge bg-secondary">View Only</span>'}</td>`;
                 }
                 tbody.appendChild(tr);
             });
@@ -3652,20 +4272,17 @@ async function initSubstitutionModal() {
                 alert('Faculty can update only their own email details.');
                 return;
             }
-            const personalEl = document.querySelector(`.faculty-personal-email[data-index="${index}"]`);
             const collegeEl = document.querySelector(`.faculty-college-email[data-index="${index}"]`);
-            const personalEmail = personalEl ? personalEl.value.trim().toLowerCase() : '';
             const collegeEmail = collegeEl ? collegeEl.value.trim().toLowerCase() : '';
             const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-            if (!emailRe.test(personalEmail) || !emailRe.test(collegeEmail)) {
-                alert('Both Personal Email and College Mail ID are compulsory and must be valid email addresses.');
+            if (!emailRe.test(collegeEmail)) {
+                alert('College Mail ID is compulsory and must be a valid email address.');
                 return;
             }
-            staff.personalEmail = personalEmail;
             staff.collegeEmail = collegeEmail;
             saveStaffDirectory();
             renderStudentsRoster();
-            showToast('Faculty Email Saved', `${staff.name} email details were saved successfully.`);
+            showToast('Faculty Email Saved', `${staff.name} college email was saved successfully.`);
         }
 
         function toggleAddStudentForm() {
@@ -3693,8 +4310,12 @@ async function initSubstitutionModal() {
             if (!ensureStudentManagementAccess()) return;
 
             const fName = document.getElementById('rsFirstName').value;
-            const lName = document.getElementById('rsLastName').value;
-            const regNo = document.getElementById('rsRegNo').value.trim();
+            const rollNoInput = document.getElementById('rsLastName').value;
+            const regNo = document.getElementById('rsRegNo').value.replace(/\D/g, '').slice(0, 12);
+            if (!/^\d{12}$/.test(regNo)) {
+                alert('Register Number must be a 12-digit integer number.');
+                return;
+            }
             const email = document.getElementById('rsEmail').value.trim().toLowerCase();
             const collegeEmail = document.getElementById('rsCollegeEmail').value.trim().toLowerCase();
             const phone = safetyNormalizePhone(document.getElementById('rsPhone').value);
@@ -3729,9 +4350,9 @@ async function initSubstitutionModal() {
                 return;
             }
 
-            const nameParts = fName.trim().split(/\s+/);
-            const firstName = nameParts[0] || fName;
-            const lastName = lName.trim() || nameParts.slice(1).join(' ') || firstName;
+            const firstName = fName.trim();
+            const lastName = '';
+            const rollNumber = rollNoInput.trim();
 
             const deptCourseMap = {
                 'CSE': 'BTECH-CSE',
@@ -3745,6 +4366,7 @@ async function initSubstitutionModal() {
 
             const payload = {
                 registerNumber: regNo,
+                rollNumber: rollNumber,
                 firstName: firstName,
                 lastName: lastName,
                 email: email || collegeEmail,
@@ -3767,7 +4389,7 @@ async function initSubstitutionModal() {
             }).then(async res => {
                 if (res.ok) {
                     const username = regNo;
-                    const newStudent = { roll: regNo, name: firstName + ' ' + lastName, sec: fullSectionName, email, collegeEmail, phone, parentPhone1, parentPhone2, residentType, hostelBlock, roomNumber, username, registerNumber: regNo };
+                    const newStudent = { roll: regNo, rollNumber: rollNumber, name: firstName, sec: fullSectionName, email, collegeEmail, phone, parentPhone1, parentPhone2, residentType, hostelBlock, roomNumber, username, registerNumber: regNo };
                     studentsRoster.push(newStudent);
                     saveStudents();
                     if (typeof loadRecentStudents === 'function') loadRecentStudents();
@@ -3775,7 +4397,7 @@ async function initSubstitutionModal() {
                     renderSectionsList();
                     document.getElementById('addStudentForm').reset();
                     toggleAddStudentForm();
-                    showToast('Student Enrolled & Saved!', `Added ${firstName} ${lastName}. Username: ${username}. Initial password: ${getStudentPassword(newStudent)}.`);
+                    showToast('Student Enrolled & Saved!', `Added ${firstName}. Username: ${username}. Initial password: ${getStudentPassword(newStudent)}.`);
                 } else {
                     const errText = await res.text().catch(() => res.status);
                     alert("Failed to add student: " + errText);
@@ -4252,7 +4874,7 @@ async function initSubstitutionModal() {
                         </div>
                         <div class="col-md-4">
                             <label class="form-label small mb-1">Register Number <span class="text-danger">*</span></label>
-                            <input type="text" id="caStdRoll" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. 71812423001" required />
+                            <input type="text" id="caStdRoll" inputmode="numeric" minlength="12" maxlength="12" pattern="\d{12}" title="Register Number must be a 12-digit integer number" oninput="this.value=this.value.replace(/\D/g,'').slice(0,12)" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. 718124230001" required />
                         </div>
                     </div>
                     <div class="row g-2 mb-2">
@@ -4422,7 +5044,11 @@ async function initSubstitutionModal() {
 
         window.handleClassAdvisorAddStudent = async function (e, prefilledSection) {
             e.preventDefault();
-            const roll = document.getElementById('caStdRoll').value.trim();
+            const roll = document.getElementById('caStdRoll').value.replace(/\D/g, '').slice(0, 12);
+            if (!/^\d{12}$/.test(roll)) {
+                alert('Register Number must be a 12-digit integer number.');
+                return;
+            }
             const firstName = document.getElementById('caStdFirstName').value.trim();
             const lastName = document.getElementById('caStdLastName').value.trim();
             const email = document.getElementById('caStdEmail').value.trim();
@@ -4509,7 +5135,7 @@ async function initSubstitutionModal() {
             const viewModal = new bootstrap.Modal(document.getElementById('studentDetailsOnlyModal'));
             viewModal.show();
 
-            body.innerHTML = '<tr><td colspan="11" class="text-center text-muted">Loading student details...</td></tr>';
+            body.innerHTML = '<tr><td colspan="12" class="text-center text-muted">Loading student details...</td></tr>';
 
             try {
                 const res = await apiFetch('/api/students');
@@ -4517,7 +5143,11 @@ async function initSubstitutionModal() {
                     let data = await res.json();
                     if (searchQuery) {
                         const queryLower = searchQuery.toLowerCase();
-                        data = data.filter(s => s.registerNumber && s.registerNumber.toLowerCase().includes(queryLower));
+                        data = data.filter(s =>
+                            (s.registerNumber && s.registerNumber.toLowerCase().includes(queryLower)) ||
+                            (s.rollNumber && s.rollNumber.toLowerCase().includes(queryLower)) ||
+                            _getStudentDisplayName(s).toLowerCase().includes(queryLower)
+                        );
                     }
                     body.innerHTML = '';
                     data.forEach((s, i) => {
@@ -4537,16 +5167,17 @@ async function initSubstitutionModal() {
 
                         const tr = document.createElement('tr');
                         tr.innerHTML = `
-                    <td>${s.registerNumber || '-'}</td>
-                    <td>${s.firstName || ''} ${s.lastName || ''}</td>
-                    <td><span class="badge bg-secondary">${secDisplay}</span></td>
-                    <td><small>${s.email || '-'}</small></td>
-                    <td><small>${s.collegeEmail || '-'}</small></td>
-                    <td>${s.phone || '-'}</td>
-                    <td>${s.parentPhone1 || '-'}</td>
-                    <td>${s.parentPhone2 || '-'}</td>
-                    <td><code>${username || '-'}</code></td>
-                    <td>${currentUserRole === 'ADMIN' ? `<code class="text-warning">${password}</code>` : '<span class="badge bg-secondary">Hidden</span>'}</td>
+                    <td><code class="text-warning fw-bold">${escapeHtml(s.registerNumber || '-')}</code></td>
+                    <td>${escapeHtml(s.rollNumber || '-')}</td>
+                    <td>${escapeHtml(_getStudentDisplayName(s))}</td>
+                    <td><span class="badge bg-secondary">${escapeHtml(secDisplay)}</span></td>
+                    <td><small>${escapeHtml(s.email || '-')}</small></td>
+                    <td><small>${escapeHtml(s.collegeEmail || '-')}</small></td>
+                    <td>${escapeHtml(s.phone || '-')}</td>
+                    <td>${escapeHtml(s.parentPhone1 || '-')}</td>
+                    <td>${escapeHtml(s.parentPhone2 || '-')}</td>
+                    <td><code>${escapeHtml(username || '-')}</code></td>
+                    <td>${currentUserRole === 'ADMIN' ? `<code class="text-warning">${escapeHtml(password)}</code>` : '<span class="badge bg-secondary">Hidden</span>'}</td>
                     <td>
                         <button class="btn btn-sm btn-outline-warning me-1" onclick="window.editPersistentStudent(${s.id || `'${s.registerNumber}'`})" title="Edit"><i class="fa-solid fa-pen"></i></button>
                         <button class="btn btn-sm btn-outline-danger" onclick="window.deletePersistentStudent(${s.id || `'${s.registerNumber}'`})" title="Delete"><i class="fa-solid fa-trash"></i></button>
@@ -4555,10 +5186,10 @@ async function initSubstitutionModal() {
                         body.appendChild(tr);
                     });
                     if (data.length === 0) {
-                        body.innerHTML = '<tr><td colspan="11" class="text-center text-muted">No students found.</td></tr>';
+                        body.innerHTML = '<tr><td colspan="12" class="text-center text-muted">No students found.</td></tr>';
                     }
                 } else {
-                    body.innerHTML = '<tr><td colspan="11" class="text-center text-danger">Failed to fetch students.</td></tr>';
+                    body.innerHTML = '<tr><td colspan="12" class="text-center text-danger">Failed to fetch students.</td></tr>';
                 }
             } catch (err) {
                 body.innerHTML = '<tr><td colspan="11" class="text-center text-danger">Error connecting to server.</td></tr>';
@@ -4608,7 +5239,7 @@ async function initSubstitutionModal() {
 
             const body = document.getElementById('facultyDetailsBody');
             if (body) {
-                body.innerHTML = '<tr><td colSpan="6" class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading faculty data...</td></tr>';
+                body.innerHTML = '<tr><td colSpan="5" class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading faculty data...</td></tr>';
 
                 try {
                     const token = localStorage.getItem('jwt_token') || '';
@@ -4622,25 +5253,23 @@ async function initSubstitutionModal() {
                             const username = f.user ? f.user.username : '';
                             const canEdit = (username.toLowerCase() === myUsername);
                             const deptName = f.department ? f.department.name : '-';
-                            const personalEmail = f.user ? (f.user.personalEmail || '') : '';
-                            const collegeEmail = f.user ? (f.user.email || '') : '';
+                            const collegeEmail = f.collegeEmail || (f.user ? (f.user.email || '') : '');
                             const fId = f.id;
                             const userId = f.user ? f.user.id : 'null';
 
                             return `<tr>
-                        <td>${f.displayName || f.name || '-'}</td>
+                        <td>${_getFacultyDisplayName(f)}${f.designation ? ` <small class="text-muted">(${escapeHtml(f.designation)})</small>` : ''}</td>
                         <td>${deptName}</td>
                         <td><code>${username || '-'}</code></td>
-                        <td><input type="email" id="fac_p_email_${fId}" class="form-control form-control-sm bg-dark text-white border-secondary" value="${personalEmail}" placeholder="personal@gmail.com" ${canEdit ? '' : 'disabled'}></td>
                         <td><input type="email" id="fac_c_email_${fId}" class="form-control form-control-sm bg-dark text-white border-secondary" value="${collegeEmail}" placeholder="name@sece.ac.in" ${canEdit ? '' : 'disabled'}></td>
                         <td>${canEdit ? `<button class="btn btn-sm btn-success" onclick="saveFacultyEmailsBackend(${userId}, ${fId})">Save</button>` : '<span class="badge bg-secondary">View Only</span>'}</td>
                     </tr>`;
                         }).join('');
                     } else {
-                        body.innerHTML = '<tr><td colSpan="6" class="text-center text-danger py-4">Failed to load faculty details.</td></tr>';
+                        body.innerHTML = '<tr><td colSpan="5" class="text-center text-danger py-4">Failed to load faculty details.</td></tr>';
                     }
                 } catch (e) {
-                    body.innerHTML = '<tr><td colSpan="6" class="text-center text-danger py-4">Error connecting to server.</td></tr>';
+                    body.innerHTML = '<tr><td colSpan="5" class="text-center text-danger py-4">Error connecting to server.</td></tr>';
                 }
             }
 
@@ -4654,14 +5283,12 @@ async function initSubstitutionModal() {
                 return;
             }
 
-            const pEl = document.getElementById(`fac_p_email_${teacherId}`);
             const cEl = document.getElementById(`fac_c_email_${teacherId}`);
-            const personalEmail = pEl ? pEl.value.trim().toLowerCase() : '';
             const collegeEmail = cEl ? cEl.value.trim().toLowerCase() : '';
 
             const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-            if (!emailRe.test(personalEmail) || !emailRe.test(collegeEmail)) {
-                alert('Both Personal Email and College Mail ID are compulsory and must be valid email addresses.');
+            if (!emailRe.test(collegeEmail)) {
+                alert('College Mail ID is compulsory and must be a valid email address.');
                 return;
             }
 
@@ -4678,7 +5305,6 @@ async function initSubstitutionModal() {
                     return;
                 }
                 const teacherData = await getRes.json();
-                teacherData.personalEmail = personalEmail;
                 teacherData.collegeEmail = collegeEmail;
 
                 const res = await fetch(`/api/teachers/${teacherId}`, {
@@ -4688,14 +5314,14 @@ async function initSubstitutionModal() {
                 });
 
                 if (res.ok) {
-                    showToast('Faculty Details Saved', 'Your personal and college email details were saved successfully.');
+                    showToast('Faculty Details Saved', 'Your college email was saved successfully.');
                     window.renderFacultyDetailsView();
                 } else {
                     const err = await res.text();
-                    alert('Failed to update emails: ' + err);
+                    alert('Failed to update college email: ' + err);
                 }
             } catch (e) {
-                alert('Error updating emails: ' + e);
+                alert('Error updating college email: ' + e);
             }
         }
 
@@ -4710,40 +5336,68 @@ async function initSubstitutionModal() {
             // Unconditionally fetch from API to get the most updated admin details
             let s = null;
             let username = localStorage.getItem('sece_logged_in_user');
+            let userInfo = null;
             try {
-                const userInfo = JSON.parse(localStorage.getItem('user_info'));
+                userInfo = JSON.parse(localStorage.getItem('user_info'));
                 if (userInfo && userInfo.username) username = userInfo.username;
             } catch (e) { }
 
             try {
                 body.innerHTML = '<div class="text-center py-2"><div class="spinner-border text-success" role="status"></div></div>';
                 const fetchFn = (typeof apiFetch === 'function') ? apiFetch : fetch;
-                const res = await fetchFn('/api/students');
-                if (res.ok) {
-                    const data = await res.json();
-                    const backendStudent = data.find(st =>
-                        (st.user && st.user.username === username) ||
-                        (st.registerNumber && String(st.registerNumber).toLowerCase() === String(username).toLowerCase())
-                    );
-                    if (backendStudent) {
-                        s = {
-                            id: backendStudent.id,
-                            firstName: backendStudent.firstName || '',
-                            lastName: backendStudent.lastName || '',
-                            roll: backendStudent.registerNumber,
-                            name: `${backendStudent.firstName || ''} ${backendStudent.lastName || ''}`.trim(),
-                            sec: backendStudent.section ? (backendStudent.section.sectionName || backendStudent.section.name || backendStudent.section.id) : (backendStudent.sec || ''),
-                            email: backendStudent.email || '',
-                            collegeEmail: backendStudent.collegeEmail || '',
-                            phone: backendStudent.phone || '',
-                            parentPhone1: backendStudent.parentPhone1 || '',
-                            parentPhone2: backendStudent.parentPhone2 || '',
-                            semester: backendStudent.semester || '',
-                            residentType: backendStudent.residentType || '',
-                            roomNumber: backendStudent.roomNumber || '',
-                            hostelBlock: backendStudent.hostelBlock || ''
-                        };
+                let backendStudent = null;
+                try {
+                    const meRes = await fetchFn('/api/students/me');
+                    if (meRes && meRes.ok) {
+                        backendStudent = await meRes.json();
                     }
+                } catch (_) { }
+                if (!backendStudent) {
+                    const res = await fetchFn('/api/students');
+                    if (res.ok) {
+                        const data = await res.json();
+                        backendStudent = data.find(st =>
+                            (userInfo && userInfo.id && st.user && st.user.id === userInfo.id) ||
+                            (st.user && st.user.username && String(st.user.username).toLowerCase() === String(username || '').toLowerCase()) ||
+                            (st.registerNumber && String(st.registerNumber).toLowerCase() === String(username || '').toLowerCase())
+                        );
+                    }
+                }
+                if (backendStudent) {
+                    const displayName = _getStudentDisplayName(backendStudent);
+                    const freshUsername = (backendStudent.user && backendStudent.user.username)
+                        ? backendStudent.user.username
+                        : (backendStudent.registerNumber ? String(backendStudent.registerNumber).toLowerCase() : username);
+                    if (freshUsername) {
+                        localStorage.setItem('sece_logged_in_user', freshUsername);
+                        if (userInfo) {
+                            userInfo.username = freshUsername;
+                            userInfo.name = displayName !== '-' ? displayName : (userInfo.name || freshUsername);
+                            localStorage.setItem('user_info', JSON.stringify(userInfo));
+                        }
+                    }
+                    s = {
+                        id: backendStudent.id,
+                        firstName: backendStudent.firstName || '',
+                        lastName: backendStudent.lastName || '',
+                        rollNumber: backendStudent.rollNumber || '',
+                        roll: backendStudent.registerNumber || '',
+                        registerNumber: backendStudent.registerNumber || '',
+                        name: displayName,
+                        dept: backendStudent.department ? (backendStudent.department.name || backendStudent.department.code || '') : '',
+                        sec: backendStudent.section ? (backendStudent.section.sectionName || backendStudent.section.name || backendStudent.section.id) : (backendStudent.sec || ''),
+                        email: backendStudent.email || '',
+                        collegeEmail: backendStudent.collegeEmail || '',
+                        phone: backendStudent.phone || '',
+                        parentPhone1: backendStudent.parentPhone1 || '',
+                        parentPhone2: backendStudent.parentPhone2 || '',
+                        semester: backendStudent.semester || '',
+                        residentType: backendStudent.residentType || '',
+                        roomNumber: backendStudent.roomNumber || '',
+                        hostelBlock: backendStudent.hostelBlock || '',
+                        username: freshUsername,
+                        rawPassword: backendStudent.user ? backendStudent.user.rawPassword : ''
+                    };
                 }
             } catch (e) {
                 console.error('Error fetching student profile from backend:', e);
@@ -4756,23 +5410,25 @@ async function initSubstitutionModal() {
             if (!s) {
                 body.innerHTML = '<div class="alert alert-warning">Your enrolled student record could not be found.</div>';
             } else {
-                const computedUsername = s.roll ? String(s.roll).toLowerCase() : '-';
-                const password = getStoredPassword(computedUsername) || 'student123';
+                const computedUsername = s.username || (s.roll ? String(s.roll).toLowerCase() : '-');
+                const password = s.rawPassword || getStoredPassword(computedUsername) || 'student123';
                 body.innerHTML = `
             <div class="row g-2 small">
-                <div class="col-6"><strong>Roll No:</strong><br>${s.roll || '-'}</div>
-                <div class="col-6"><strong>Name:</strong><br>${s.name || '-'}</div>
-                <div class="col-6"><strong>Section:</strong><br>${s.sec || '-'}</div>
-                <div class="col-6"><strong>Semester:</strong><br>${s.semester || '-'}</div>
-                <div class="col-6"><strong>Personal Email:</strong><br>${s.email || '-'}</div>
-                <div class="col-6"><strong>College Email:</strong><br>${s.collegeEmail || '-'}</div>
-                <div class="col-12"><strong>My Mobile:</strong><br>${s.phone || '-'}</div>
-                <div class="col-6"><strong>Parent Mobile 1:</strong><br>${s.parentPhone1 || '-'}</div>
-                <div class="col-6"><strong>Parent Mobile 2:</strong><br>${s.parentPhone2 || '-'}</div>
-                <div class="col-6"><strong>Resident Type:</strong><br>${s.residentType || 'Day Scholar'}</div>
-                <div class="col-6"><strong>Room / Block:</strong><br>${s.roomNumber ? s.roomNumber + ' / ' + (s.hostelBlock || '') : '-'}</div>
-                <div class="col-6"><strong>Username:</strong><br><code>${computedUsername}</code></div>
-                <div class="col-6"><strong>Password:</strong><br><code class="text-warning">${password}</code></div>
+                <div class="col-6"><strong>Name:</strong><br>${escapeHtml(s.name || '-')}</div>
+                <div class="col-6"><strong>Roll Number:</strong><br>${escapeHtml(s.rollNumber || '-')}</div>
+                <div class="col-6"><strong>Register Number:</strong><br><code>${escapeHtml(s.registerNumber || s.roll || '-')}</code></div>
+                <div class="col-6"><strong>Department:</strong><br>${escapeHtml(s.dept || '-')}</div>
+                <div class="col-6"><strong>Section:</strong><br>${escapeHtml(s.sec || '-')}</div>
+                <div class="col-6"><strong>Semester:</strong><br>${escapeHtml(s.semester || '-')}</div>
+                <div class="col-6"><strong>Personal Email:</strong><br>${escapeHtml(s.email || '-')}</div>
+                <div class="col-6"><strong>College Email:</strong><br>${escapeHtml(s.collegeEmail || '-')}</div>
+                <div class="col-12"><strong>My Mobile:</strong><br>${escapeHtml(s.phone || '-')}</div>
+                <div class="col-6"><strong>Parent Mobile 1:</strong><br>${escapeHtml(s.parentPhone1 || '-')}</div>
+                <div class="col-6"><strong>Parent Mobile 2:</strong><br>${escapeHtml(s.parentPhone2 || '-')}</div>
+                <div class="col-6"><strong>Resident Type:</strong><br>${escapeHtml(s.residentType || 'Day Scholar')}</div>
+                <div class="col-6"><strong>Room / Block:</strong><br>${escapeHtml(s.roomNumber ? s.roomNumber + ' / ' + (s.hostelBlock || '') : '-')}</div>
+                <div class="col-6"><strong>Username:</strong><br><code>${escapeHtml(computedUsername)}</code></div>
+                <div class="col-6"><strong>Password:</strong><br><code class="text-warning">${escapeHtml(password)}</code></div>
             </div>`;
             }
             new bootstrap.Modal(document.getElementById('studentProfileModal')).show();
@@ -6773,7 +7429,8 @@ async function initSubstitutionModal() {
                                 id: s.id,
                                 roll: s.registerNumber,
                                 registerNumber: s.registerNumber,
-                                name: `${s.firstName || ''} ${s.lastName || ''}`.trim(),
+                                rollNumber: s.rollNumber || '',
+                                name: _getStudentDisplayName(s),
                                 firstName: s.firstName,
                                 lastName: s.lastName,
                                 sec: s.section ? (s.section.sectionName || s.section.id) : '',
@@ -6792,6 +7449,7 @@ async function initSubstitutionModal() {
                                 course: s.course
                             }));
                             window.studentsRoster = studentsRoster;
+                            saveStudents();
                         }
 
                         renderStudentsRoster();
@@ -6804,15 +7462,14 @@ async function initSubstitutionModal() {
                             list.innerHTML = '';
                             const displayData = data.length > 0 ? data : (window.studentsRoster || []);
                             if (displayData.length === 0) {
-                                list.innerHTML = '<tr><td colspan="14" class="text-center text-muted py-2">No students added yet.</td></tr>';
+                                list.innerHTML = '<tr><td colspan="15" class="text-center text-muted py-2">No students added yet.</td></tr>';
                                 return;
                             }
-                            displayData.reverse().forEach((s, idx) => {
+                            [...displayData].reverse().forEach((s, idx) => {
                                 const tr = document.createElement('tr');
                                 const roll = s.registerNumber || s.roll || '-';
-                                const fName = s.firstName || s.name || '';
-                                const lName = s.lastName || '';
-                                const name = (fName + ' ' + lName).trim() || '-';
+                                const stuRollNo = s.rollNumber || '-';
+                                const name = _getStudentDisplayName(s);
 
                                 // Extract dept, class, sec, sem from existing objects if available
                                 let deptDisplay = '-', classDisplay = '-', secDisplay = '-', semDisplay = '-';
@@ -6833,19 +7490,20 @@ async function initSubstitutionModal() {
 
                                 tr.innerHTML = `
                     <td class="text-muted">${idx + 1}</td>
-                    <td><code class="text-warning fw-bold">${roll}</code></td>
-                    <td><strong>${name}</strong></td>
-                    <td><small>${s.email || '-'}</small></td>
-                    <td><small>${s.collegeEmail || '-'}</small></td>
-                    <td>${s.phone || '-'}</td>
-                    <td>${s.parentPhone1 || '-'}</td>
-                    <td>${s.parentPhone2 || '-'}</td>
-                    <td><span class="badge bg-primary">${deptDisplay}</span></td>
-                    <td><small>${classDisplay}</small></td>
-                    <td><span class="badge bg-secondary">${secDisplay}</span></td>
-                    <td class="text-center">${s.semester || semDisplay}</td>
-                    <td><small>${s.residentType || '-'}</small></td>
-                    <td class="text-center">
+                    <td><code class="text-warning fw-bold">${escapeHtml(roll)}</code></td>
+                    <td>${escapeHtml(stuRollNo)}</td>
+                    <td><strong>${escapeHtml(name)}</strong></td>
+                    <td><small>${escapeHtml(s.email || '-')}</small></td>
+                    <td><small>${escapeHtml(s.collegeEmail || '-')}</small></td>
+                    <td>${escapeHtml(s.phone || '-')}</td>
+                    <td>${escapeHtml(s.parentPhone1 || '-')}</td>
+                    <td>${escapeHtml(s.parentPhone2 || '-')}</td>
+                    <td><span class="badge bg-primary">${escapeHtml(deptDisplay)}</span></td>
+                    <td><small>${escapeHtml(classDisplay)}</small></td>
+                    <td><span class="badge bg-secondary">${escapeHtml(secDisplay)}</span></td>
+                    <td class="text-center">${escapeHtml(s.semester || semDisplay)}</td>
+                    <td><small>${escapeHtml(s.residentType || '-')}</small></td>
+                    <td class="text-center" style="position: sticky; right: 0; z-index: 2; background-color: #212529;">
                         <button class="btn btn-sm btn-outline-warning me-1" onclick="window.editPersistentStudent(${s.id || `'${roll}'`})" title="Edit student"><i class="fa-solid fa-pen"></i></button>
                         <button class="btn btn-sm btn-outline-danger" onclick="window.deletePersistentStudent(${s.id || `'${roll}'`})" title="Delete student"><i class="fa-solid fa-trash"></i></button>
                     </td>
@@ -6857,7 +7515,7 @@ async function initSubstitutionModal() {
                 } catch (err) {
                     console.error(err);
                     const list = document.getElementById('manageStudentsList');
-                    if (list) list.innerHTML = '<tr><td colspan="14" class="text-center text-danger py-2">Error loading students.</td></tr>';
+                    if (list) list.innerHTML = '<tr><td colspan="15" class="text-center text-danger py-2">Error loading students.</td></tr>';
                 }
             }
 
@@ -7132,25 +7790,26 @@ async function initSubstitutionModal() {
                 }
                 tbody.innerHTML = facultyList.map(t => {
                     const dept = t.department ? (t.department.name || t.department) : (t.dept || '-');
-                    const name = ((t.firstName || '') + ' ' + (t.lastName || '')).trim() || t.name || '-';
+                    const name = _getFacultyDisplayName(t);
+                    const designation = String(t.designation || '').trim();
                     return `
             <tr>
                 <td class="align-middle">
                     <div class="d-flex flex-column align-items-center justify-content-center h-100">
-                        <span class="fw-bold text-info" style="font-size: 1.05rem;">${name}</span>
-                        <span class="badge bg-secondary mt-1">${t.employeeId || 'No ID'}</span>
+                        <span class="fw-bold text-info" style="font-size: 1.05rem;">${escapeHtml(name)}</span>
+                        ${designation ? `<small class="text-warning mt-1">${escapeHtml(designation)}</small>` : ''}
+                        <span class="badge bg-secondary mt-1">${escapeHtml(t.employeeId || 'No ID')}</span>
                     </div>
                 </td>
                 <td class="align-middle">
                     <div class="d-flex flex-column justify-content-center h-100">
-                        <span class="fw-bold text-warning" title="Department"><i class="fa-solid fa-building-columns me-1 text-warning opacity-75" style="font-size:0.75rem;"></i>${dept}</span>
-                        <span class="text-info small mt-1" title="Subject Handling"><i class="fa-solid fa-book me-1" style="font-size:0.75rem;"></i>${t.subjectHandling || 'N/A'}</span>
+                        <span class="fw-bold text-warning" title="Department"><i class="fa-solid fa-building-columns me-1 text-warning opacity-75" style="font-size:0.75rem;"></i>${escapeHtml(dept)}</span>
+                        <span class="text-info small mt-1" title="Subject Handling"><i class="fa-solid fa-book me-1" style="font-size:0.75rem;"></i>${escapeHtml(t.subjectHandling || 'N/A')}</span>
                     </div>
                 </td>
                 <td>
                     <div class="d-flex flex-column gap-1 text-start align-items-start justify-content-center h-100 ps-3">
-                        <span class="small" title="College Email"><i class="fa-solid fa-envelope text-primary me-2"></i>${t.collegeEmail || '-'}</span>
-                        <span class="small text-muted" title="Personal Email"><i class="fa-regular fa-envelope me-2"></i>${t.personalEmail || t.email || '-'}</span>
+                        <span class="small" title="College Email"><i class="fa-solid fa-envelope text-primary me-2"></i>${escapeHtml(t.collegeEmail || '-')}</span>
                     </div>
                 </td>
                 <td>
@@ -7188,14 +7847,14 @@ async function initSubstitutionModal() {
                             if (displayData.length === 0) return '<tr><td colspan="9" class="text-center text-muted">No faculty records found.</td></tr>';
                             return displayData.map(t => `
                     <tr>
-                        <td>${t.employeeId || '-'}</td>
-                        <td>${((t.firstName || '') + ' ' + (t.lastName || '')).trim() || t.name || '-'}</td>
-                        <td>${t.department ? (t.department.name || t.department) : (t.dept || '-')}</td>
-                        <td>${t.subjectHandling || '-'}</td>
-                        <td>${t.personalEmail || t.email || '-'}</td>
-                        <td>${t.collegeEmail || '-'}</td>
-                        <td>${t.phone1 || t.phone || '-'}</td>
-                        <td>${t.phone2 || '-'}</td>
+                        <td>${escapeHtml(t.employeeId || '-')}</td>
+                        <td>${escapeHtml(_getFacultyDisplayName(t))}</td>
+                        <td>${escapeHtml(t.designation || '-')}</td>
+                        <td>${escapeHtml(t.department ? (t.department.name || t.department) : (t.dept || '-'))}</td>
+                        <td>${escapeHtml(t.subjectHandling || '-')}</td>
+                        <td>${escapeHtml(t.collegeEmail || '-')}</td>
+                        <td>${escapeHtml(t.phone1 || t.phone || '-')}</td>
+                        <td>${escapeHtml(t.phone2 || '-')}</td>
                         <td>
                             <div class="d-flex gap-1 justify-content-center">
                                 <button class="btn btn-sm btn-outline-warning py-0 px-1" onclick="editPersistentFaculty(${t.id || `'${t.name}'`})" title="Edit"><i class="fa-solid fa-pen"></i></button>
@@ -7229,13 +7888,14 @@ async function initSubstitutionModal() {
 
                 window.currentEditFacultyDepartment = t.department;
 
+                const resolvedName = _getFacultyDisplayName(t);
                 document.getElementById('editFacultyId').value = t.id || '';
                 document.getElementById('editFacultyEmpId').value = t.employeeId || '';
-                document.getElementById('editFacultyFirstName').value = t.firstName || (t.name ? t.name.split(' ')[0] : '');
-                document.getElementById('editFacultyLastName').value = t.lastName || (t.name ? t.name.substring(t.name.indexOf(' ') + 1) : '');
+                document.getElementById('editFacultyFirstName').value = resolvedName === '-' ? '' : resolvedName;
+                const editDesigEl = document.getElementById('editFacultyDesignation');
+                if (editDesigEl) editDesigEl.value = t.designation || '';
                 document.getElementById('editFacultyDept').value = t.department ? (t.department.name || t.department) : (t.dept || '');
                 document.getElementById('editFacultySubject').value = t.subjectHandling || '';
-                document.getElementById('editFacultyPersonalEmail').value = t.personalEmail || t.email || '';
                 document.getElementById('editFacultyCollegeEmail').value = t.collegeEmail || '';
                 document.getElementById('editFacultyPhone1').value = t.phone1 || t.phone || '';
                 document.getElementById('editFacultyPhone2').value = t.phone2 || '';
@@ -7262,10 +7922,10 @@ async function initSubstitutionModal() {
                 const payload = {
                     employeeId: document.getElementById('editFacultyEmpId').value.trim(),
                     firstName: document.getElementById('editFacultyFirstName').value.trim(),
-                    lastName: document.getElementById('editFacultyLastName').value.trim(),
+                    lastName: '',
+                    designation: (document.getElementById('editFacultyDesignation')?.value || '').trim(),
                     department: deptObj,
                     subjectHandling: document.getElementById('editFacultySubject').value.trim(),
-                    personalEmail: document.getElementById('editFacultyPersonalEmail').value.trim(),
                     collegeEmail: document.getElementById('editFacultyCollegeEmail').value.trim(),
                     phone1: document.getElementById('editFacultyPhone1').value.trim(),
                     phone2: document.getElementById('editFacultyPhone2').value.trim()
@@ -7385,8 +8045,8 @@ async function initSubstitutionModal() {
 
             window.submitManageStudentForm = async function (e) {
                 const fName = document.getElementById('msFirstName').value;
-                const lName = document.getElementById('msLastName').value;
-                const regNo = document.getElementById('msRegNo').value;
+                const rollNoInput = document.getElementById('msLastName').value;
+                const regNo = document.getElementById('msRegNo').value.replace(/\D/g, '').slice(0, 12);
                 const email = document.getElementById('msEmail').value;
                 const collegeEmail = document.getElementById('msCollegeEmail').value;
                 const phone = document.getElementById('msPhone').value;
@@ -7401,9 +8061,15 @@ async function initSubstitutionModal() {
                 const alertBox = document.getElementById('manageStudentsAlert');
                 alertBox.classList.remove('d-none', 'alert-success', 'alert-danger');
 
-                const nameParts = fName.trim().split(/\s+/);
-                const firstName = nameParts[0] || fName;
-                const lastName = lName.trim() || nameParts.slice(1).join(' ') || firstName;
+                if (!/^\d{12}$/.test(regNo)) {
+                    alertBox.classList.add('alert-danger');
+                    alertBox.innerText = 'Register Number must be a 12-digit integer number.';
+                    return;
+                }
+
+                const firstName = fName.trim();
+                const lastName = '';
+                const rollNumber = rollNoInput.trim();
 
                 const deptCourseMap = {
                     'CSE': 'BTECH-CSE',
@@ -7418,6 +8084,7 @@ async function initSubstitutionModal() {
                 const payload = {
                     firstName: firstName,
                     lastName: lastName,
+                    rollNumber: rollNumber,
                     registerNumber: regNo,
                     email: email || collegeEmail,
                     collegeEmail: collegeEmail,
@@ -7454,21 +8121,30 @@ async function initSubstitutionModal() {
 
             window.submitAddFacultyForm = async function (e) {
                 e.preventDefault();
-                const fName = document.getElementById('mfFirstName').value;
-                const lName = document.getElementById('mfLastName').value;
-                const personalEmail = document.getElementById('mfPersonalEmail').value;
-                const collegeEmail = document.getElementById('mfCollegeEmail').value;
-                const phone1 = document.getElementById('mfPhone1').value;
-                const phone2 = document.getElementById('mfPhone2').value;
-                const dept = document.getElementById('mfDept').value;
-                const subject = document.getElementById('mfSubjectHandling').value;
+                const fullName = document.getElementById('mfFirstName').value.trim();
+                const designation = (document.getElementById('mfDesignation')?.value || '').trim();
+                const facultyId = document.getElementById('mfLastName').value.trim();
+                const collegeEmail = document.getElementById('mfCollegeEmail').value.trim();
+                const phone1 = document.getElementById('mfPhone1').value.trim();
+                const phone2 = document.getElementById('mfPhone2').value.trim();
+                const dept = document.getElementById('mfDept').value.trim();
+                const subject = document.getElementById('mfSubjectHandling').value.trim();
                 const alertBox = document.getElementById('manageFacultyAlert');
 
+                if (!fullName || !designation || !facultyId) {
+                    if (alertBox) {
+                        alertBox.classList.remove('d-none', 'alert-success');
+                        alertBox.classList.add('alert-danger');
+                        alertBox.innerText = 'Name, Designation, and Faculty ID are required.';
+                    }
+                    return;
+                }
+
                 const payload = {
-                    employeeId: 'EMP' + Date.now().toString().slice(-6),
-                    firstName: fName,
-                    lastName: lName,
-                    personalEmail: personalEmail,
+                    employeeId: facultyId,
+                    firstName: fullName,
+                    lastName: '',
+                    designation: designation,
                     collegeEmail: collegeEmail,
                     phone1: phone1,
                     phone2: phone2,
@@ -7496,8 +8172,16 @@ async function initSubstitutionModal() {
 
                         setTimeout(() => alertBox.classList.add('d-none'), 5000);
                     } else {
+                        let msg = 'Failed to add faculty member.';
+                        try {
+                            const errJson = await res.json();
+                            if (errJson && errJson.error) msg = errJson.error;
+                        } catch (_) {
+                            const txt = await res.text().catch(() => '');
+                            if (txt) msg = txt;
+                        }
                         alertBox.classList.add('alert-danger');
-                        alertBox.innerText = 'Failed to add faculty member.';
+                        alertBox.innerText = msg;
                     }
                 } catch (err) {
                     alertBox.classList.add('alert-danger');
@@ -7751,29 +8435,32 @@ async function initSubstitutionModal() {
                 tbody.innerHTML = '';
 
                 if (visibleStudents.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">No students found matching the selected filters.</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-3">No students found matching the selected filters.</td></tr>';
                     return;
                 }
 
                 visibleStudents.forEach((s, idx) => {
                     const tr = document.createElement('tr');
                     const roll = s.registerNumber || s.roll || '-';
-                    const name = s.firstName ? s.firstName + ' ' + (s.lastName || '') : (s.name || '-');
+                    const stuRollNo = s.rollNumber || '-';
+                    const name = _getStudentDisplayName(s);
                     const sec = s.section ? (s.section.sectionName || s.section.name) : (s.sec || '-');
                     const email = s.collegeEmail || s.email || '-';
                     const phone = s.phone || '-';
 
-                    // Pass the correct ID for deletion
-                    const deleteArg = s.id ? s.id : `'${roll}'`;
+                    // Pass the correct ID for edit/deletion
+                    const actionArg = s.id ? s.id : `'${roll}'`;
 
                     tr.innerHTML = `
-            <td><strong class="text-info">${roll}</strong></td>
-            <td>${name}</td>
-            <td><span class="badge bg-secondary">${sec}</span></td>
-            <td><small>${email}</small></td>
-            <td>${phone}</td>
-            <td class="text-center">
-                <button class="btn btn-sm btn-outline-danger py-0" onclick="window.deletePersistentStudent(${deleteArg})" title="Delete student"><i class="fa-solid fa-trash"></i></button>
+            <td><strong class="text-info">${escapeHtml(roll)}</strong></td>
+            <td>${escapeHtml(stuRollNo)}</td>
+            <td>${escapeHtml(name)}</td>
+            <td><span class="badge bg-secondary">${escapeHtml(sec)}</span></td>
+            <td><small>${escapeHtml(email)}</small></td>
+            <td>${escapeHtml(phone)}</td>
+            <td class="text-center text-nowrap">
+                <button class="btn btn-sm btn-outline-warning py-0 me-1" onclick="window.editPersistentStudent(${actionArg})" title="Edit student"><i class="fa-solid fa-pen"></i></button>
+                <button class="btn btn-sm btn-outline-danger py-0" onclick="window.deletePersistentStudent(${actionArg})" title="Delete student"><i class="fa-solid fa-trash"></i></button>
             </td>
         `;
                     tbody.appendChild(tr);
@@ -7930,6 +8617,7 @@ async function initSubstitutionModal() {
 
                 const filtered = query ? facultyList.filter(f =>
                     (f.employeeId && f.employeeId.toLowerCase().includes(query)) ||
+                    (f.designation && f.designation.toLowerCase().includes(query)) ||
                     (f.firstName && f.firstName.toLowerCase().includes(query)) ||
                     (f.lastName && f.lastName.toLowerCase().includes(query)) ||
                     (f.name && f.name.toLowerCase().includes(query)) ||
@@ -7937,32 +8625,33 @@ async function initSubstitutionModal() {
                 ) : facultyList;
 
                 if (!filtered || filtered.length === 0) {
-                    tbody.innerHTML = '<tr><td colSpan="8" class="text-center text-muted py-4">No faculty found.</td></tr>';
+                    tbody.innerHTML = '<tr><td colSpan="5" class="text-center text-muted py-4">No faculty found.</td></tr>';
                     return;
                 }
 
                 tbody.innerHTML = filtered.map(f => {
-                    const name = ((f.firstName || '') + ' ' + (f.lastName || '')).trim() || f.name || '-';
+                    const name = _getFacultyDisplayName(f);
+                    const designation = String(f.designation || '').trim();
                     const dept = f.department ? (f.department.name || f.department) : (f.dept || '-');
 
                     return `
         <tr>
             <td class="align-middle">
                 <div class="d-flex flex-column align-items-center">
-                    <strong class="text-info">${name}</strong>
-                    <small class="badge bg-secondary mt-1">${f.employeeId || ''}</small>
+                    <strong class="text-info">${escapeHtml(name)}</strong>
+                    ${designation ? `<small class="text-warning mt-1">${escapeHtml(designation)}</small>` : ''}
+                    <small class="badge bg-secondary mt-1">${escapeHtml(f.employeeId || '')}</small>
                 </div>
             </td>
             <td class="align-middle">
                 <div class="d-flex flex-column">
-                    <span class="fw-bold text-warning"><i class="fa-solid fa-building-columns me-1" style="font-size:0.75rem;"></i>${dept}</span>
-                    <small class="text-info mt-1"><i class="fa-solid fa-book me-1" style="font-size:0.75rem;"></i>${f.subjectHandling || 'N/A'}</small>
+                    <span class="fw-bold text-warning"><i class="fa-solid fa-building-columns me-1" style="font-size:0.75rem;"></i>${escapeHtml(dept)}</span>
+                    <small class="text-info mt-1"><i class="fa-solid fa-book me-1" style="font-size:0.75rem;"></i>${escapeHtml(f.subjectHandling || 'N/A')}</small>
                 </div>
             </td>
             <td class="align-middle">
                 <div class="d-flex flex-column gap-1">
-                    <small title="College Email"><i class="fa-solid fa-envelope text-primary me-1"></i>${f.collegeEmail || '-'}</small>
-                    <small class="text-muted" title="Personal Email"><i class="fa-regular fa-envelope me-1"></i>${f.personalEmail || f.email || '-'}</small>
+                    <small title="College Email"><i class="fa-solid fa-envelope text-primary me-1"></i>${escapeHtml(f.collegeEmail || '-')}</small>
                 </div>
             </td>
             <td class="align-middle">
@@ -8456,27 +9145,27 @@ async function initSubstitutionModal() {
             }
 
             window.editPersistentStudent = async function (id) {
-                let student = studentsRoster.find(s => s.id === id || s.roll === id || s.registerNumber === id);
-                if (!student) {
+                let student = null;
+                if (typeof id === 'number' || /^\d+$/.test(String(id || ''))) {
                     try {
                         const res = await apiFetch(`/api/students/${id}`);
                         if (res.ok) {
                             student = await res.json();
-                        } else {
-                            alert("Student not found on server!");
-                            return;
                         }
-                    } catch (e) {
-                        alert("Error fetching student details!");
-                        return;
-                    }
+                    } catch (e) { }
+                }
+                if (!student) {
+                    student = studentsRoster.find(s => s.id === id || s.roll === id || s.registerNumber === id);
+                }
+                if (!student) {
+                    alert("Student not found on server!");
+                    return;
                 }
                 document.getElementById('esId').value = student.id || student.roll;
 
-                const fName = student.firstName || student.name || '';
-                const nameParts = (student.firstName ? fName : fName.split(' '));
-                document.getElementById('esFirstName').value = student.firstName || nameParts[0] || '';
-                document.getElementById('esLastName').value = student.lastName || (nameParts.length > 1 ? nameParts.slice(1).join(' ') : '');
+                const dispName = _getStudentDisplayName(student);
+                document.getElementById('esFirstName').value = dispName === '-' ? '' : dispName;
+                document.getElementById('esLastName').value = student.rollNumber || '';
 
                 document.getElementById('esRegNo').value = student.registerNumber || student.roll || '';
                 document.getElementById('esEmail').value = student.email || '';
@@ -8495,32 +9184,38 @@ async function initSubstitutionModal() {
                 if (secDisplay && secDisplay !== '-') {
                     const parts = secDisplay.split(' ');
                     if (parts.length >= 3) {
-                        course = parts[0];
-                        dept = parts[1];
+                        if (!course || course === '-') course = parts[0];
+                        if (!dept || dept === '-') dept = parts[1];
                         sec = parts.slice(2).join(' ');
                     } else {
                         sec = secDisplay;
                     }
                 }
 
-                document.getElementById('esDept').value = dept;
-                document.getElementById('esCourse').value = course;
-                document.getElementById('esSection').value = sec;
-                document.getElementById('esSemester').value = student.semester || student.sem || '';
-                document.getElementById('esResidentType').value = student.residentType || '';
+                document.getElementById('esDept').value = dept === '-' ? '' : dept;
+                document.getElementById('esCourse').value = course === '-' ? '' : course;
+                document.getElementById('esSection').value = sec === '-' ? '' : sec;
+                document.getElementById('esSemester').value = student.semester || student.sem || '3';
+                const resolvedResident = student.residentType || 'Day Scholar';
+                document.getElementById('esResidentType').value = resolvedResident;
                 document.getElementById('esHostelBlock').value = student.hostelBlock || '';
                 document.getElementById('esRoomNumber').value = student.roomNumber || '';
 
+                window._editStudentSourceModalId = null;
                 try {
-                    const m1 = bootstrap.Modal.getInstance(document.getElementById('manageStudentsModal'));
-                    if (m1) m1.hide();
-                    const m2 = bootstrap.Modal.getInstance(document.getElementById('studentDetailsOnlyModal'));
-                    if (m2) m2.hide();
+                    for (const srcId of ['manageStudentsModal', 'studentDetailsOnlyModal', 'viewCredentialsModal', 'manageRosterModal']) {
+                        const srcEl = document.getElementById(srcId);
+                        if (srcEl && srcEl.classList.contains('show')) {
+                            window._editStudentSourceModalId = srcId;
+                            const inst = bootstrap.Modal.getInstance(srcEl);
+                            if (inst) inst.hide();
+                        }
+                    }
                 } catch (e) { }
 
                 const esHostelFields = document.getElementById('esHostelFields');
                 if (esHostelFields) {
-                    if (student.residentType === 'Hosteller') esHostelFields.classList.remove('d-none');
+                    if (resolvedResident === 'Hosteller') esHostelFields.classList.remove('d-none');
                     else esHostelFields.classList.add('d-none');
                 }
 
@@ -8529,7 +9224,7 @@ async function initSubstitutionModal() {
 
                 const modalEl = document.getElementById('editStudentModal');
                 if (modalEl) {
-                    const modal = new bootstrap.Modal(modalEl);
+                    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
                     modal.show();
                 }
             };
@@ -8537,61 +9232,123 @@ async function initSubstitutionModal() {
             window.submitEditStudentForm = async function (e) {
                 const id = document.getElementById('esId').value;
                 const fName = document.getElementById('esFirstName').value;
-                const lName = document.getElementById('esLastName').value;
-                const regNo = document.getElementById('esRegNo').value;
-                const email = document.getElementById('esEmail').value;
-                const collegeEmail = document.getElementById('esCollegeEmail').value;
-                const phone = document.getElementById('esPhone').value;
-                const parentPhone1 = document.getElementById('esParentPhone1').value;
-                const parentPhone2 = document.getElementById('esParentPhone2').value;
-                const residentType = document.getElementById('esResidentType').value;
+                const rollNoInput = document.getElementById('esLastName').value;
+                const regNo = document.getElementById('esRegNo').value.replace(/\D/g, '').slice(0, 12);
+                const email = document.getElementById('esEmail').value.trim();
+                const collegeEmail = document.getElementById('esCollegeEmail').value.trim();
+                const phone = document.getElementById('esPhone').value.trim();
+                const parentPhone1 = document.getElementById('esParentPhone1').value.trim();
+                const parentPhone2 = document.getElementById('esParentPhone2').value.trim();
+                const residentType = document.getElementById('esResidentType').value.trim();
                 const hostelBlock = residentType === 'Hosteller' ? document.getElementById('esHostelBlock').value.trim() : null;
                 const roomNumber = residentType === 'Hosteller' ? document.getElementById('esRoomNumber').value.trim() : null;
-                const deptId = document.getElementById('esDept').value;
-                const courseId = document.getElementById('esCourse').value;
-                const secId = document.getElementById('esSection').value;
-                const semester = document.getElementById('esSemester').value;
+                const deptId = document.getElementById('esDept').value.trim();
+                const courseId = document.getElementById('esCourse').value.trim();
+                const secId = document.getElementById('esSection').value.trim();
+                const semester = document.getElementById('esSemester').value.trim();
 
                 const alertBox = document.getElementById('editStudentAlert');
-                alertBox.classList.remove('d-none', 'alert-success', 'alert-danger');
+                const showEditErr = (msg, focusId) => {
+                    if (alertBox) {
+                        alertBox.classList.remove('d-none', 'alert-success');
+                        alertBox.classList.add('alert-danger');
+                        alertBox.innerText = msg;
+                        alertBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    } else {
+                        alert(msg);
+                    }
+                    if (focusId) document.getElementById(focusId)?.focus();
+                };
+                if (alertBox) alertBox.classList.add('d-none');
 
+                const firstName = fName.trim();
+                const lastName = '';
+                const rollNumber = rollNoInput.trim();
+
+                if (!firstName) { showEditErr('Name is required.', 'esFirstName'); return; }
+                if (!rollNumber) { showEditErr('Roll Number is required.', 'esLastName'); return; }
+                if (!/^\d{12}$/.test(regNo)) {
+                    showEditErr('Register Number must be a 12-digit integer number (digits 0-9 only).', 'esRegNo');
+                    return;
+                }
+                if (!collegeEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(collegeEmail)) {
+                    showEditErr('Valid College Email is required.', 'esCollegeEmail');
+                    return;
+                }
+                if (!parentPhone1) { showEditErr('Parent Phone 1 is required.', 'esParentPhone1'); return; }
+                if (!residentType) { showEditErr('Resident Type is required.', 'esResidentType'); return; }
                 if (residentType === 'Hosteller' && (!hostelBlock || !roomNumber)) {
-                    alertBox.classList.add('alert-danger');
-                    alertBox.innerText = 'Hostel Block and Room Number are required for Hostellers.';
+                    showEditErr('Hostel Block and Room Number are required for Hostellers.', 'esHostelBlock');
+                    return;
+                }
+                if (!deptId) { showEditErr('Department is required.', 'esDept'); return; }
+                if (!secId) { showEditErr('Section is required.', 'esSection'); return; }
+                const semNum = parseInt(semester, 10);
+                if (!semNum || semNum < 1 || semNum > 8) {
+                    showEditErr('Semester must be between 1 and 8.', 'esSemester');
                     return;
                 }
 
-                const nameParts = fName.trim().split(/\s+/);
-                const firstName = nameParts[0] || fName;
-                const lastName = lName.trim() || nameParts.slice(1).join(' ') || firstName;
-
                 const deptCourseMap = { 'CSE': 'BTECH-CSE', 'IT': 'BTECH-IT', 'AI&DS': 'BTECH-AIDS', 'AI&ML': 'BTECH-AIML', 'ECE': 'BTECH-ECE' };
-                const actualCourseId = deptCourseMap[deptId] || 'BTECH-' + deptId;
+                const actualCourseId = (courseId && !/^(I|II|III|IV|[1-4])$/i.test(courseId))
+                    ? courseId
+                    : (deptCourseMap[deptId.toUpperCase()] || deptCourseMap[deptId] || ('BTECH-' + deptId.toUpperCase()));
                 const fullSectionName = buildCanonicalStudentSection(courseId, deptId, secId, semester);
 
                 const payload = {
-                    firstName: firstName, lastName: lastName, registerNumber: regNo,
+                    firstName: firstName, lastName: lastName, rollNumber: rollNumber, registerNumber: regNo,
                     email: email || collegeEmail, collegeEmail: collegeEmail, phone: phone,
                     parentPhone1: parentPhone1, parentPhone2: parentPhone2 || null, residentType: residentType,
-                    hostelBlock: hostelBlock, roomNumber: roomNumber, semester: parseInt(semester),
+                    hostelBlock: hostelBlock, roomNumber: roomNumber, semester: semNum,
                     department: { name: deptId }, course: { name: actualCourseId }, section: { sectionName: fullSectionName }
                 };
 
                 try {
                     const res = await apiFetch('/api/students/' + id, { method: 'PUT', body: JSON.stringify(payload) });
                     if (res.ok) {
-                        alertBox.classList.add('alert-success');
-                        alertBox.innerText = 'Student updated successfully!';
-                        if (typeof loadRecentStudents === 'function') loadRecentStudents();
+                        if (alertBox) {
+                            alertBox.classList.remove('d-none', 'alert-danger');
+                            alertBox.classList.add('alert-success');
+                            alertBox.innerText = 'Student updated successfully!';
+                        }
+                        if (typeof showToast === 'function') {
+                            showToast('Student Updated', `${firstName} (${regNo}) saved to database.`, 'success');
+                        }
+                        if (typeof loadRecentStudents === 'function') await loadRecentStudents();
+                        if (window.renderCredentialsList && document.getElementById('viewCredentialsModal')?.classList.contains('show')) {
+                            await window.renderCredentialsList();
+                        }
+                        if (currentUserRole === 'STUDENT' && typeof window.loadStudentDashboard === 'function') {
+                            window.loadStudentDashboard();
+                        }
                         setTimeout(() => {
                             const modalEl = document.getElementById('editStudentModal');
                             const modal = bootstrap.Modal.getInstance(modalEl);
                             if (modal) modal.hide();
-                        }, 1000);
+                            const srcId = window._editStudentSourceModalId;
+                            window._editStudentSourceModalId = null;
+                            if (srcId) {
+                                const srcEl = document.getElementById(srcId);
+                                if (srcEl) {
+                                    bootstrap.Modal.getOrCreateInstance(srcEl).show();
+                                    if (srcId === 'studentDetailsOnlyModal' && window.openStudentDetailsModal) {
+                                        window.openStudentDetailsModal(document.getElementById('studentSearchInput')?.value || '');
+                                    } else if (srcId === 'viewCredentialsModal' && window.renderCredentialsList) {
+                                        window.renderCredentialsList();
+                                    }
+                                }
+                            }
+                        }, 600);
                     } else {
-                        const errText = await res.text().catch(() => res.status);
-                        alertBox.classList.add('alert-danger');
-                        alertBox.innerText = errText || 'Failed to update student.';
+                        let msg = 'Failed to update student.';
+                        try {
+                            const errJson = await res.json();
+                            if (errJson && errJson.error) msg = errJson.error;
+                        } catch (_) {
+                            const txt = await res.text().catch(() => '');
+                            if (txt) msg = txt;
+                        }
+                        showEditErr(msg);
                     }
                 } catch (err) {
                     console.error(err);
@@ -10119,25 +10876,24 @@ async function initSubstitutionModal() {
                             const computedUsername = f.user ? f.user.username : username;
                             const password = getStoredPassword(computedUsername) || 'faculty123';
                             const deptName = f.department ? f.department.name : '-';
-                            const personalEmail = f.user ? (f.user.personalEmail || '-') : '-';
-                            const collegeEmail = f.user ? (f.user.email || '-') : '-';
+                            const collegeEmail = f.collegeEmail || (f.user ? (f.user.email || '-') : '-');
 
                             body.innerHTML = `
                     <div class="row g-3 small">
                         <div class="col-12 text-center mb-3">
                             <i class="fa-solid fa-user-tie fa-4x text-info mb-2"></i>
-                            <h4 class="text-white fw-bold mb-0">${f.displayName || f.name || '-'}</h4>
-                            <span class="badge bg-secondary mt-1">${deptName}</span>
+                            <h4 class="text-white fw-bold mb-0">${escapeHtml(_getFacultyDisplayName(f))}</h4>
+                            <span class="badge bg-secondary mt-1">${escapeHtml(deptName)}</span>
                         </div>
                         <div class="col-12"><hr class="border-secondary my-1"></div>
-                        <div class="col-12"><strong>Faculty Name:</strong><br>${f.name || '-'}</div>
-                        <div class="col-6"><strong>Display Name:</strong><br>${f.displayName || '-'}</div>
-                        <div class="col-6"><strong>Department:</strong><br>${deptName}</div>
-                        <div class="col-6"><strong>Personal Email:</strong><br>${personalEmail}</div>
-                        <div class="col-6"><strong>College Email:</strong><br>${collegeEmail}</div>
+                        <div class="col-6"><strong>Name:</strong><br>${escapeHtml(_getFacultyDisplayName(f))}</div>
+                        <div class="col-6"><strong>Designation:</strong><br>${escapeHtml(f.designation || '-')}</div>
+                        <div class="col-6"><strong>Faculty ID:</strong><br>${escapeHtml(f.employeeId || '-')}</div>
+                        <div class="col-6"><strong>Department:</strong><br>${escapeHtml(deptName)}</div>
+                        <div class="col-12"><strong>College Email:</strong><br>${escapeHtml(collegeEmail)}</div>
                         <div class="col-12"><hr class="border-secondary my-1"></div>
-                        <div class="col-6"><strong>Username:</strong><br><code>${computedUsername}</code></div>
-                        <div class="col-6"><strong>Password:</strong><br><code class="text-warning">${password}</code></div>
+                        <div class="col-6"><strong>Username:</strong><br><code>${escapeHtml(computedUsername)}</code></div>
+                        <div class="col-6"><strong>Password:</strong><br><code class="text-warning">${escapeHtml(password)}</code></div>
                     </div>`;
                         } else {
                             body.innerHTML = '<div class="alert alert-warning">Your faculty record could not be found.</div>';
@@ -10165,14 +10921,111 @@ async function initSubstitutionModal() {
 
 
 
+            function _populateClassMentorOptions() {
+                const faculties = (window.classAdvisorFacultyData || []).filter(f => f && f.id != null);
+                const selClass = document.getElementById('advisorSelectClass');
+                const selFac = document.getElementById('advisorSelectFaculty');
+                const selT1 = document.getElementById('advisorSelectTutor1');
+                const selT2 = document.getElementById('advisorSelectTutor2');
+                if (!selFac) return;
+
+                const selectedClass = String(selClass?.value || '').trim();
+                const curAdvisorId = String(selFac.value || '');
+                const curT1Id = String(selT1?.value || '');
+                const curT2Id = String(selT2?.value || '');
+
+                const buildOptions = (roleKind, excludeIds) => faculties.map(f => {
+                    const idStr = String(f.id);
+                    const disp = _getFacultyDisplayName(f) !== '-' ? _getFacultyDisplayName(f) : (f.employeeId || idStr);
+                    const dept = f.department ? (f.department.code || f.department.name || '-') : (f.dept || '-');
+                    const advFor = String(f.classAdvisorFor || '').trim();
+                    const tutFor = String(f.tutorFor || '').trim();
+
+                    let disabled = false;
+                    let note = dept;
+                    if (excludeIds.includes(idStr)) {
+                        disabled = true;
+                        note = `${dept} - Already selected in another role`;
+                    } else if (roleKind === 'ADVISOR' && tutFor) {
+                        disabled = true;
+                        note = `${dept} - Tutor (${tutFor})`;
+                    } else if (roleKind === 'TUTOR' && advFor) {
+                        disabled = true;
+                        note = `${dept} - Class Advisor (${advFor})`;
+                    } else if (roleKind === 'TUTOR' && tutFor && selectedClass && tutFor.toLowerCase() !== selectedClass.toLowerCase()) {
+                        disabled = true;
+                        note = `${dept} - Tutor (${tutFor})`;
+                    } else if (roleKind === 'ADVISOR' && advFor && (!selectedClass || advFor.toLowerCase() !== selectedClass.toLowerCase())) {
+                        note = `${dept} - Advisor (${advFor})`;
+                    }
+                    return `<option value="${escapeHtml(idStr)}"${disabled ? ' disabled' : ''}>${escapeHtml(disp)} (${escapeHtml(note)})</option>`;
+                }).join('');
+
+                const advExcludes = [curT1Id, curT2Id].filter(Boolean);
+                selFac.innerHTML = '<option value="">-- Choose Class Advisor --</option>' + buildOptions('ADVISOR', advExcludes);
+                if (curAdvisorId && Array.from(selFac.options).some(o => o.value === curAdvisorId && !o.disabled)) {
+                    selFac.value = curAdvisorId;
+                }
+
+                if (selT1) {
+                    const t1Excludes = [curAdvisorId, curT2Id].filter(Boolean);
+                    selT1.innerHTML = '<option value="">-- None (Optional) --</option>' + buildOptions('TUTOR', t1Excludes);
+                    if (curT1Id && Array.from(selT1.options).some(o => o.value === curT1Id && !o.disabled)) {
+                        selT1.value = curT1Id;
+                    }
+                }
+                if (selT2) {
+                    const t2Excludes = [curAdvisorId, curT1Id].filter(Boolean);
+                    selT2.innerHTML = '<option value="">-- None (Optional) --</option>' + buildOptions('TUTOR', t2Excludes);
+                    if (curT2Id && Array.from(selT2.options).some(o => o.value === curT2Id && !o.disabled)) {
+                        selT2.value = curT2Id;
+                    }
+                }
+            }
+
+            window.onClassMentorSelectChange = function (changedField) {
+                const selClass = document.getElementById('advisorSelectClass');
+                const selFac = document.getElementById('advisorSelectFaculty');
+                const selT1 = document.getElementById('advisorSelectTutor1');
+                const selT2 = document.getElementById('advisorSelectTutor2');
+                const alertBox = document.getElementById('manageAdvisorAlert');
+                if (alertBox) alertBox.classList.add('d-none');
+
+                if (changedField === 'class' && selClass) {
+                    const cls = String(selClass.value || '').trim().toLowerCase();
+                    const faculties = window.classAdvisorFacultyData || [];
+                    const adv = faculties.find(f => String(f.classAdvisorFor || '').trim().toLowerCase() === cls);
+                    const tuts = faculties.filter(f => String(f.tutorFor || '').trim().toLowerCase() === cls);
+                    if (selFac) selFac.value = adv ? String(adv.id) : '';
+                    if (selT1) selT1.value = tuts[0] ? String(tuts[0].id) : '';
+                    if (selT2) selT2.value = tuts[1] ? String(tuts[1].id) : '';
+                }
+                _populateClassMentorOptions();
+            };
+
+            window.editClassMentors = function (sectionName) {
+                const selClass = document.getElementById('advisorSelectClass');
+                if (selClass) {
+                    selClass.value = sectionName;
+                    window.onClassMentorSelectChange('class');
+                    selClass.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+            };
+
             window.renderManageClassAdvisors = async function () {
                 const selFac = document.getElementById('advisorSelectFaculty');
+                const selT1 = document.getElementById('advisorSelectTutor1');
+                const selT2 = document.getElementById('advisorSelectTutor2');
                 const selClass = document.getElementById('advisorSelectClass');
                 const tbody = document.getElementById('classAdvisorsTbody');
+                const alertBox = document.getElementById('manageAdvisorAlert');
+                if (alertBox) alertBox.classList.add('d-none');
 
                 if (selFac) selFac.innerHTML = '<option value="">-- Loading Faculty --</option>';
+                if (selT1) selT1.innerHTML = '<option value="">-- Loading Faculty --</option>';
+                if (selT2) selT2.innerHTML = '<option value="">-- Loading Faculty --</option>';
                 if (selClass) selClass.innerHTML = '<option value="">-- Loading Classes --</option>';
-                if (tbody) tbody.innerHTML = '<tr><td colSpan="3" class="text-center text-muted">Loading...</td></tr>';
+                if (tbody) tbody.innerHTML = '<tr><td colSpan="5" class="text-center text-muted">Loading...</td></tr>';
 
                 try {
                     const fetchFn = (typeof apiFetch === 'function') ? apiFetch : fetch;
@@ -10191,56 +11044,83 @@ async function initSubstitutionModal() {
                     }
                     window.classAdvisorFacultyData = faculties;
 
-                    if (selFac) {
-                        const facOptions = faculties.filter(f => f.id != null).map(f => {
-                            const val = f.id;
-                            const disp = f.displayName || f.name || (f.firstName ? f.firstName + ' ' + (f.lastName || '') : val);
-                            const dept = f.department ? (f.department.name || f.department) : (f.dept || '-');
-                            return `<option value="${val}">${disp} (${dept})</option>`;
-                        }).join('');
-                        selFac.innerHTML = '<option value="">-- Choose Faculty --</option>' + facOptions;
-                    }
-
                     let sections = typeof activeSections !== 'undefined' && Array.isArray(activeSections)
                         ? activeSections.map(section => String(section.name || '').trim()).filter(Boolean)
                         : [];
                     if (sections.length === 0) {
                         sections = sectionRecords.map(section => String(section.sectionName || section.name || '').trim()).filter(Boolean);
                     }
-
+                    // Include any classes currently assigned on teacher records too
+                    faculties.forEach(f => {
+                        if (f.classAdvisorFor && f.classAdvisorFor.trim()) sections.push(f.classAdvisorFor.trim());
+                        if (f.tutorFor && f.tutorFor.trim()) sections.push(f.tutorFor.trim());
+                    });
                     sections = [...new Set(sections)].sort();
 
                     if (selClass) {
+                        const prevClass = selClass.value || '';
                         selClass.innerHTML = '<option value="">-- Choose Class --</option>' + sections.map(s =>
-                            `<option value="${s}">${s}</option>`
+                            `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`
                         ).join('');
+                        if (prevClass && sections.includes(prevClass)) selClass.value = prevClass;
                     }
 
+                    _populateClassMentorOptions();
+
                     if (tbody) {
-                        const advisors = faculties.filter(f => f.classAdvisorFor && f.classAdvisorFor.trim() !== '');
-                        if (advisors.length === 0) {
-                            tbody.innerHTML = '<tr><td colSpan="3" class="text-center text-muted">No class advisors assigned yet.</td></tr>';
+                        const byClass = new Map();
+                        const ensureCls = (clsName) => {
+                            const key = String(clsName || '').trim().toUpperCase();
+                            if (!byClass.has(key)) {
+                                byClass.set(key, { className: String(clsName || '').trim(), advisor: null, tutors: [] });
+                            }
+                            return byClass.get(key);
+                        };
+                        faculties.forEach(f => {
+                            if (f.classAdvisorFor && f.classAdvisorFor.trim() !== '') {
+                                ensureCls(f.classAdvisorFor).advisor = f;
+                            }
+                            if (f.tutorFor && f.tutorFor.trim() !== '') {
+                                ensureCls(f.tutorFor).tutors.push(f);
+                            }
+                        });
+
+                        const classRows = Array.from(byClass.values()).sort((a, b) => a.className.localeCompare(b.className));
+                        if (classRows.length === 0) {
+                            tbody.innerHTML = '<tr><td colSpan="5" class="text-center text-muted">No class advisors or tutors assigned yet.</td></tr>';
                         } else {
-                            tbody.innerHTML = advisors.map(a => {
-                                const disp = a.displayName || a.name || [a.firstName, a.lastName].filter(Boolean).join(' ') || a.employeeId || 'Faculty';
-                                return `
-                <tr>
-                    <td>${disp}</td>
-                    <td><span class="badge bg-success">${a.classAdvisorFor}</span></td>
-                    <td class="text-center">
-                        <button class="btn btn-sm btn-outline-danger" onclick="window.removeClassAdvisor(${a.id})" title="Remove Advisor">
-                            <i class="fa-solid fa-trash"></i>
-                        </button>
-                    </td>
-                </tr>
-                                `}).join('');
+                            const renderMentorBadge = (f, removeFnName) => {
+                                if (!f) return '<span class="text-muted">-</span>';
+                                const disp = _getFacultyDisplayName(f) !== '-' ? _getFacultyDisplayName(f) : (f.employeeId || 'Faculty');
+                                return `<div class="d-inline-flex align-items-center gap-1">
+                                    <span>${escapeHtml(disp)}</span>
+                                    <button type="button" class="btn btn-xs btn-outline-danger py-0 px-1" onclick="window.${removeFnName}(${f.id})" title="Remove">
+                                        <i class="fa-solid fa-xmark"></i>
+                                    </button>
+                                </div>`;
+                            };
+                            tbody.innerHTML = classRows.map(row => `
+                                <tr>
+                                    <td><span class="badge bg-success">${escapeHtml(row.className)}</span></td>
+                                    <td>${renderMentorBadge(row.advisor, 'removeClassAdvisor')}</td>
+                                    <td>${renderMentorBadge(row.tutors[0], 'removeClassTutor')}</td>
+                                    <td>${renderMentorBadge(row.tutors[1], 'removeClassTutor')}</td>
+                                    <td class="text-center">
+                                        <button type="button" class="btn btn-sm btn-outline-warning py-0 px-2" onclick="window.editClassMentors('${escapeHtml(row.className)}')" title="Edit Class Advisor & Tutors">
+                                            <i class="fa-solid fa-pen"></i> Edit
+                                        </button>
+                                    </td>
+                                </tr>
+                            `).join('');
                         }
                     }
                 } catch (error) {
                     console.error('Error loading class advisors:', error);
                     if (selFac) selFac.innerHTML = '<option value="">-- Faculty could not be loaded --</option>';
+                    if (selT1) selT1.innerHTML = '<option value="">-- Faculty could not be loaded --</option>';
+                    if (selT2) selT2.innerHTML = '<option value="">-- Faculty could not be loaded --</option>';
                     if (selClass) selClass.innerHTML = '<option value="">-- Classes could not be loaded --</option>';
-                    if (tbody) tbody.innerHTML = '<tr><td colSpan="3" class="text-center text-danger">Could not load class advisors. Please try again.</td></tr>';
+                    if (tbody) tbody.innerHTML = '<tr><td colSpan="5" class="text-center text-danger">Could not load class advisors & tutors. Please try again.</td></tr>';
                 }
             };
 
@@ -10267,53 +11147,116 @@ async function initSubstitutionModal() {
 
             window.assignClassAdvisor = async function () {
                 const selFac = document.getElementById('advisorSelectFaculty');
+                const selT1 = document.getElementById('advisorSelectTutor1');
+                const selT2 = document.getElementById('advisorSelectTutor2');
                 const selClass = document.getElementById('advisorSelectClass');
-                const facultyId = selFac?.value;
-                const className = selClass?.value;
+                const alertBox = document.getElementById('manageAdvisorAlert');
 
-                if (!facultyId || !className) {
-                    alert('Please select both faculty and class.');
+                const showAdvisorErr = (msg) => {
+                    if (alertBox) {
+                        alertBox.classList.remove('d-none', 'alert-success');
+                        alertBox.classList.add('alert-danger');
+                        alertBox.innerText = msg;
+                    } else {
+                        alert(msg);
+                    }
+                };
+                if (alertBox) alertBox.classList.add('d-none');
+
+                const facultyId = String(selFac?.value || '').trim();
+                const tutor1Id = String(selT1?.value || '').trim();
+                const tutor2Id = String(selT2?.value || '').trim();
+                const className = String(selClass?.value || '').trim();
+
+                if (!className || !facultyId) {
+                    showAdvisorErr('Please select both Class / Section and Class Advisor.');
+                    return;
+                }
+                if (facultyId === tutor1Id || facultyId === tutor2Id) {
+                    showAdvisorErr('Same faculty cannot be assigned as both Class Advisor and Tutor.');
+                    return;
+                }
+                if (tutor1Id && tutor1Id === tutor2Id) {
+                    showAdvisorErr('Tutor 1 and Tutor 2 must be different faculty members.');
                     return;
                 }
 
-                const faculty = (window.classAdvisorFacultyData || []).find(item => String(item.id) === String(facultyId));
+                const faculties = window.classAdvisorFacultyData || [];
+                const faculty = faculties.find(item => String(item.id) === facultyId);
                 if (!faculty) {
-                    showToast('Assignment failed', 'Select a faculty member from the server list and try again.', 'error');
+                    showAdvisorErr('Select a faculty member from the server list and try again.');
                     return;
                 }
+                if (faculty.tutorFor && faculty.tutorFor.trim() !== '') {
+                    showAdvisorErr(`${_getFacultyDisplayName(faculty)} is already assigned as Tutor (${faculty.tutorFor}) and cannot be both Class Advisor and Tutor.`);
+                    return;
+                }
+                for (const tId of [tutor1Id, tutor2Id].filter(Boolean)) {
+                    const tut = faculties.find(item => String(item.id) === tId);
+                    if (tut && tut.classAdvisorFor && tut.classAdvisorFor.trim() !== '') {
+                        showAdvisorErr(`${_getFacultyDisplayName(tut)} is already Class Advisor (${tut.classAdvisorFor}) and cannot be both Class Advisor and Tutor.`);
+                        return;
+                    }
+                    if (tut && tut.tutorFor && tut.tutorFor.trim() !== '' && tut.tutorFor.trim().toLowerCase() !== className.toLowerCase()) {
+                        showAdvisorErr(`${_getFacultyDisplayName(tut)} is already assigned as Tutor for ${tut.tutorFor}.`);
+                        return;
+                    }
+                }
+
                 const authCheck = _getValidAdminToken();
                 if (!authCheck.ok) {
                     showToast('Admin sign-in required', authCheck.reason, 'error');
+                    showAdvisorErr(authCheck.reason);
                     return;
                 }
 
-                const existing = (window.classAdvisorFacultyData || []).find(item =>
+                const existing = faculties.find(item =>
                     item.classAdvisorFor && item.classAdvisorFor.toLowerCase() === className.toLowerCase()
-                    && String(item.id) !== String(facultyId));
-                if (existing && !confirm(`Class ${className} is already assigned to ${existing.displayName || existing.name}. Reassign?`)) {
+                    && String(item.id) !== facultyId);
+                if (existing && !confirm(`Class ${className} currently has Class Advisor ${_getFacultyDisplayName(existing)}. Update assignment?`)) {
                     return;
                 }
 
                 try {
                     const fetchFn = (typeof apiFetch === 'function') ? apiFetch : fetch;
-                    const response = await fetchFn(`/api/teachers/${encodeURIComponent(facultyId)}/class-advisor`, {
+                    const response = await fetchFn('/api/teachers/class-mentors', {
                         method: 'PUT',
                         headers: {
                             'Content-Type': 'application/json',
                             'Authorization': 'Bearer ' + authCheck.token
                         },
-                        body: JSON.stringify({ sectionName: className })
+                        body: JSON.stringify({
+                            sectionName: className,
+                            advisorId: facultyId,
+                            tutor1Id: tutor1Id || null,
+                            tutor2Id: tutor2Id || null
+                        })
                     });
                     if (!response.ok) {
-                        const detail = await response.text().catch(() => '');
-                        if (response.status === 401 || response.status === 403) {
-                            throw new Error(detail || 'Admin access was denied. Sign out and sign in again with an authenticated administrator account.');
+                        let msg = `Request failed (${response.status}).`;
+                        try {
+                            const errJson = await response.json();
+                            if (errJson && errJson.error) msg = errJson.error;
+                        } catch (_) {
+                            const detail = await response.text().catch(() => '');
+                            if (detail) msg = detail;
                         }
-                        throw new Error(detail || `Request failed (${response.status}).`);
+                        if (response.status === 401 || response.status === 403) {
+                            msg = msg || 'Admin access was denied. Sign out and sign in again with an authenticated administrator account.';
+                        }
+                        throw new Error(msg);
                     }
 
                     await window.renderManageClassAdvisors();
-                    showToast('Assigned', `${faculty.displayName || faculty.name} is now the Class Advisor for ${className}.`);
+                    if (typeof syncStaffDirectoryFromBackend === 'function') {
+                        syncStaffDirectoryFromBackend().catch(() => {});
+                    }
+                    if (alertBox) {
+                        alertBox.classList.remove('d-none', 'alert-danger');
+                        alertBox.classList.add('alert-success');
+                        alertBox.innerText = `Saved Class Advisor & Tutors for ${className}.`;
+                    }
+                    showToast('Assigned', `${_getFacultyDisplayName(faculty)} assigned as Class Advisor for ${className}.`);
 
                     const credentialsModal = document.getElementById('viewCredentialsModal');
                     if (window.renderCredentialsList && credentialsModal?.classList.contains('show')) {
@@ -10321,6 +11264,7 @@ async function initSubstitutionModal() {
                     }
                 } catch (error) {
                     console.error('Error assigning class advisor:', error);
+                    showAdvisorErr(error.message || 'Could not save this class advisor & tutor assignment.');
                     showToast('Assignment failed', error.message || 'Could not save this class advisor assignment.', 'error');
                 }
             };
@@ -10349,7 +11293,7 @@ async function initSubstitutionModal() {
                     }
 
                     await window.renderManageClassAdvisors();
-                    showToast('Removed', `Class Advisor role removed for ${faculty?.displayName || faculty?.name || 'faculty member'}.`);
+                    showToast('Removed', `Class Advisor role removed for ${faculty ? _getFacultyDisplayName(faculty) : 'faculty member'}.`);
 
                     const credentialsModal = document.getElementById('viewCredentialsModal');
                     if (window.renderCredentialsList && credentialsModal?.classList.contains('show')) {
@@ -10358,6 +11302,33 @@ async function initSubstitutionModal() {
                 } catch (error) {
                     console.error('Error removing class advisor:', error);
                     showToast('Removal failed', error.message || 'Could not remove this class advisor.', 'error');
+                }
+            };
+
+            window.removeClassTutor = async function (facultyId) {
+                if (!confirm('Are you sure you want to remove this Class Tutor?')) return;
+                const faculty = (window.classAdvisorFacultyData || []).find(item => String(item.id) === String(facultyId));
+                try {
+                    const authCheck = _getValidAdminToken();
+                    if (!authCheck.ok) {
+                        throw new Error(authCheck.reason);
+                    }
+                    const fetchFn = (typeof apiFetch === 'function') ? apiFetch : fetch;
+                    const response = await fetchFn(`/api/teachers/${encodeURIComponent(facultyId)}/tutor`, {
+                        method: 'DELETE',
+                        headers: {
+                            'Authorization': 'Bearer ' + authCheck.token
+                        }
+                    });
+                    if (!response.ok) {
+                        const detail = await response.text().catch(() => '');
+                        throw new Error(detail || `Request failed (${response.status}).`);
+                    }
+                    await window.renderManageClassAdvisors();
+                    showToast('Removed', `Tutor role removed for ${faculty ? _getFacultyDisplayName(faculty) : 'faculty member'}.`);
+                } catch (error) {
+                    console.error('Error removing tutor:', error);
+                    showToast('Removal failed', error.message || 'Could not remove this class tutor.', 'error');
                 }
             };
 
@@ -10493,7 +11464,7 @@ async function initSubstitutionModal() {
             }
 
             function _detectSpreadsheetDomain(headerSet, matrix) {
-                if (_hasHeaderKey(headerSet, ['Employee ID', 'Faculty ID', 'Emp ID', 'Subject Handling', 'Faculty Name', 'Mobile Number 1', 'Mobile 1', 'phone1'])) {
+                if (_hasHeaderKey(headerSet, ['Employee ID', 'Faculty ID', 'Emp ID', 'Designation', 'Subject Handling', 'Faculty Name', 'Mobile Number 1', 'Mobile 1', 'phone1'])) {
                     return 'Faculty';
                 }
                 if (_hasHeaderKey(headerSet, ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Resident Type', 'Hostel Block'])) {
@@ -10540,7 +11511,7 @@ async function initSubstitutionModal() {
                     VENUE: {
                         label: 'Venues',
                         expectedHint: 'Venue Name, Type, Block, Capacity',
-                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Faculty Name', 'First Name', 'Last Name', 'Personal Email', 'College Email', 'Official Email', 'Mobile Number', 'Mobile Number 1', 'Mobile 1', 'Phone', 'Phone 1', 'Subject Handling', 'Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Resident Type', 'Hostel Block', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
+                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Designation', 'Faculty Name', 'First Name', 'Last Name', 'Personal Email', 'College Email', 'Official Email', 'Mobile Number', 'Mobile Number 1', 'Mobile 1', 'Phone', 'Phone 1', 'Subject Handling', 'Register Number', 'Reg No', 'Roll Number', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Resident Type', 'Hostel Block', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
                         isValid: () => {
                             const hasDirectVenue = _hasHeaderKey(headerSet, ['Venue Name', 'Venue', 'Room', 'Room Number', 'Lab Name', 'Classroom']);
                             const hasNameAndMeta = headerSet.has('name') && _hasHeaderKey(headerSet, ['Type', 'Venue Type', 'Block', 'Building', 'Capacity', 'Seats']);
@@ -10560,7 +11531,7 @@ async function initSubstitutionModal() {
                     SUBJECT: {
                         label: 'Subjects',
                         expectedHint: 'Subject Code, Subject Name, Faculty Incharge, Venue',
-                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Faculty Name', 'First Name', 'Last Name', 'Personal Email', 'College Email', 'Official Email', 'Mobile Number', 'Mobile Number 1', 'Mobile 1', 'Subject Handling', 'Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Resident Type', 'Hostel Block', 'Venue Name', 'Venue Type', 'Block', 'Capacity', 'Seats', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
+                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Designation', 'Faculty Name', 'First Name', 'Last Name', 'Personal Email', 'College Email', 'Official Email', 'Mobile Number', 'Mobile Number 1', 'Mobile 1', 'Subject Handling', 'Register Number', 'Reg No', 'Roll Number', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Parent Mobile 1', 'Resident Type', 'Hostel Block', 'Venue Name', 'Venue Type', 'Block', 'Capacity', 'Seats', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
                         isValid: () => {
                             const hasCode = _hasHeaderKey(headerSet, ['Subject Code', 'Course Code', 'Code']);
                             const hasTitle = _hasHeaderKey(headerSet, ['Subject Name', 'Subject Title', 'Title', 'Short Name', 'Name']);
@@ -10569,8 +11540,8 @@ async function initSubstitutionModal() {
                     },
                     STUDENT: {
                         label: 'Students',
-                        expectedHint: 'Register Number, First Name, Last Name, Department, Class, Section',
-                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Staff ID', 'Faculty Name', 'Subject Handling', 'Mobile Number 1', 'Mobile Number 2', 'Mobile 1', 'Mobile 2', 'Venue Name', 'Venue Type', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
+                        expectedHint: 'Register Number, Roll Number, Name, Department, Class, Section',
+                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Designation', 'Staff ID', 'Faculty Name', 'Subject Handling', 'Mobile Number 1', 'Mobile Number 2', 'Mobile 1', 'Mobile 2', 'Venue Name', 'Venue Type', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
                         isValid: () => {
                             const hasReg = _hasHeaderKey(headerSet, ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum']);
                             const hasName = _hasHeaderKey(headerSet, ['First Name', 'Student Name', 'Full Name', 'Name']);
@@ -10579,18 +11550,18 @@ async function initSubstitutionModal() {
                     },
                     FACULTY: {
                         label: 'Faculty',
-                        expectedHint: 'Employee ID, First Name, Last Name, Personal Email, College Email, Department, Subject Handling',
-                        forbidden: ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Register No / Username', 'Reg No / Username', 'Username', 'Student Name', 'Student ID', 'Admission No', 'USN', 'Parent 1 Mobile', 'Parent 2 Mobile', 'Parent Phone 1', 'Parent Phone 2', 'Parent Mobile 1', 'Parent Mobile 2', 'Parent Phone', 'Parent Mobile', 'Resident Type', 'Resident', 'Hostel Block', 'Room Number', 'Room No', 'Class', 'Section', 'Sec', 'Section / Dept', 'Semester', 'Sem', 'Batch', 'Year', 'Venue Name', 'Venue Type', 'Block', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
+                        expectedHint: 'Faculty ID, Name, Designation, College Email, Department, Subject Handling',
+                        forbidden: ['Register Number', 'Reg No', 'Roll Number', 'Roll No', 'Register No', 'RegNum', 'Register No / Username', 'Reg No / Username', 'Username', 'Student Name', 'Student ID', 'Admission No', 'USN', 'Parent 1 Mobile', 'Parent 2 Mobile', 'Parent Phone 1', 'Parent Phone 2', 'Parent Mobile 1', 'Parent Mobile 2', 'Parent Phone', 'Parent Mobile', 'Resident Type', 'Resident', 'Hostel Block', 'Room Number', 'Room No', 'Class', 'Section', 'Sec', 'Section / Dept', 'Semester', 'Sem', 'Batch', 'Year', 'Venue Name', 'Venue Type', 'Block', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Name', 'Subject Title', 'Short Name', 'Faculty Incharge', 'Day', 'Day Order', 'Weekday', 'Period 1', 'P1'],
                         isValid: () => {
-                            const hasIdentity = _hasHeaderKey(headerSet, ['Employee ID', 'Faculty ID', 'Emp ID', 'Faculty Name', 'First Name', 'Full Name', 'Name']);
-                            const hasFacultyDetail = _hasHeaderKey(headerSet, ['Employee ID', 'Faculty ID', 'Emp ID', 'Last Name', 'Personal Email', 'College Email', 'Official Email', 'Email', 'Mobile Number 1', 'Mobile 1', 'Mobile Number', 'Phone 1', 'Phone', 'Subject Handling', 'Department', 'Dept']);
+                            const hasIdentity = _hasHeaderKey(headerSet, ['Faculty ID', 'Employee ID', 'Emp ID', 'Faculty Name', 'First Name', 'Full Name', 'Name']);
+                            const hasFacultyDetail = _hasHeaderKey(headerSet, ['Faculty ID', 'Employee ID', 'Emp ID', 'Designation', 'Last Name', 'College Email', 'Official Email', 'Email', 'Mobile Number 1', 'Mobile 1', 'Mobile Number', 'Phone 1', 'Phone', 'Subject Handling', 'Department', 'Dept']);
                             return hasIdentity && hasFacultyDetail;
                         }
                     },
                     TIMETABLE: {
                         label: 'Timetable',
                         expectedHint: 'Day, Period 1..Period 7 (or P1..P7)',
-                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Faculty Name', 'Personal Email', 'College Email', 'Official Email', 'Mobile Number 1', 'Subject Handling', 'Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Resident Type', 'Venue Name', 'Venue Type', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Title', 'Subject Name'],
+                        forbidden: ['Employee ID', 'Faculty ID', 'Emp ID', 'Designation', 'Faculty Name', 'Personal Email', 'College Email', 'Official Email', 'Mobile Number 1', 'Subject Handling', 'Register Number', 'Reg No', 'Roll Number', 'Roll No', 'Register No', 'RegNum', 'Student Name', 'Parent 1 Mobile', 'Parent Phone 1', 'Resident Type', 'Venue Name', 'Venue Type', 'Capacity', 'Seats', 'Subject Code', 'Course Code', 'Subject Title', 'Subject Name'],
                         isValid: () => {
                             const hasDay = _hasHeaderKey(headerSet, ['Day', 'Day Order', 'Weekday'])
                                 || (Array.isArray(matrix) && matrix.slice(0, 8).filter(r => r && _normalizeExcelDay(r[0])).length >= 2);
@@ -10673,7 +11644,7 @@ async function initSubstitutionModal() {
                         });
 
                     const headers = [
-                        'First Name', 'Last Name', 'Register Number',
+                        'Name', 'Roll Number', 'Register Number',
                         'Personal Email', 'College Email', 'Mobile Number',
                         'Parent 1 Mobile', 'Parent 2 Mobile', 'Resident Type',
                         'Hostel Block', 'Room Number', 'Department',
@@ -10682,14 +11653,11 @@ async function initSubstitutionModal() {
 
                     const rows = students.map(s => {
                         const meta = formatMeta(s);
-                        const rawName = String(s.firstName || s.name || '').trim();
-                        const nameParts = rawName.split(/\s+/);
-                        const fName = s.firstName || nameParts[0] || '';
-                        const lName = s.lastName || (nameParts.length > 1 ? nameParts.slice(1).join(' ') : '');
+                        const fullName = _getStudentDisplayName(s);
                         const fullSec = s.section && s.section.sectionName ? s.section.sectionName : (s.sec || meta.secDisplay || '');
                         return {
-                            'First Name': fName,
-                            'Last Name': lName,
+                            'Name': fullName === '-' ? '' : fullName,
+                            'Roll Number': s.rollNumber || '',
                             'Register Number': s.registerNumber || s.roll || '',
                             'Personal Email': s.email || s.personalEmail || '',
                             'College Email': s.collegeEmail || '',
@@ -10743,10 +11711,13 @@ async function initSubstitutionModal() {
                     const reasons = [];
                     for (let idx = 0; idx < rows.length; idx++) {
                         const r = rows[idx];
-                        const regNo = _pickCol(r, ['Register Number', 'Reg No', 'Roll No', 'Register No', 'RegNum', 'registerNumber']);
-                        const rawName = _pickCol(r, ['First Name', 'firstName', 'Student Name', 'Full Name', 'Name']);
+                        const regNo = _pickCol(r, ['Register Number', 'Reg No', 'Register No', 'RegNum', 'registerNumber', 'Roll No']);
+                        const rawName = _pickCol(r, ['Name', 'Student Name', 'Full Name', 'First Name', 'firstName']);
                         const rawLast = _pickCol(r, ['Last Name', 'lastName']);
-                        const { firstName, lastName } = _splitFullName(rawName, rawLast);
+                        const rollNumber = _pickCol(r, ['Roll Number', 'Roll No', 'rollNumber']);
+                        const { firstName, lastName } = rawLast
+                            ? _splitFullName(rawName, rawLast)
+                            : { firstName: String(rawName || '').trim(), lastName: '' };
                         if (!regNo || !firstName) {
                             failed++;
                             reasons.push(`Row ${idx + 2}: missing Register Number or Name`);
@@ -10788,6 +11759,7 @@ async function initSubstitutionModal() {
                         const payload = {
                             firstName,
                             lastName,
+                            rollNumber,
                             registerNumber: regNo,
                             email,
                             collegeEmail,
@@ -10861,22 +11833,17 @@ async function initSubstitutionModal() {
                     }
 
                     const headers = [
-                        'Employee ID', 'First Name', 'Last Name',
-                        'Personal Email', 'College Email', 'Mobile Number 1',
+                        'Faculty ID', 'Name', 'Designation',
+                        'College Email', 'Mobile Number 1',
                         'Mobile Number 2', 'Department', 'Subject Handling'
                     ];
 
                     const rows = teachers.map(t => {
-                        const rawName = String(t.firstName || t.name || t.displayName || '').trim();
-                        const nameParts = rawName.split(/\s+/);
-                        const fName = t.firstName || nameParts[0] || '';
-                        const lName = t.lastName || (nameParts.length > 1 ? nameParts.slice(1).join(' ') : '');
                         const dept = t.department ? (t.department.code || t.department.name || '') : (t.dept || '');
                         return {
-                            'Employee ID': t.employeeId || '',
-                            'First Name': fName,
-                            'Last Name': lName,
-                            'Personal Email': t.personalEmail || t.email || '',
+                            'Faculty ID': t.employeeId || '',
+                            'Name': _getFacultyDisplayName(t) === '-' ? '' : _getFacultyDisplayName(t),
+                            'Designation': t.designation || '',
                             'College Email': t.collegeEmail || '',
                             'Mobile Number 1': t.phone1 || t.phone || '',
                             'Mobile Number 2': t.phone2 || '',
@@ -10906,18 +11873,15 @@ async function initSubstitutionModal() {
 
                     const byEmpId = new Map();
                     const byCollegeEmail = new Map();
-                    const byPersonalEmail = new Map();
                     const byName = new Map();
                     const indexTeacher = (t) => {
                         if (!t) return;
                         const emp = String(t.employeeId || '').trim().toUpperCase();
                         const cEmail = String(t.collegeEmail || '').trim().toLowerCase();
-                        const pEmail = String(t.personalEmail || '').trim().toLowerCase();
-                        const fullName = `${t.firstName || ''} ${t.lastName || ''}`.trim().toLowerCase();
+                        const fullName = _getFacultyDisplayName(t).replace(/\s+/g, ' ').toLowerCase();
                         if (emp) byEmpId.set(emp, t);
                         if (cEmail) byCollegeEmail.set(cEmail, t);
-                        if (pEmail) byPersonalEmail.set(pEmail, t);
-                        if (fullName) byName.set(fullName, t);
+                        if (fullName && fullName !== '-') byName.set(fullName, t);
                     };
 
                     const existRes = await apiFetch('/api/teachers').catch(() => null);
@@ -10946,16 +11910,15 @@ async function initSubstitutionModal() {
                         });
                     }
                     const hasMatchedStudent = rows.some(r => {
-                        const emp = _pickCol(r, ['Employee ID', 'Faculty ID', 'Emp ID', 'ID', 'employeeId']).trim().toUpperCase();
-                        const cMail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'collegeEmail']).trim().toLowerCase();
-                        const pMail = _pickCol(r, ['Personal Email', 'Email', 'Mail', 'personalEmail']).trim().toLowerCase();
+                        const emp = _pickCol(r, ['Faculty ID', 'Employee ID', 'Emp ID', 'ID', 'employeeId']).trim().toUpperCase();
+                        const cMail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'Email', 'collegeEmail']).trim().toLowerCase();
                         const subj = _pickCol(r, ['Subject Handling', 'Subject', 'Subjects', 'subjectHandling']).trim();
                         const { firstName, lastName } = _splitFullName(
-                            _pickCol(r, ['First Name', 'firstName', 'Faculty Name', 'Full Name', 'Name']),
+                            _pickCol(r, ['Name', 'Faculty Name', 'Full Name', 'First Name', 'firstName']),
                             _pickCol(r, ['Last Name', 'lastName'])
                         );
                         const fullN = `${firstName} ${lastName}`.trim().replace(/\s+/g, ' ').toLowerCase();
-                        if ((emp && studentRegs.has(emp)) || (cMail && studentEmails.has(cMail)) || (pMail && studentEmails.has(pMail))) {
+                        if ((emp && studentRegs.has(emp)) || (cMail && studentEmails.has(cMail))) {
                             return true;
                         }
                         return !emp && !subj && fullN && studentFullNames.has(fullN);
@@ -10971,14 +11934,16 @@ async function initSubstitutionModal() {
                     const reasons = [];
                     for (let idx = 0; idx < rows.length; idx++) {
                         const r = rows[idx];
-                        const rawEmpId = _pickCol(r, ['Employee ID', 'Faculty ID', 'Emp ID', 'ID', 'employeeId']).trim();
-                        const rawCollegeEmail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'collegeEmail']).trim();
-                        const rawPersonalEmail = _pickCol(r, ['Personal Email', 'Email', 'Mail', 'personalEmail']).trim();
-                        const rawName = _pickCol(r, ['First Name', 'firstName', 'Faculty Name', 'Full Name', 'Name']);
-                        const rawLast = _pickCol(r, ['Last Name', 'lastName']);
+                        const rawEmpId = _pickCol(r, ['Faculty ID', 'Employee ID', 'Emp ID', 'ID', 'employeeId']).trim();
+                        const rawCollegeEmail = _pickCol(r, ['College Email', 'Official Email', 'College Mail ID', 'Email', 'collegeEmail']).trim();
+                        const rawDesignation = _pickCol(r, ['Designation', 'Role Title', 'Position', 'designation']).trim();
+                        const rawName = _pickCol(r, ['Name', 'Faculty Name', 'Full Name', 'First Name', 'firstName']).trim();
+                        const rawLast = _pickCol(r, ['Last Name', 'lastName']).trim();
 
-                        const { firstName, lastName } = _splitFullName(rawName, rawLast);
-                        if (!firstName) {
+                        const fullDisplayName = rawLast && !rawName.toLowerCase().endsWith(rawLast.toLowerCase())
+                            ? `${rawName} ${rawLast}`.trim()
+                            : rawName;
+                        if (!fullDisplayName) {
                             failed++;
                             reasons.push(`Row ${idx + 2}: missing Faculty Name`);
                             continue;
@@ -10986,25 +11951,21 @@ async function initSubstitutionModal() {
 
                         const empKey = rawEmpId.toUpperCase();
                         const cMailKey = rawCollegeEmail.toLowerCase();
-                        const pMailKey = rawPersonalEmail.toLowerCase();
-                        const fullKey = `${firstName} ${lastName}`.trim().toLowerCase();
+                        const fullKey = fullDisplayName.replace(/\s+/g, ' ').toLowerCase();
 
                         const dupInFile = (empKey && seenEmpInFile.has(empKey))
                             || (cMailKey && seenEmailInFile.has(cMailKey))
-                            || (pMailKey && seenEmailInFile.has(pMailKey))
-                            || (!empKey && !cMailKey && !pMailKey && fullKey && seenNameInFile.has(fullKey));
+                            || (!empKey && !cMailKey && fullKey && seenNameInFile.has(fullKey));
                         if (dupInFile) {
                             duplicateInFile++;
                             continue;
                         }
                         if (empKey) seenEmpInFile.add(empKey);
                         if (cMailKey) seenEmailInFile.add(cMailKey);
-                        if (pMailKey) seenEmailInFile.add(pMailKey);
                         if (fullKey) seenNameInFile.add(fullKey);
 
                         const existsInDb = (empKey && byEmpId.has(empKey))
                             || (cMailKey && byCollegeEmail.has(cMailKey))
-                            || (pMailKey && byPersonalEmail.has(pMailKey))
                             || (!empKey && fullKey && byName.has(fullKey));
                         if (existsInDb) {
                             alreadyExists++;
@@ -11012,16 +11973,15 @@ async function initSubstitutionModal() {
                         }
 
                         const dept = _pickCol(r, ['Department', 'Dept', 'Branch', 'department']) || 'CSE';
-                        const safeSlug = firstName.toLowerCase().replace(/[^a-z0-9]/g, '') || ('fac' + idx);
-                        const personalEmail = rawPersonalEmail || `${safeSlug}@example.com`;
+                        const safeSlug = fullDisplayName.toLowerCase().replace(/[^a-z0-9]/g, '') || ('fac' + idx);
                         const collegeEmail = rawCollegeEmail || `${safeSlug}@sece.ac.in`;
-                        const employeeId = rawEmpId || ('EMP' + Date.now().toString().slice(-5) + idx);
+                        const employeeId = rawEmpId || ('FAC' + Date.now().toString().slice(-5) + idx);
 
                         const payload = {
                             employeeId,
-                            firstName,
-                            lastName,
-                            personalEmail,
+                            firstName: fullDisplayName,
+                            lastName: '',
+                            designation: rawDesignation,
                             collegeEmail,
                             phone1: _pickCol(r, ['Mobile Number 1', 'Mobile 1', 'Mobile Number', 'Phone', 'phone1']) || '9999999999',
                             phone2: _pickCol(r, ['Mobile Number 2', 'Mobile 2', 'phone2']) || '',
@@ -14557,3 +15517,994 @@ async function initSubstitutionModal() {
                 }
             }, true);
         })();
+
+// =========================================================
+// FACULTY LEAVE & SUBSTITUTION ARRANGEMENT FORM (FACULTY VIEW ONLY)
+// =========================================================
+(function () {
+    const FACULTY_SUB_PERIOD_TIMINGS = [
+        '08.40 - 09.40',
+        '09.40 - 10.40',
+        '11.00 - 12.00',
+        '12.00 - 01.00',
+        '01.40 - 02.30',
+        '02.30 - 03.20',
+        '03.20 - 04.10'
+    ];
+
+    function _formatWeekday(dateStr) {
+        if (!dateStr) return '';
+        const d = new Date(`${dateStr}T00:00:00`);
+        if (Number.isNaN(d.getTime())) return '';
+        return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()] || '';
+    }
+
+    function _findTeacherForForm(nameOrTeacher, teachers) {
+        if (!nameOrTeacher || !Array.isArray(teachers)) return null;
+        if (typeof nameOrTeacher === 'object' && nameOrTeacher.id) {
+            const byId = teachers.find(t => String(t.id) === String(nameOrTeacher.id));
+            if (byId) return byId;
+        }
+        const empId = typeof nameOrTeacher === 'object' ? String(nameOrTeacher.employeeId || '').trim().toLowerCase() : '';
+        if (empId) {
+            const byEmp = teachers.find(t => String(t.employeeId || '').trim().toLowerCase() === empId);
+            if (byEmp) return byEmp;
+        }
+        const candidate = typeof nameOrTeacher === 'object' ? _getFacultyDisplayName(nameOrTeacher) : String(nameOrTeacher || '').trim();
+        if (!candidate || candidate === '-') return null;
+        const normTarget = typeof normalizeStaffCompare === 'function'
+            ? normalizeStaffCompare(candidate)
+            : candidate.toLowerCase();
+        return teachers.find(t => {
+            const tName = _getFacultyDisplayName(t);
+            const normT = typeof normalizeStaffCompare === 'function' ? normalizeStaffCompare(tName) : tName.toLowerCase();
+            return normT && (normT === normTarget || normT.includes(normTarget) || normTarget.includes(normT));
+        }) || null;
+    }
+
+    function _getTimetableSlotMeta(sub, absentTeacher, coverageList, teacherEntries, allEntries) {
+        const pIdx = Number.isInteger(Number(sub.pIdx)) ? Number(sub.pIdx) : Number(sub.periodIndex);
+        const slotNumber = Number.isInteger(pIdx) ? pIdx + 1 : null;
+        const secNorm = typeof normalizeSectionCompare === 'function'
+            ? normalizeSectionCompare(sub.sectionName || sub.section)
+            : String(sub.sectionName || sub.section || '').trim().toUpperCase();
+        const dayStr = String(sub.day || _formatWeekday(sub.date) || '').trim().toLowerCase();
+
+        let venue = '';
+        let periodSubject = '';
+
+        // 1. Check backend coverage requests first (they store subjectName & venueName)
+        const cov = (Array.isArray(coverageList) ? coverageList : []).find(c =>
+            c.date === sub.date &&
+            Number(c.periodIndex) === pIdx &&
+            (typeof normalizeSectionCompare === 'function'
+                ? normalizeSectionCompare(c.sectionName || c.section) === secNorm
+                : true)
+        );
+        if (cov) {
+            venue = String(cov.venueName || cov.venue || '').trim();
+            periodSubject = String(cov.subjectName || cov.subject || '').trim();
+        }
+
+        // 2. Check teacher/global timetable entries
+        const combinedEntries = [
+            ...(Array.isArray(teacherEntries) ? teacherEntries : []),
+            ...(Array.isArray(allEntries) ? allEntries : [])
+        ];
+        if (slotNumber && combinedEntries.length > 0) {
+            const match = combinedEntries.find(e => {
+                const eSlot = Number(e.slotNumber);
+                const eSec = typeof normalizeSectionCompare === 'function'
+                    ? normalizeSectionCompare(e.sectionName || e.section)
+                    : String(e.sectionName || e.section || '').trim().toUpperCase();
+                const eDay = String(e.day || '').trim().toLowerCase();
+                const matchesTeacher = absentTeacher?.id && e.teacherId
+                    ? String(absentTeacher.id) === String(e.teacherId)
+                    : true;
+                return eSlot === slotNumber && eSec === secNorm && (!dayStr || eDay === dayStr) && matchesTeacher;
+            }) || combinedEntries.find(e => {
+                const eSlot = Number(e.slotNumber);
+                const eSec = typeof normalizeSectionCompare === 'function'
+                    ? normalizeSectionCompare(e.sectionName || e.section)
+                    : String(e.sectionName || e.section || '').trim().toUpperCase();
+                const eDay = String(e.day || '').trim().toLowerCase();
+                return eSlot === slotNumber && eSec === secNorm && (!dayStr || eDay === dayStr);
+            });
+            if (match) {
+                if (!venue) venue = String(match.roomNumber || match.labName || '').trim();
+                if (!periodSubject) periodSubject = String(match.subjectName || match.subjectCode || '').trim();
+            }
+        }
+
+        // 3. Fallback to in-memory timetableData
+        if ((!venue || !periodSubject) && typeof timetableData !== 'undefined' && Number.isInteger(pIdx)) {
+            const rawSec = sub.sectionName || sub.section || '';
+            const dayName = sub.day || _formatWeekday(sub.date);
+            const secObj = timetableData[rawSec] || timetableData[Object.keys(timetableData).find(k =>
+                (typeof normalizeSectionCompare === 'function' ? normalizeSectionCompare(k) : k.toUpperCase()) === secNorm
+            ) || ''];
+            const cell = secObj && secObj[dayName] ? secObj[dayName][pIdx] : null;
+            if (cell) {
+                if (!venue) venue = String(cell.venue || '').trim();
+                if (!periodSubject) periodSubject = String(cell.sub || '').trim();
+            }
+        }
+
+        // Fetch Subject Handling directly from the Teacher profile by Faculty ID / record
+        const facultySubjectHandling = String(absentTeacher?.subjectHandling || '').trim();
+        let subjectDisplay = '-';
+        if (periodSubject && facultySubjectHandling && periodSubject.toLowerCase() !== facultySubjectHandling.toLowerCase()) {
+            subjectDisplay = `${periodSubject} (${facultySubjectHandling})`;
+        } else {
+            subjectDisplay = facultySubjectHandling || periodSubject || '-';
+        }
+
+        const timing = (Number.isInteger(pIdx) && FACULTY_SUB_PERIOD_TIMINGS[pIdx])
+            ? FACULTY_SUB_PERIOD_TIMINGS[pIdx]
+            : '-';
+
+        return {
+            timing,
+            venue: venue || '-',
+            subjectDisplay
+        };
+    }
+
+    function _buildLeaveSubFormHtml(state) {
+        const {
+            myTeacher,
+            teachers,
+            substitutionsList,
+            coverageList,
+            leavesList,
+            teacherEntries,
+            allEntries,
+            focusDate,
+            toDate,
+            scope
+        } = state;
+
+        const myName = myTeacher ? _getFacultyDisplayName(myTeacher) : (resolveLoggedInFacultyRecord()?.name || '-');
+        const myEmpId = myTeacher?.employeeId || '-';
+        const myDesignation = myTeacher?.designation || 'Faculty';
+        const myDept = myTeacher?.department?.name || myTeacher?.department?.code || resolveLoggedInFacultyRecord()?.dept || '-';
+        const myUser = String(myTeacher?.user?.username || localStorage.getItem('sece_logged_in_user') || '').toLowerCase();
+
+        // Filter substitutions belonging to the logged-in faculty (as assigning/absent faculty OR substitute faculty)
+        const matchingTeacherKeys = [myName, myTeacher?.displayName, myTeacher?.firstName, myEmpId, myUser].filter(Boolean);
+        const matchesMe = (candidate) => {
+            if (!candidate) return false;
+            const rec = myTeacher || { name: myName, displayName: myName };
+            if (typeof isMatchingFaculty === 'function' && isMatchingFaculty(candidate, rec)) return true;
+            const cLower = String(candidate).trim().toLowerCase();
+            return matchingTeacherKeys.some(k => String(k).trim().toLowerCase() === cLower);
+        };
+
+        const startDate = String(focusDate || todayDateStr());
+        const endDate = (scope === 'RANGE' && toDate && String(toDate) >= startDate)
+            ? String(toDate)
+            : startDate;
+
+        const myAllSubs = (Array.isArray(substitutionsList) ? substitutionsList : []).filter(sub =>
+            matchesMe(sub.originalFaculty) ||
+            matchesMe(sub.substituteFaculty) ||
+            (myUser && String(sub.assignedBy || '').trim().toLowerCase() === myUser)
+        );
+
+        const filteredSubs = myAllSubs.filter(sub => {
+            const d = String(sub.date || '');
+            if (scope === 'ALL') return true;
+            if (scope === 'RANGE') return d >= startDate && d <= endDate;
+            return d === startDate;
+        }).sort((a, b) => {
+            const dCmp = String(a.date || '').localeCompare(String(b.date || ''));
+            if (dCmp !== 0) return dCmp;
+            const pA = Number.isInteger(Number(a.pIdx)) ? Number(a.pIdx) : Number(a.periodIndex || 0);
+            const pB = Number.isInteger(Number(b.pIdx)) ? Number(b.pIdx) : Number(b.periodIndex || 0);
+            return pA - pB;
+        });
+
+        // Collect matching leave records for the selected date / range / all
+        const activeLeaves = (Array.isArray(leavesList) ? leavesList : []).filter(lv => {
+            const isMine = (myTeacher?.id && String(lv.teacherId) === String(myTeacher.id)) || matchesMe(lv.staffName);
+            if (!isMine) return false;
+            const d = String(lv.date || '');
+            if (scope === 'ALL') return true;
+            if (scope === 'RANGE') return d >= startDate && d <= endDate;
+            return d === startDate;
+        }).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+
+        const distinctReasons = Array.from(new Set(
+            activeLeaves.map(lv => String(lv.reason || '').trim()).filter(Boolean)
+        ));
+        const firstSubReason = filteredSubs.find(s => s.reason)?.reason || '';
+        const leaveReasonText = distinctReasons.join('; ') || firstSubReason;
+
+        let absentDateLabel = '-';
+        if (scope === 'ALL') {
+            if (activeLeaves.length > 0) {
+                const dMin = activeLeaves[0].date;
+                const dMax = activeLeaves[activeLeaves.length - 1].date;
+                absentDateLabel = dMin === dMax
+                    ? `${dMin}${_formatWeekday(dMin) ? ' (' + _formatWeekday(dMin) + ')' : ''}`
+                    : `${dMin} to ${dMax} (${activeLeaves.length} Day(s))`;
+            } else {
+                absentDateLabel = 'All Recorded Dates';
+            }
+        } else if (scope === 'RANGE' && endDate > startDate) {
+            const rangeDaysCount = (typeof _enumerateLeaveDates === 'function')
+                ? _enumerateLeaveDates(startDate, endDate).length
+                : (Math.round((new Date(`${endDate}T00:00:00`) - new Date(`${startDate}T00:00:00`)) / 86400000) + 1);
+            absentDateLabel = `${startDate} (${_formatWeekday(startDate)}) to ${endDate} (${_formatWeekday(endDate)}) — ${rangeDaysCount || activeLeaves.length} Day(s)`;
+        } else {
+            absentDateLabel = `${startDate}${_formatWeekday(startDate) ? ' (' + _formatWeekday(startDate) + ')' : ''}`;
+        }
+
+        const absentStatusText = activeLeaves.length > 0
+            ? (filteredSubs.length > 0
+                ? `On Leave (${leaveReasonText || 'Approved Leave'})`
+                : `On Leave — Leave Only (${leaveReasonText || 'No Substitutions Arranged'})`)
+            : (filteredSubs.length > 0
+                ? `Substitution Arranged${firstSubReason ? ' (' + firstSubReason + ')' : ''}`
+                : 'Available / No Leave Marked');
+
+        const rowsHtml = filteredSubs.length > 0
+            ? filteredSubs.map(sub => {
+                const pIdx = Number.isInteger(Number(sub.pIdx)) ? Number(sub.pIdx) : Number(sub.periodIndex);
+                const absentTeacher = _findTeacherForForm(sub.originalFaculty, teachers)
+                    || (matchesMe(sub.originalFaculty) ? myTeacher : null);
+                const subTeacher = _findTeacherForForm(sub.substituteFaculty, teachers);
+
+                const absentFacultyName = absentTeacher ? _getFacultyDisplayName(absentTeacher) : (sub.originalFaculty || myName);
+                const absentFacultyLabel = absentTeacher?.employeeId
+                    ? `${absentFacultyName} (${absentTeacher.employeeId})`
+                    : absentFacultyName;
+
+                const subFacultyName = subTeacher ? _getFacultyDisplayName(subTeacher) : (sub.substituteFaculty || '-');
+                const subDesig = subTeacher?.designation || '';
+                const subDept = subTeacher?.department?.code || subTeacher?.department?.name || '';
+                const subMeta = [subDesig, subDept].filter(Boolean).join(', ');
+                const subFacultyLabel = subMeta ? `${subFacultyName} (${subMeta})` : subFacultyName;
+
+                const meta = _getTimetableSlotMeta(sub, absentTeacher, coverageList, teacherEntries, allEntries);
+                const secLabel = sub.sectionName || sub.section || '';
+                const periodLabel = Number.isInteger(pIdx)
+                    ? `Period ${pIdx + 1}${secLabel ? ' (' + secLabel + ')' : ''}`
+                    : (secLabel || '-');
+
+                return `
+                    <tr>
+                        <td style="border:1px solid #334155;padding:7px 8px;white-space:nowrap;">${escapeHtml(sub.date || '-')}</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;">${escapeHtml(absentFacultyLabel)}</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;font-weight:600;">${escapeHtml(periodLabel)}</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;white-space:nowrap;">${escapeHtml(meta.timing)}</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;">${escapeHtml(meta.venue)}</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;">${escapeHtml(meta.subjectDisplay)}</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;font-weight:600;color:#0f5132;">${escapeHtml(subFacultyLabel)}</td>
+                    </tr>`;
+            }).join('')
+            : (activeLeaves.length > 0
+                ? activeLeaves.map(lv => `
+                    <tr>
+                        <td style="border:1px solid #334155;padding:7px 8px;white-space:nowrap;">${escapeHtml(lv.date || '-')} (${escapeHtml(_formatWeekday(lv.date))})</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;">${escapeHtml(myEmpId !== '-' ? `${myName} (${myEmpId})` : myName)}</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;font-weight:600;color:#991b1b;">Leave Applied Only</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;">Full Day / No Sub</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;">-</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;">${escapeHtml(myTeacher?.subjectHandling || '-')}</td>
+                        <td style="border:1px solid #334155;padding:7px 8px;color:#475569;font-style:italic;">No Substitution (Reason: ${escapeHtml(lv.reason || 'On Leave')})</td>
+                    </tr>`).join('')
+                : `<tr>
+                    <td colspan="7" style="border:1px solid #334155;padding:18px;text-align:center;color:#64748b;">
+                        No leave or period substitutions recorded for ${scope === 'ALL' ? 'your account' : absentDateLabel}. Apply Leave or assign a substitute in <strong>Availability / Sub</strong> to auto-populate this form.
+                    </td>
+                </tr>`);
+
+        return `
+            <div id="facultyLeaveSubFormSheet" style="width:100%;max-width:980px;background:#ffffff;color:#0f172a;padding:28px 32px;border-radius:6px;border:1px solid #cbd5e1;box-shadow:0 8px 24px rgba(0,0,0,0.25);font-family:'Inter',Arial,sans-serif;">
+                <!-- Centered High-Quality Official College Banner (PIC 1) -->
+                <div style="width:100%;display:flex;align-items:center;justify-content:center;border-bottom:2px solid #0f172a;padding-bottom:14px;margin-bottom:16px;text-align:center;">
+                    <img id="facultySubFormCollegeLogo" src="/images/sece-header-banner.png?v=3" alt="Sri Eshwar College of Engineering" style="display:block;width:680px;max-width:100%;height:auto;object-fit:contain;margin:0 auto;" />
+                </div>
+
+                <div style="text-align:center;font-size:13.5px;font-weight:800;letter-spacing:0.7px;text-transform:uppercase;color:#0f172a;background:#e2e8f0;border:1px solid #94a3b8;padding:7px 12px;margin-bottom:16px;">
+                    FACULTY LEAVE &amp; CLASS SUBSTITUTION ARRANGEMENT FORM
+                </div>
+
+                <!-- Faculty & Leave Absence Details -->
+                <table style="width:100%;border-collapse:collapse;margin-bottom:18px;font-size:12.5px;">
+                    <tbody>
+                        <tr>
+                            <td style="border:1px solid #334155;background:#f8fafc;font-weight:700;padding:7px 10px;width:22%;">Name of the Faculty</td>
+                            <td style="border:1px solid #334155;padding:7px 10px;width:28%;font-weight:600;">${escapeHtml(myName)}</td>
+                            <td style="border:1px solid #334155;background:#f8fafc;font-weight:700;padding:7px 10px;width:22%;">Faculty ID</td>
+                            <td style="border:1px solid #334155;padding:7px 10px;width:28%;">${escapeHtml(myEmpId)}</td>
+                        </tr>
+                        <tr>
+                            <td style="border:1px solid #334155;background:#f8fafc;font-weight:700;padding:7px 10px;">Designation</td>
+                            <td style="border:1px solid #334155;padding:7px 10px;">${escapeHtml(myDesignation)}</td>
+                            <td style="border:1px solid #334155;background:#f8fafc;font-weight:700;padding:7px 10px;">Department</td>
+                            <td style="border:1px solid #334155;padding:7px 10px;">${escapeHtml(myDept)}</td>
+                        </tr>
+                        <tr>
+                            <td style="border:1px solid #334155;background:#f8fafc;font-weight:700;padding:7px 10px;">Faculty Absent Date</td>
+                            <td style="border:1px solid #334155;padding:7px 10px;">${escapeHtml(absentDateLabel)}</td>
+                            <td style="border:1px solid #334155;background:#f8fafc;font-weight:700;padding:7px 10px;">Leave / Status Details</td>
+                            <td style="border:1px solid #334155;padding:7px 10px;">${escapeHtml(absentStatusText)}</td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <!-- Substitution Arrangement Table Grid -->
+                <div style="font-size:12.5px;font-weight:700;margin-bottom:6px;color:#0f172a;">Substitution Arrangement Details:</div>
+                <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:26px;">
+                    <thead>
+                        <tr style="background:#0f172a;color:#ffffff;text-align:left;">
+                            <th style="border:1px solid #334155;padding:8px;">Date of Substitution</th>
+                            <th style="border:1px solid #334155;padding:8px;">Faculty Name</th>
+                            <th style="border:1px solid #334155;padding:8px;">Period</th>
+                            <th style="border:1px solid #334155;padding:8px;">Timings of Period</th>
+                            <th style="border:1px solid #334155;padding:8px;">Venue</th>
+                            <th style="border:1px solid #334155;padding:8px;">Subject Handling</th>
+                            <th style="border:1px solid #334155;padding:8px;">Substitution Handling Faculty</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rowsHtml}
+                    </tbody>
+                </table>
+
+                <!-- Signature Row -->
+                <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:34px;padding-top:12px;border-top:1px dashed #cbd5e1;font-size:12px;color:#334155;">
+                    <div style="text-align:center;min-width:170px;">
+                        <div style="height:26px;"></div>
+                        <div style="border-top:1px solid #475569;padding-top:4px;font-weight:600;">Signature of Faculty</div>
+                    </div>
+                    <div style="text-align:center;min-width:190px;">
+                        <div style="height:26px;"></div>
+                        <div style="border-top:1px solid #475569;padding-top:4px;font-weight:600;">Signature of Substitute Faculty</div>
+                    </div>
+                    <div style="text-align:center;min-width:170px;">
+                        <div style="height:26px;"></div>
+                        <div style="border-top:1px solid #475569;padding-top:4px;font-weight:600;">HOD / Principal</div>
+                    </div>
+                </div>
+                <div style="text-align:right;font-size:10.5px;color:#64748b;margin-top:10px;">
+                    Auto-generated on ${escapeHtml(new Date().toLocaleString())}
+                </div>
+            </div>`;
+    }
+
+    async function _loadLeaveSubFormData(focusDate) {
+        const [meRes, teachersRes, subsRes, covRes, leavesRes, allTtRes] = await Promise.allSettled([
+            apiFetch('/api/teachers/me'),
+            apiFetch('/api/teachers'),
+            apiFetch('/api/operations/substitutions'),
+            apiFetch('/api/operations/coverage'),
+            apiFetch('/api/faculty-leaves'),
+            apiFetch('/api/timetable')
+        ]);
+
+        const myTeacher = (meRes.status === 'fulfilled' && meRes.value?.ok) ? await meRes.value.json().catch(() => null) : null;
+        const teachers = (teachersRes.status === 'fulfilled' && teachersRes.value?.ok) ? await teachersRes.value.json().catch(() => []) : [];
+        const substitutionsList = (subsRes.status === 'fulfilled' && subsRes.value?.ok) ? await subsRes.value.json().catch(() => []) : [];
+        const coverageList = (covRes.status === 'fulfilled' && covRes.value?.ok) ? await covRes.value.json().catch(() => []) : [];
+        const leavesList = (leavesRes.status === 'fulfilled' && leavesRes.value?.ok) ? await leavesRes.value.json().catch(() => []) : [];
+        const allEntries = (allTtRes.status === 'fulfilled' && allTtRes.value?.ok) ? await allTtRes.value.json().catch(() => []) : [];
+
+        let teacherEntries = [];
+        const resolvedMe = myTeacher || _findTeacherForForm(resolveLoggedInFacultyRecord(), teachers);
+        if (resolvedMe?.id) {
+            try {
+                const ttMeRes = await apiFetch(`/api/timetable/teacher/${encodeURIComponent(resolvedMe.id)}`);
+                if (ttMeRes?.ok) {
+                    const list = await ttMeRes.json().catch(() => []);
+                    if (Array.isArray(list)) teacherEntries = list;
+                }
+            } catch (_) { }
+        }
+
+        return {
+            myTeacher: resolvedMe,
+            teachers: Array.isArray(teachers) ? teachers : [],
+            substitutionsList: Array.isArray(substitutionsList) ? substitutionsList : [],
+            coverageList: Array.isArray(coverageList) ? coverageList : [],
+            leavesList: Array.isArray(leavesList) ? leavesList : [],
+            teacherEntries,
+            allEntries: Array.isArray(allEntries) ? allEntries : []
+        };
+    }
+
+    window.renderFacultyLeaveSubForm = async function () {
+        if (currentUserRole !== 'FACULTY') return;
+        const container = document.getElementById('facultyLeaveSubFormContainer');
+        if (!container) return;
+
+        const dateEl = document.getElementById('facultySubFormDate');
+        const toDateEl = document.getElementById('facultySubFormToDate');
+        const scopeEl = document.getElementById('facultySubFormScope');
+        const focusDate = (dateEl && dateEl.value) ? dateEl.value : todayDateStr();
+        if (dateEl && !dateEl.value) dateEl.value = focusDate;
+        const toDate = (toDateEl && toDateEl.value && toDateEl.value >= focusDate) ? toDateEl.value : focusDate;
+        if (toDateEl && (!toDateEl.value || toDateEl.value < focusDate)) toDateEl.value = toDate;
+        const scope = scopeEl ? scopeEl.value : (toDate > focusDate ? 'RANGE' : 'DATE');
+
+        container.innerHTML = '<div class="text-center text-white py-5"><span class="spinner-border spinner-border-sm me-2"></span>Generating Leave / Substitution Form...</div>';
+        const data = await _loadLeaveSubFormData(focusDate);
+        window._facultyLeaveSubFormState = { ...data, focusDate, toDate, scope };
+        container.innerHTML = _buildLeaveSubFormHtml(window._facultyLeaveSubFormState);
+    };
+
+    window.openFacultyLeaveSubFormModal = async function (options = {}) {
+        if (currentUserRole !== 'FACULTY') {
+            alert('Leave & Substitution Form is available only in Faculty View.');
+            return;
+        }
+        const dateEl = document.getElementById('facultySubFormDate');
+        const toDateEl = document.getElementById('facultySubFormToDate');
+        const scopeEl = document.getElementById('facultySubFormScope');
+        const autoBadge = document.getElementById('facultyLeaveSubFormAutoBadge');
+        const startVal = options.focusDate || todayDateStr();
+        const endVal = (options.toDate && options.toDate >= startVal) ? options.toDate : startVal;
+        if (dateEl) dateEl.value = startVal;
+        if (toDateEl) toDateEl.value = endVal;
+        if (scopeEl) scopeEl.value = options.scope || (endVal > startVal ? 'RANGE' : 'DATE');
+        if (autoBadge) autoBadge.classList.toggle('d-none', !options.autoGenerated);
+
+        if (!options.keepOpen) {
+            try {
+                const subModalEl = document.getElementById('substitutionModal');
+                const subInst = subModalEl ? bootstrap.Modal.getInstance(subModalEl) : null;
+                if (subInst && subModalEl.classList.contains('show')) subInst.hide();
+            } catch (_) { }
+            const modalEl = document.getElementById('facultyLeaveSubFormModal');
+            if (modalEl) {
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            }
+        }
+        await window.renderFacultyLeaveSubForm();
+    };
+
+    async function _ensureScriptLoaded(src, isReady) {
+        if (isReady()) return true;
+        await new Promise((resolve) => {
+            const existing = Array.from(document.querySelectorAll('script')).find(s => String(s.src || '').includes(src));
+            if (existing) {
+                existing.addEventListener('load', resolve, { once: true });
+                existing.addEventListener('error', resolve, { once: true });
+                setTimeout(resolve, 2500);
+                return;
+            }
+            const s = document.createElement('script');
+            s.src = src;
+            s.async = false;
+            s.onload = resolve;
+            s.onerror = resolve;
+            document.head.appendChild(s);
+            setTimeout(resolve, 3500);
+        });
+        return isReady();
+    }
+
+    let _bannerDataUrlPromise = null;
+    function _getBannerDataUrl() {
+        if (_bannerDataUrlPromise) return _bannerDataUrlPromise;
+        _bannerDataUrlPromise = fetch('/images/sece-header-banner.png?v=3')
+            .then(r => r.ok ? r.blob() : null)
+            .then(blob => {
+                if (!blob) return null;
+                return new Promise(res => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => res(reader.result || null);
+                    reader.onerror = () => res(null);
+                    reader.readAsDataURL(blob);
+                });
+            })
+            .catch(() => null);
+        return _bannerDataUrlPromise;
+    }
+
+    async function _captureLeaveSubFormCanvas() {
+        const sheet = document.getElementById('facultyLeaveSubFormSheet');
+        if (!sheet) throw new Error('Form preview is not ready.');
+        const hasHtml2Canvas = await _ensureScriptLoaded('/js/vendor/html2canvas.min.js', () => typeof window.html2canvas === 'function' || typeof html2canvas === 'function');
+        const h2c = typeof window.html2canvas === 'function' ? window.html2canvas : (typeof html2canvas === 'function' ? html2canvas : null);
+        if (!hasHtml2Canvas || !h2c) throw new Error('Image capture library could not be loaded.');
+
+        const dataUrl = await _getBannerDataUrl();
+        const host = document.createElement('div');
+        host.style.cssText = 'position:fixed;left:-12000px;top:0;width:980px;background:#ffffff;padding:0;margin:0;z-index:-1;';
+        const clone = sheet.cloneNode(true);
+        clone.style.width = '980px';
+        clone.style.maxWidth = '980px';
+        clone.style.boxShadow = 'none';
+        host.appendChild(clone);
+        document.body.appendChild(host);
+
+        try {
+            const logoImg = clone.querySelector('#facultySubFormCollegeLogo');
+            if (logoImg) {
+                if (dataUrl) logoImg.src = dataUrl;
+                if (!logoImg.complete) {
+                    await new Promise(resolve => {
+                        logoImg.onload = resolve;
+                        logoImg.onerror = resolve;
+                        setTimeout(resolve, 1500);
+                    });
+                }
+                if (typeof logoImg.decode === 'function') {
+                    await logoImg.decode().catch(() => {});
+                }
+            }
+            return await h2c(clone, {
+                backgroundColor: '#ffffff',
+                scale: 3,
+                width: 980,
+                windowWidth: 1100,
+                useCORS: true,
+                allowTaint: false,
+                logging: false
+            });
+        } finally {
+            document.body.removeChild(host);
+        }
+    }
+
+    function _getLeaveSubFormFileBase() {
+        const st = window._facultyLeaveSubFormState;
+        const empSlug = String(st?.myTeacher?.employeeId || localStorage.getItem('sece_logged_in_user') || 'FACULTY')
+            .replace(/[^a-zA-Z0-9_-]/g, '_');
+        const startSlug = String(st?.focusDate || todayDateStr()).replace(/[^0-9-]/g, '');
+        const endSlug = (st?.scope === 'RANGE' && st?.toDate && st.toDate > st.focusDate)
+            ? `_to_${String(st.toDate).replace(/[^0-9-]/g, '')}`
+            : '';
+        return `SECE_LEAVE_SUBSTITUTION_FORM_${empSlug}_${startSlug}${endSlug}`;
+    }
+
+    function _triggerBlobOrDataDownload(blobOrUrl, fileName) {
+        const isUrl = typeof blobOrUrl === 'string';
+        const url = isUrl ? blobOrUrl : URL.createObjectURL(blobOrUrl);
+        const link = document.createElement('a');
+        link.download = fileName;
+        link.href = url;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        if (!isUrl) setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+
+    window.downloadFacultySubFormPNG = async function () {
+        if (currentUserRole !== 'FACULTY') return;
+        try {
+            if (!document.getElementById('facultyLeaveSubFormSheet')) {
+                await window.renderFacultyLeaveSubForm();
+            }
+            const canvas = await _captureLeaveSubFormCanvas();
+            const fileName = `${_getLeaveSubFormFileBase()}.png`;
+            if (typeof canvas.toBlob === 'function') {
+                await new Promise((resolve) => {
+                    canvas.toBlob((blob) => {
+                        _triggerBlobOrDataDownload(blob || canvas.toDataURL('image/png'), fileName);
+                        resolve();
+                    }, 'image/png', 1.0);
+                });
+            } else {
+                _triggerBlobOrDataDownload(canvas.toDataURL('image/png'), fileName);
+            }
+            showToast('Image Downloaded', `Saved ${fileName}`, 'success');
+        } catch (err) {
+            console.error(err);
+            alert('Failed to download Leave / Substitution Form image: ' + (err.message || err));
+        }
+    };
+
+    window.downloadFacultySubFormPDF = async function () {
+        if (currentUserRole !== 'FACULTY') return;
+        try {
+            if (!document.getElementById('facultyLeaveSubFormSheet')) {
+                await window.renderFacultyLeaveSubForm();
+            }
+            const [canvas] = await Promise.all([
+                _captureLeaveSubFormCanvas(),
+                _ensureScriptLoaded('/js/vendor/jspdf.umd.min.js', () => Boolean(window.jspdf && window.jspdf.jsPDF))
+            ]);
+            const fileName = `${_getLeaveSubFormFileBase()}.pdf`;
+            const JsPdfCtor = window.jspdf && window.jspdf.jsPDF ? window.jspdf.jsPDF : null;
+            if (!JsPdfCtor) {
+                window.printFacultySubForm();
+                return;
+            }
+            const imgData = canvas.toDataURL('image/png', 1.0);
+            const isLandscape = canvas.width > canvas.height * 1.15;
+            const pdf = new JsPdfCtor({ orientation: isLandscape ? 'l' : 'p', unit: 'mm', format: 'a4' });
+            const pageW = pdf.internal.pageSize.getWidth();
+            const pageH = pdf.internal.pageSize.getHeight();
+            const margin = 10;
+            const maxW = pageW - margin * 2;
+            const maxH = pageH - margin * 2;
+            const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
+            const drawW = canvas.width * ratio;
+            const drawH = canvas.height * ratio;
+            const offsetX = (pageW - drawW) / 2;
+            pdf.addImage(imgData, 'PNG', offsetX, margin, drawW, drawH, undefined, 'FAST');
+            pdf.save(fileName);
+            showToast('PDF Downloaded', `Saved ${fileName}`, 'success');
+        } catch (err) {
+            console.error(err);
+            alert('Failed to generate Leave / Substitution PDF: ' + (err.message || err));
+        }
+    };
+
+    window.printFacultySubForm = async function () {
+        if (currentUserRole !== 'FACULTY') return;
+        const sheet = document.getElementById('facultyLeaveSubFormSheet');
+        if (!sheet) return;
+        const dataUrl = await _getBannerDataUrl().catch(() => null);
+        const htmlClone = sheet.cloneNode(true);
+        const logoImg = htmlClone.querySelector('#facultySubFormCollegeLogo');
+        if (logoImg && dataUrl) logoImg.src = dataUrl;
+        const win = window.open('', '_blank', 'width=1024,height=768');
+        if (!win) {
+            window.print();
+            return;
+        }
+        win.document.write(`<!doctype html><html><head><base href="${window.location.origin}/"><title>Faculty Leave &amp; Substitution Form</title><style>body{margin:16px;font-family:Inter,Arial,sans-serif;background:#fff;color:#0f172a;}</style></head><body>${htmlClone.outerHTML}<script>window.onload=function(){window.print();};</script></body></html>`);
+        win.document.close();
+    };
+
+    // Export internal test hooks for schema/rendering unit verification
+    window._buildFacultyLeaveSubFormHtml = _buildLeaveSubFormHtml;
+    window._getTimetableSlotMetaForSubForm = _getTimetableSlotMeta;
+
+    // =========================================================
+    // SUBSTITUTION & COVERAGE HISTORY (ADMIN + FACULTY VIEWS)
+    // =========================================================
+    function _teacherKey(t) {
+        if (!t) return '';
+        if (t.id != null && t.id !== '') return `ID:${t.id}`;
+        if (t.employeeId) return `EMP:${String(t.employeeId).trim().toUpperCase()}`;
+        return `NAME:${normalizeStaffCompare(_getFacultyDisplayName(t))}`;
+    }
+
+    function _doesRecordMatchTeacher(candidateName, teacher, fallbackName) {
+        if (!candidateName) return false;
+        if (teacher) {
+            const tName = _getFacultyDisplayName(teacher);
+            const rec = { name: tName, displayName: teacher.displayName || tName };
+            if (typeof isMatchingFaculty === 'function' && isMatchingFaculty(candidateName, rec)) return true;
+            const cLower = String(candidateName).trim().toLowerCase();
+            if (teacher.employeeId && String(teacher.employeeId).trim().toLowerCase() === cLower) return true;
+            if (teacher.user?.username && String(teacher.user.username).trim().toLowerCase() === cLower) return true;
+        }
+        if (fallbackName) {
+            return normalizeStaffCompare(candidateName) === normalizeStaffCompare(fallbackName);
+        }
+        return false;
+    }
+
+    function _computeFacultyCoverageHistoryModel(params) {
+        const {
+            role,
+            myTeacher,
+            teachers,
+            substitutionsList,
+            coverageList,
+            teacherEntries,
+            allEntries,
+            selectedFacultyKey = 'ALL',
+            roleFilter = 'ALL',
+            dateFilter = '',
+            searchQuery = ''
+        } = params;
+
+        const isAdmin = role === 'ADMIN';
+        const teacherList = Array.isArray(teachers) ? teachers : [];
+        const subsList = Array.isArray(substitutionsList) ? substitutionsList : [];
+        const queryLower = String(searchQuery || '').trim().toLowerCase();
+
+        // Normalize every substitution record with timing, venue, subject, absent & substitute teacher metadata
+        const normalizedRows = subsList.map(sub => {
+            const pIdx = Number.isInteger(Number(sub.pIdx)) ? Number(sub.pIdx) : Number(sub.periodIndex);
+            const absentTeacher = _findTeacherForForm(sub.originalFaculty, teacherList);
+            const subTeacher = _findTeacherForForm(sub.substituteFaculty, teacherList);
+            const meta = _getTimetableSlotMeta(sub, absentTeacher, coverageList, teacherEntries, allEntries);
+            const sec = sub.sectionName || sub.section || '-';
+            const weekday = sub.day || _formatWeekday(sub.date);
+            const absentName = absentTeacher ? _getFacultyDisplayName(absentTeacher) : (sub.originalFaculty || '-');
+            const subName = subTeacher ? _getFacultyDisplayName(subTeacher) : (sub.substituteFaculty || '-');
+
+            return {
+                id: sub.id || `${sub.date}_${sec}_${pIdx}`,
+                date: sub.date || '',
+                weekday,
+                pIdx,
+                periodLabel: Number.isInteger(pIdx) ? `Period ${pIdx + 1}` : '-',
+                timing: meta.timing,
+                section: sec,
+                venue: meta.venue,
+                subject: meta.subjectDisplay,
+                absentTeacher,
+                absentKey: absentTeacher ? _teacherKey(absentTeacher) : `NAME:${normalizeStaffCompare(absentName)}`,
+                absentName,
+                absentId: absentTeacher?.employeeId || '',
+                subTeacher,
+                subKey: subTeacher ? _teacherKey(subTeacher) : `NAME:${normalizeStaffCompare(subName)}`,
+                subName,
+                subId: subTeacher?.employeeId || '',
+                subDesignation: subTeacher?.designation || '',
+                subDept: subTeacher?.department?.code || subTeacher?.department?.name || '',
+                reason: sub.reason || 'Substitution Arranged',
+                assignedAt: sub.assignedAt || ''
+            };
+        }).sort((a, b) => {
+            const dCmp = String(b.date).localeCompare(String(a.date));
+            if (dCmp !== 0) return dCmp;
+            return (b.pIdx || 0) - (a.pIdx || 0);
+        });
+
+        // Scope rows by role: FACULTY sees strictly their own records; ADMIN sees all (or selected faculty)
+        const baseScopedRows = isAdmin
+            ? normalizedRows
+            : normalizedRows.filter(r =>
+                _doesRecordMatchTeacher(r.subName, myTeacher, resolveLoggedInFacultyRecord()?.name) ||
+                _doesRecordMatchTeacher(r.absentName, myTeacher, resolveLoggedInFacultyRecord()?.name)
+            );
+
+        // Apply Date filter to counts/details if specified
+        const dateScopedRows = dateFilter
+            ? baseScopedRows.filter(r => r.date === dateFilter)
+            : baseScopedRows;
+
+        // Build per-faculty summary
+        const summaryMap = new Map();
+        const ensureSummaryEntry = (key, teacherObj, fallbackName) => {
+            if (!key) return null;
+            if (!summaryMap.has(key)) {
+                summaryMap.set(key, {
+                    key,
+                    teacher: teacherObj || null,
+                    employeeId: teacherObj?.employeeId || '-',
+                    name: teacherObj ? _getFacultyDisplayName(teacherObj) : (fallbackName || '-'),
+                    designation: teacherObj?.designation || '-',
+                    dept: teacherObj?.department?.code || teacherObj?.department?.name || '-',
+                    coveredByCount: 0,
+                    coveredForCount: 0,
+                    totalCount: 0
+                });
+            }
+            return summaryMap.get(key);
+        };
+
+        if (isAdmin) {
+            teacherList.forEach(t => ensureSummaryEntry(_teacherKey(t), t, _getFacultyDisplayName(t)));
+            dateScopedRows.forEach(r => {
+                const subEntry = ensureSummaryEntry(r.subKey, r.subTeacher, r.subName);
+                if (subEntry) { subEntry.coveredByCount++; subEntry.totalCount++; }
+                const absEntry = ensureSummaryEntry(r.absentKey, r.absentTeacher, r.absentName);
+                if (absEntry) {
+                    absEntry.coveredForCount++;
+                    if (!subEntry || subEntry.key !== absEntry.key) absEntry.totalCount++;
+                }
+            });
+        } else if (myTeacher) {
+            const myKey = _teacherKey(myTeacher);
+            const myEntry = ensureSummaryEntry(myKey, myTeacher, _getFacultyDisplayName(myTeacher));
+            dateScopedRows.forEach(r => {
+                if (_doesRecordMatchTeacher(r.subName, myTeacher)) myEntry.coveredByCount++;
+                if (_doesRecordMatchTeacher(r.absentName, myTeacher)) myEntry.coveredForCount++;
+            });
+            myEntry.totalCount = dateScopedRows.length;
+        }
+
+        let summaryRows = Array.from(summaryMap.values());
+        if (isAdmin && selectedFacultyKey && selectedFacultyKey !== 'ALL') {
+            summaryRows = summaryRows.filter(s => s.key === selectedFacultyKey);
+        }
+        if (queryLower && isAdmin) {
+            summaryRows = summaryRows.filter(s =>
+                s.name.toLowerCase().includes(queryLower) ||
+                s.employeeId.toLowerCase().includes(queryLower) ||
+                s.designation.toLowerCase().includes(queryLower) ||
+                s.dept.toLowerCase().includes(queryLower) ||
+                dateScopedRows.some(r =>
+                    (r.subKey === s.key || r.absentKey === s.key) && (
+                        r.section.toLowerCase().includes(queryLower) ||
+                        r.venue.toLowerCase().includes(queryLower) ||
+                        r.subject.toLowerCase().includes(queryLower)
+                    )
+                )
+            );
+        }
+        summaryRows.sort((a, b) => (b.coveredByCount - a.coveredByCount) || (b.totalCount - a.totalCount) || a.name.localeCompare(b.name));
+
+        // Filter detail rows by selected faculty (Admin), roleFilter, and searchQuery
+        let detailRows = dateScopedRows;
+        if (isAdmin && selectedFacultyKey && selectedFacultyKey !== 'ALL') {
+            detailRows = detailRows.filter(r => {
+                if (roleFilter === 'COVERED_BY') return r.subKey === selectedFacultyKey;
+                if (roleFilter === 'COVERED_FOR') return r.absentKey === selectedFacultyKey;
+                return r.subKey === selectedFacultyKey || r.absentKey === selectedFacultyKey;
+            });
+        } else if (!isAdmin && myTeacher) {
+            if (roleFilter === 'COVERED_BY') detailRows = detailRows.filter(r => _doesRecordMatchTeacher(r.subName, myTeacher));
+            else if (roleFilter === 'COVERED_FOR') detailRows = detailRows.filter(r => _doesRecordMatchTeacher(r.absentName, myTeacher));
+        }
+
+        if (queryLower) {
+            detailRows = detailRows.filter(r =>
+                r.date.toLowerCase().includes(queryLower) ||
+                r.periodLabel.toLowerCase().includes(queryLower) ||
+                r.section.toLowerCase().includes(queryLower) ||
+                r.venue.toLowerCase().includes(queryLower) ||
+                r.subject.toLowerCase().includes(queryLower) ||
+                r.absentName.toLowerCase().includes(queryLower) ||
+                r.subName.toLowerCase().includes(queryLower) ||
+                r.reason.toLowerCase().includes(queryLower)
+            );
+        }
+
+        return { summaryRows, detailRows, isAdmin };
+    }
+
+    window._computeFacultyCoverageHistoryModel = _computeFacultyCoverageHistoryModel;
+
+    window.selectCoverageHistoryFaculty = function (facultyKey) {
+        const sel = document.getElementById('covHistFacultyFilter');
+        if (sel) sel.value = facultyKey || 'ALL';
+        window.renderCoverageHistory?.();
+    };
+
+    window.renderCoverageHistory = async function () {
+        if (currentUserRole !== 'ADMIN' && currentUserRole !== 'FACULTY') return;
+        const summaryBody = document.getElementById('coverageHistorySummaryBody');
+        const detailBody = document.getElementById('coverageHistoryDetailBody');
+        const countBadge = document.getElementById('covHistDetailCountBadge');
+        if (!summaryBody || !detailBody) return;
+
+        let state = window._coverageHistoryCache;
+        if (!state) {
+            summaryBody.innerHTML = `<tr><td colspan="${currentUserRole === 'ADMIN' ? 8 : 7}" class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm me-2"></span>Loading...</td></tr>`;
+            state = await _loadLeaveSubFormData(todayDateStr());
+            window._coverageHistoryCache = state;
+        }
+
+        const facSelect = document.getElementById('covHistFacultyFilter');
+        if (facSelect && currentUserRole === 'ADMIN') {
+            const prevVal = facSelect.value || 'ALL';
+            const optsHtml = ['<option value="ALL">All Faculty</option>']
+                .concat((state.teachers || [])
+                    .slice()
+                    .sort((a, b) => _getFacultyDisplayName(a).localeCompare(_getFacultyDisplayName(b)))
+                    .map(t => `<option value="${escapeHtml(_teacherKey(t))}">${escapeHtml(_getFacultyDisplayName(t))}${t.employeeId ? ' (' + escapeHtml(t.employeeId) + ')' : ''}</option>`))
+                .join('');
+            facSelect.innerHTML = optsHtml;
+            if (Array.from(facSelect.options).some(o => o.value === prevVal)) {
+                facSelect.value = prevVal;
+            }
+        }
+
+        const selectedFacultyKey = facSelect ? facSelect.value : 'ALL';
+        const roleFilter = document.getElementById('covHistRoleFilter')?.value || 'ALL';
+        const dateFilter = document.getElementById('covHistDateFilter')?.value || '';
+        const searchQuery = document.getElementById('covHistSearchInput')?.value || '';
+
+        const { summaryRows, detailRows, isAdmin } = _computeFacultyCoverageHistoryModel({
+            role: currentUserRole,
+            myTeacher: state.myTeacher,
+            teachers: state.teachers,
+            substitutionsList: state.substitutionsList,
+            coverageList: state.coverageList,
+            teacherEntries: state.teacherEntries,
+            allEntries: state.allEntries,
+            selectedFacultyKey,
+            roleFilter,
+            dateFilter,
+            searchQuery
+        });
+
+        window._lastCoverageHistoryModel = { summaryRows, detailRows, isAdmin };
+
+        if (summaryRows.length === 0) {
+            summaryBody.innerHTML = `<tr><td colspan="${isAdmin ? 8 : 7}" class="text-center text-muted py-3">No faculty coverage summary found.</td></tr>`;
+        } else {
+            summaryBody.innerHTML = summaryRows.map(s => `
+                <tr>
+                    <td><code>${escapeHtml(s.employeeId)}</code></td>
+                    <td class="fw-bold text-info">${escapeHtml(s.name)}</td>
+                    <td>${escapeHtml(s.designation)}</td>
+                    <td><span class="badge bg-secondary">${escapeHtml(s.dept)}</span></td>
+                    <td class="text-center"><span class="badge bg-success fs-6 px-2">${s.coveredByCount}</span></td>
+                    <td class="text-center"><span class="badge bg-warning text-dark px-2">${s.coveredForCount}</span></td>
+                    <td class="text-center"><span class="badge bg-primary px-2">${s.totalCount}</span></td>
+                    ${isAdmin ? `<td class="text-center"><button type="button" class="btn btn-xs btn-outline-info py-0 px-2" onclick="window.selectCoverageHistoryFaculty('${escapeHtml(s.key)}')">View</button></td>` : ''}
+                </tr>
+            `).join('');
+        }
+
+        if (countBadge) countBadge.innerText = `${detailRows.length} record(s)`;
+
+        if (detailRows.length === 0) {
+            detailBody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3">No substitution history records found for the selected filter.</td></tr>';
+        } else {
+            detailBody.innerHTML = detailRows.map(r => {
+                let roleTag = '';
+                if (!isAdmin && state.myTeacher) {
+                    const iCovered = _doesRecordMatchTeacher(r.subName, state.myTeacher);
+                    const wasCoveredForMe = _doesRecordMatchTeacher(r.absentName, state.myTeacher);
+                    if (iCovered) roleTag = '<div><span class="badge bg-success mt-1">Covered By Me</span></div>';
+                    else if (wasCoveredForMe) roleTag = '<div><span class="badge bg-warning text-dark mt-1">Covered For Me</span></div>';
+                }
+                const absLabel = r.absentId ? `${r.absentName} (${r.absentId})` : r.absentName;
+                const subMeta = [r.subDesignation, r.subDept].filter(Boolean).join(', ');
+                const subLabel = subMeta ? `${r.subName} (${subMeta})` : r.subName;
+                return `
+                    <tr>
+                        <td class="text-nowrap">${escapeHtml(r.date)}${r.weekday ? `<br><small class="text-muted">${escapeHtml(r.weekday)}</small>` : ''}</td>
+                        <td class="text-nowrap"><strong>${escapeHtml(r.periodLabel)}</strong><br><small class="text-info">${escapeHtml(r.timing)}</small></td>
+                        <td><span class="badge bg-secondary">${escapeHtml(r.section)}</span></td>
+                        <td>${escapeHtml(r.venue)}</td>
+                        <td>${escapeHtml(r.subject)}</td>
+                        <td>${escapeHtml(absLabel)}</td>
+                        <td class="text-success fw-semibold">${escapeHtml(subLabel)}</td>
+                        <td>${escapeHtml(r.reason)}${roleTag}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+    };
+
+    window.openCoverageHistoryModal = async function (options = {}) {
+        if (currentUserRole !== 'ADMIN' && currentUserRole !== 'FACULTY') {
+            alert('Access denied. Only Admin and Faculty can view substitution coverage history.');
+            return;
+        }
+        if (!options.keepOpen) {
+            const modalEl = document.getElementById('facultyCoverageHistoryModal');
+            if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+        const summaryBody = document.getElementById('coverageHistorySummaryBody');
+        const detailBody = document.getElementById('coverageHistoryDetailBody');
+        if (summaryBody) summaryBody.innerHTML = `<tr><td colspan="${currentUserRole === 'ADMIN' ? 8 : 7}" class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm me-2"></span>Loading coverage history...</td></tr>`;
+        if (detailBody) detailBody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm me-2"></span>Loading details...</td></tr>';
+
+        const state = await _loadLeaveSubFormData(todayDateStr());
+        window._coverageHistoryCache = state;
+        await window.renderCoverageHistory();
+    };
+
+    window.refreshCoverageHistoryIfOpen = async function () {
+        if (currentUserRole !== 'ADMIN' && currentUserRole !== 'FACULTY') return;
+        const modalEl = document.getElementById('facultyCoverageHistoryModal');
+        if (modalEl && modalEl.classList.contains('show')) {
+            const state = await _loadLeaveSubFormData(todayDateStr());
+            window._coverageHistoryCache = state;
+            await window.renderCoverageHistory();
+        } else {
+            window._coverageHistoryCache = null;
+        }
+    };
+
+    window.downloadCoverageHistoryExcel = function () {
+        if (currentUserRole !== 'ADMIN' && currentUserRole !== 'FACULTY') return;
+        const model = window._lastCoverageHistoryModel;
+        if (!model || !Array.isArray(model.detailRows)) {
+            alert('Please wait for coverage history to load first.');
+            return;
+        }
+        const headers = ['Date', 'Day', 'Period', 'Timings', 'Class / Section', 'Venue', 'Subject', 'Absent Faculty', 'Handled By (Substitute Faculty)', 'Reason'];
+        const rows = model.detailRows.map(r => ({
+            'Date': r.date || '',
+            'Day': r.weekday || '',
+            'Period': r.periodLabel || '',
+            'Timings': r.timing || '',
+            'Class / Section': r.section || '',
+            'Venue': r.venue || '',
+            'Subject': r.subject || '',
+            'Absent Faculty': r.absentId ? `${r.absentName} (${r.absentId})` : r.absentName,
+            'Handled By (Substitute Faculty)': r.subName || '',
+            'Reason': r.reason || ''
+        }));
+        window._exportRowsToExcel(headers, rows, 'Coverage History', 'faculty_coverage_history', 'coverage history record(s)');
+    };
+})();
