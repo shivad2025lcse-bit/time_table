@@ -32,6 +32,17 @@ public class StudentController {
         return ResponseEntity.ok(studentService.getAllStudents());
     }
 
+    @GetMapping("/me")
+    @PreAuthorize("hasAnyAuthority('ROLE_STUDENT', 'ROLE_ADMIN', 'ROLE_FACULTY')")
+    public ResponseEntity<Student> getMyStudentProfile(Authentication authentication) {
+        if (authentication == null) {
+            return ResponseEntity.status(401).build();
+        }
+        return studentService.getStudentByUsername(authentication.getName())
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.notFound().build());
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<Student> getStudentById(@PathVariable Long id) {
         return studentService.getStudentById(id)
@@ -53,16 +64,21 @@ public class StudentController {
 
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY', 'ROLE_STUDENT')")
-    public ResponseEntity<Student> updateStudent(@PathVariable Long id, @RequestBody Student studentDetails, Authentication authentication) {
+    public ResponseEntity<?> updateStudent(@PathVariable Long id, @RequestBody Student studentDetails, Authentication authentication) {
         return studentService.getStudentById(id)
                 .map(existing -> {
                     boolean isStudent = authentication != null && authentication.getAuthorities().stream()
                             .anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"));
                     if (isStudent && (existing.getUser() == null || !existing.getUser().getUsername().equals(authentication.getName()))) {
-                        return ResponseEntity.status(403).body((Student) null);
+                        return ResponseEntity.status(403).build();
                     }
-                    
-                    return ResponseEntity.ok(studentService.updateStudentDetails(existing, studentDetails, !isStudent));
+                    try {
+                        return ResponseEntity.ok(studentService.updateStudentDetails(existing, studentDetails, !isStudent));
+                    } catch (IllegalArgumentException e) {
+                        return ResponseEntity.badRequest().body(java.util.Map.of("error", e.getMessage()));
+                    } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                        return ResponseEntity.badRequest().body(java.util.Map.of("error", "A student with this Register Number or Email already exists!"));
+                    }
                 })
                 .orElse(ResponseEntity.notFound().build());
     }

@@ -779,21 +779,21 @@
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content bg-dark text-white border-secondary">
                 <div class="modal-header border-secondary">
-                    <h5 class="modal-title text-warning fw-bold"><i class="fa-solid fa-user-tie me-2"></i>Class Advisor Login</h5>
+                    <h5 class="modal-title text-warning fw-bold"><i class="fa-solid fa-user-tie me-2"></i>Class Advisor / Tutor Login</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="alert alert-info py-2 small">Use the separate Class Advisor credentials. Username = <code>ad</code> + first 4 letters of first name + last-name initial + <code>012345</code>; password = first 4 letters + last-name initial + <code>012345</code>. Example for Ms.J.Keerthika: <code>adkeerj012345</code> / <code>keerj012345</code>. Only the assigned class is shown.</div>
+                    <div class="alert alert-info py-2 small">Enter your own <strong>Faculty Username</strong> and <strong>Faculty Password</strong> (verified once per dashboard session). Only the assigned <strong>Class Advisor</strong> or <strong>Tutor</strong> for a class can access its Class Advisor View.</div>
                     <form id="classAdvisorLoginForm" onsubmit="handleClassAdvisorLogin(event)">
                         <div class="mb-3">
-                            <label class="form-label small">Class Advisor Username</label>
-                            <input id="advisorLoginUsername" class="form-control bg-dark text-white border-secondary" autocomplete="username" required>
+                            <label class="form-label small">Faculty Username</label>
+                            <input id="advisorLoginUsername" class="form-control bg-dark text-white border-secondary" autocomplete="username" placeholder="e.g. fkeerj012345" required>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small">Class Advisor Password</label>
-                            <input id="advisorLoginPassword" type="password" class="form-control bg-dark text-white border-secondary" autocomplete="current-password" required>
+                            <label class="form-label small">Faculty Password</label>
+                            <input id="advisorLoginPassword" type="password" class="form-control bg-dark text-white border-secondary" autocomplete="current-password" placeholder="Enter your faculty password" required>
                         </div>
-                        <button class="btn btn-warning w-100 fw-bold" type="submit"><i class="fa-solid fa-right-to-bracket me-1"></i> Verify & Open Class Advisor View</button>
+                        <button class="btn btn-warning w-100 fw-bold" type="submit"><i class="fa-solid fa-right-to-bracket me-1"></i> Verify Faculty Login &amp; Open Class Advisor View</button>
                     </form>
                 </div>
             </div>

@@ -19,10 +19,13 @@ public class Teacher {
     @Column(name = "first_name", nullable = false)
     private String firstName;
 
-    @Column(name = "last_name", nullable = false)
+    @Column(name = "last_name")
     private String lastName;
 
-    @Column(name = "personal_email", nullable = false)
+    @Column(name = "designation")
+    private String designation;
+
+    @Column(name = "personal_email")
     private String personalEmail;
 
     @Column(name = "college_email", nullable = false)
@@ -33,6 +36,9 @@ public class Teacher {
 
     @Column(name = "class_advisor_for")
     private String classAdvisorFor;
+
+    @Column(name = "tutor_for")
+    private String tutorFor;
 
     @Column(name = "phone_1")
     private String phone1;
@@ -78,7 +84,14 @@ public class Teacher {
     public String getLastName() { return lastName; }
     public void setLastName(String lastName) { this.lastName = lastName; }
 
-    public String getName() { return firstName + " " + lastName; }
+    public String getDesignation() { return designation; }
+    public void setDesignation(String designation) { this.designation = designation; }
+
+    public String getName() {
+        String fn = firstName != null ? firstName.trim() : "";
+        String ln = (lastName != null && !lastName.trim().equals(".")) ? lastName.trim() : "";
+        return (fn + (ln.isEmpty() ? "" : " " + ln)).trim();
+    }
     
     public String getPersonalEmail() { return personalEmail; }
     public void setPersonalEmail(String personalEmail) { this.personalEmail = personalEmail; }
@@ -106,4 +119,7 @@ public class Teacher {
 
     public String getClassAdvisorFor() { return classAdvisorFor; }
     public void setClassAdvisorFor(String classAdvisorFor) { this.classAdvisorFor = classAdvisorFor; }
+
+    public String getTutorFor() { return tutorFor; }
+    public void setTutorFor(String tutorFor) { this.tutorFor = tutorFor; }
 }

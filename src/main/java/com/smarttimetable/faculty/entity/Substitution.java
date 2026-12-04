@@ -24,6 +24,12 @@ public class Substitution {
     @Column(name = "period_index", nullable = false)
     private Integer periodIndex;
 
+    @Column(name = "subject_name")
+    private String subjectName;
+
+    @Column(name = "venue_name")
+    private String venueName;
+
     @Column(name = "original_faculty")
     private String originalFaculty;
 
@@ -38,6 +44,18 @@ public class Substitution {
 
     @Column(name = "assigned_at")
     private LocalDateTime assignedAt;
+
+    @Column(name = "approval_status", length = 30)
+    private String approvalStatus;
+
+    @Column(name = "approved_by")
+    private String approvedBy;
+
+    @Column(name = "approved_at")
+    private LocalDateTime approvedAt;
+
+    @Column(name = "approval_remarks", length = 500)
+    private String approvalRemarks;
 
     public Substitution() {}
 
@@ -56,6 +74,12 @@ public class Substitution {
     public Integer getPeriodIndex() { return periodIndex; }
     public void setPeriodIndex(Integer periodIndex) { this.periodIndex = periodIndex; }
 
+    public String getSubjectName() { return subjectName; }
+    public void setSubjectName(String subjectName) { this.subjectName = subjectName; }
+
+    public String getVenueName() { return venueName; }
+    public void setVenueName(String venueName) { this.venueName = venueName; }
+
     public String getOriginalFaculty() { return originalFaculty; }
     public void setOriginalFaculty(String originalFaculty) { this.originalFaculty = originalFaculty; }
 
@@ -70,4 +94,16 @@ public class Substitution {
 
     public LocalDateTime getAssignedAt() { return assignedAt; }
     public void setAssignedAt(LocalDateTime assignedAt) { this.assignedAt = assignedAt; }
+
+    public String getApprovalStatus() { return approvalStatus; }
+    public void setApprovalStatus(String approvalStatus) { this.approvalStatus = approvalStatus; }
+
+    public String getApprovedBy() { return approvedBy; }
+    public void setApprovedBy(String approvedBy) { this.approvedBy = approvedBy; }
+
+    public LocalDateTime getApprovedAt() { return approvedAt; }
+    public void setApprovedAt(LocalDateTime approvedAt) { this.approvedAt = approvedAt; }
+
+    public String getApprovalRemarks() { return approvalRemarks; }
+    public void setApprovalRemarks(String approvalRemarks) { this.approvalRemarks = approvalRemarks; }
 }

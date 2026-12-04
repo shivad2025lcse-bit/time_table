@@ -56,8 +56,29 @@ public class StudentService {
     public Optional<Student> getStudentById(Long id) {
         return studentRepository.findById(id);
     }
+
+    public Optional<Student> getStudentByUsername(String username) {
+        if (username == null || username.isBlank()) return Optional.empty();
+        String trimmed = username.trim();
+        return userRepository.findByUsername(trimmed)
+                .or(() -> userRepository.findByUsername(trimmed.toLowerCase(java.util.Locale.ROOT)))
+                .flatMap(u -> studentRepository.findByUserId(u.getId()))
+                .or(() -> studentRepository.findByRegisterNumber(trimmed))
+                .or(() -> studentRepository.findByRegisterNumber(trimmed.toUpperCase(java.util.Locale.ROOT)));
+    }
     @org.springframework.transaction.annotation.Transactional
     public Student saveStudent(Student student) {
+        if (student.getFirstName() != null) {
+            student.setFirstName(student.getFirstName().trim());
+        }
+        if (student.getLastName() == null) {
+            student.setLastName("");
+        } else {
+            student.setLastName(student.getLastName().trim());
+        }
+        if (student.getRollNumber() != null) {
+            student.setRollNumber(student.getRollNumber().trim());
+        }
         if (student.getId() == null && student.getRegisterNumber() != null) {
             if (studentRepository.findByRegisterNumber(student.getRegisterNumber()).isPresent()) {
                 throw new IllegalArgumentException("A student with Register Number " + student.getRegisterNumber() + " already exists!");
@@ -131,18 +152,43 @@ public class StudentService {
 
     @org.springframework.transaction.annotation.Transactional
     public Student updateStudentDetails(Student existing, Student studentDetails, boolean allowAcademicUpdate) {
-        existing.setFirstName(studentDetails.getFirstName());
-        existing.setLastName(studentDetails.getLastName());
-        existing.setEmail(studentDetails.getEmail());
-        existing.setCollegeEmail(studentDetails.getCollegeEmail());
-        existing.setPhone(studentDetails.getPhone());
-        existing.setParentPhone1(studentDetails.getParentPhone1());
-        existing.setParentPhone2(studentDetails.getParentPhone2());
-        existing.setResidentType(studentDetails.getResidentType());
-        existing.setHostelBlock(studentDetails.getHostelBlock());
-        existing.setRoomNumber(studentDetails.getRoomNumber());
+        existing.setFirstName(studentDetails.getFirstName() != null ? studentDetails.getFirstName().trim() : "");
+        existing.setLastName(studentDetails.getLastName() != null ? studentDetails.getLastName().trim() : "");
+        if (studentDetails.getRollNumber() != null) {
+            existing.setRollNumber(studentDetails.getRollNumber().trim());
+        }
+        existing.setEmail(studentDetails.getEmail() != null ? studentDetails.getEmail().trim() : null);
+        existing.setCollegeEmail(studentDetails.getCollegeEmail() != null ? studentDetails.getCollegeEmail().trim() : null);
+        existing.setPhone(studentDetails.getPhone() != null ? studentDetails.getPhone().trim() : null);
+        existing.setParentPhone1(studentDetails.getParentPhone1() != null ? studentDetails.getParentPhone1().trim() : null);
+        existing.setParentPhone2(studentDetails.getParentPhone2() != null && !studentDetails.getParentPhone2().trim().isEmpty()
+                ? studentDetails.getParentPhone2().trim() : null);
+        existing.setResidentType(studentDetails.getResidentType() != null ? studentDetails.getResidentType().trim() : null);
+        existing.setHostelBlock(studentDetails.getHostelBlock() != null && !studentDetails.getHostelBlock().trim().isEmpty()
+                ? studentDetails.getHostelBlock().trim() : null);
+        existing.setRoomNumber(studentDetails.getRoomNumber() != null && !studentDetails.getRoomNumber().trim().isEmpty()
+                ? studentDetails.getRoomNumber().trim() : null);
 
         if (allowAcademicUpdate) {
+            if (studentDetails.getRegisterNumber() != null && !studentDetails.getRegisterNumber().trim().isEmpty()) {
+                String newRegNo = studentDetails.getRegisterNumber().trim();
+                String currentRegNo = existing.getRegisterNumber() != null ? existing.getRegisterNumber().trim() : "";
+                if (!newRegNo.equalsIgnoreCase(currentRegNo)) {
+                    Optional<Student> dup = studentRepository.findByRegisterNumber(newRegNo);
+                    if (dup.isPresent() && !dup.get().getId().equals(existing.getId())) {
+                        throw new IllegalArgumentException("A student with Register Number " + newRegNo + " already exists!");
+                    }
+                }
+                existing.setRegisterNumber(newRegNo);
+                if (existing.getUser() != null) {
+                    String newUsername = newRegNo.toLowerCase(java.util.Locale.ROOT);
+                    Optional<User> dupUser = userRepository.findByUsername(newUsername);
+                    if (dupUser.isPresent() && !dupUser.get().getId().equals(existing.getUser().getId())) {
+                        throw new IllegalArgumentException("Username '" + newUsername + "' is already in use.");
+                    }
+                    existing.getUser().setUsername(newUsername);
+                }
+            }
             if (studentDetails.getSemester() != null) {
                 existing.setSemester(studentDetails.getSemester());
             }
@@ -158,12 +204,13 @@ public class StudentService {
         }
 
         if (existing.getUser() != null) {
-            String syncedEmail = (studentDetails.getEmail() != null && !studentDetails.getEmail().isBlank())
-                    ? studentDetails.getEmail()
-                    : studentDetails.getCollegeEmail();
+            String syncedEmail = (existing.getEmail() != null && !existing.getEmail().isBlank())
+                    ? existing.getEmail()
+                    : existing.getCollegeEmail();
             if (syncedEmail != null && !syncedEmail.isBlank()) {
                 existing.getUser().setEmail(syncedEmail);
             }
+            userRepository.save(existing.getUser());
         }
         return studentRepository.save(existing);
     }

@@ -348,6 +348,7 @@ function logoutUser() {
     localStorage.removeItem('user_info');
     localStorage.removeItem('sece_last_viewed_section');
     localStorage.removeItem('sece_last_viewed_dept');
+    try { sessionStorage.removeItem('sece_advisor_verified_session'); } catch (_) { }
     currentSection = '';
     currentDept = '';
     window.currentSection = '';
@@ -966,7 +967,8 @@ async function syncStaffDirectoryFromBackend() {
             dept: teacher.department?.code || teacher.department?.name || '',
             status: 'Available',
             collegeEmail: teacher.collegeEmail || old?.collegeEmail || '',
-            classAdvisorFor: teacher.classAdvisorFor || old?.classAdvisorFor || ''
+            classAdvisorFor: teacher.classAdvisorFor || old?.classAdvisorFor || '',
+            tutorFor: teacher.tutorFor || old?.tutorFor || ''
         };
     }).filter(staff => staff.name);
     saveStaffDirectory();
@@ -988,7 +990,8 @@ async function syncFacultyProfileFromBackend() {
         dept: teacher.department?.code || teacher.department?.name || '',
         status: 'Available',
         collegeEmail: teacher.collegeEmail || '',
-        classAdvisorFor: teacher.classAdvisorFor || ''
+        classAdvisorFor: teacher.classAdvisorFor || '',
+        tutorFor: teacher.tutorFor || ''
     };
     window.currentFacultyProfile = profile;
     const index = staffDirectory.findIndex(item => String(item.id) === String(profile.id));
@@ -1053,6 +1056,8 @@ async function syncSubstitutionsFromBackend() {
             section: row.sectionName,
             day: row.day,
             pIdx,
+            subjectName: row.subjectName || '',
+            venueName: row.venueName || '',
             originalFaculty: row.originalFaculty || '',
             substituteFaculty: row.substituteFaculty || '',
             reason: row.reason || '',
@@ -1193,6 +1198,8 @@ async function saveSubstitutionToBackend(substitution) {
             sectionName: substitution.section,
             day: substitution.day,
             periodIndex: substitution.pIdx,
+            subjectName: substitution.subjectName || '',
+            venueName: substitution.venueName || '',
             originalFaculty: substitution.originalFaculty,
             substituteFaculty: substitution.substituteFaculty,
             reason: substitution.reason || '',
@@ -1972,6 +1979,8 @@ async function handleArrangeSubstitution(e) {
         section: targetSection,
         day: todayName,
         pIdx,
+        subjectName: subjectName || periodEntry.sub || '',
+        venueName: venueName || periodEntry.venue || '',
         originalFaculty,
         substituteFaculty,
         reason,
@@ -2214,6 +2223,7 @@ function findPeriodsForStaffOnDay(staffName, dayName) {
                 semester: entry.semester || '',
                 day: dayName,
                 pIdx,
+                timeSlotLabel: entry.timeSlotLabel || '',
                 subject: entry.subjectName || entry.subjectCode || '',
                 venue: entry.roomNumber || entry.labName || ''
             });
@@ -2229,7 +2239,7 @@ function findPeriodsForStaffOnDay(staffName, dayName) {
             const key = `${normalizeSectionCompare(section)}_${pIdx}`;
             if (seen.has(key)) return;
             seen.add(key);
-            results.push({ section, day: dayName, pIdx, subject: p.sub, venue: p.venue });
+            results.push({ section, day: dayName, pIdx, timeSlotLabel: p.timeSlotLabel || p.timing || '', subject: p.sub, venue: p.venue });
         });
     });
 
@@ -2616,8 +2626,13 @@ window.cancelMyLeave = async function () {
         alert('Only Faculty and Admin can cancel their leave.');
         return;
     }
+    const myRec = resolveLoggedInFacultyRecord();
+    if (isLeaveCancellationExpired(todayDateStr(), myRec)) {
+        showToast('Leave Cancellation Closed', 'Your scheduled period on this date has already ended, so today’s leave can no longer be cancelled.');
+        return;
+    }
     const name = currentUserRole === 'FACULTY'
-        ? (resolveLoggedInFacultyRecord()?.name || '')
+        ? (myRec?.name || '')
         : (getMyStaffIdentity() || document.getElementById('myStaffIdentitySelect')?.value);
     if (!name) {
         alert('No staff identity found.');
@@ -2647,12 +2662,79 @@ function updateLeaveButtonState() {
             <span class="badge bg-danger me-2 align-self-center px-3 py-2">
                 <i class="fa-solid fa-house-medical me-1"></i> On Leave Today
             </span>
-            <button type="button" class="btn btn-sm btn-warning fw-bold"
-                    onclick="window.cancelMyLeave()" id="cancelLeaveBtn">
-                <i class="fa-solid fa-rotate-left me-1"></i> Cancel My Leave
-            </button>`;
+            ${isLeaveCancellationExpired(todayDateStr(), resolveLoggedInFacultyRecord()) ? '' : `
+                <button type="button" class="btn btn-sm btn-warning fw-bold"
+                        onclick="window.cancelMyLeave()" id="cancelLeaveBtn">
+                    <i class="fa-solid fa-rotate-left me-1"></i> Cancel My Leave
+                </button>`}`;
     }
 }
+
+function _parsePeriodEndMinutes(value) {
+    if (!value) return null;
+    const parts = String(value).trim().replace(/\./g, ':').split(/\s*[-–]\s*/);
+    const end = (parts.length > 1 ? parts[parts.length - 1] : parts[0]).trim();
+    const match = end.match(/^(\d{1,2}):(\d{2})(?:\s*([AP]M))?$/i);
+    if (!match) return null;
+    let hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (minutes > 59 || hours > 23) return null;
+    if (match[3]) {
+        if (hours < 1 || hours > 12) return null;
+        hours = (hours % 12) + (match[3].toUpperCase() === 'PM' ? 12 : 0);
+    } else if (hours >= 1 && hours <= 7) {
+        hours += 12;
+    }
+    return hours * 60 + minutes;
+}
+
+function isLeaveCancellationExpired(dateStr, facultyRec, nowOverride = null) {
+    if (getEffectiveRole() !== 'FACULTY' || !dateStr) return false;
+    const today = todayDateStr();
+    if (dateStr < today) return true;
+    if (dateStr > today || !facultyRec?.name) return false;
+
+    const endCandidates = [];
+    const dayName = _weekdayNameFromDateStr(dateStr);
+    const periods = typeof findPeriodsForStaffOnDay === 'function'
+        ? findPeriodsForStaffOnDay(facultyRec.name, dayName)
+        : [];
+    periods.forEach(period => {
+        const configuredTiming = LEAVE_PLANNER_TIMINGS[period.pIdx] || '';
+        const scheduledEnd = _parsePeriodEndMinutes(period.timeSlotLabel || period.timing);
+        const end = scheduledEnd === null ? _parsePeriodEndMinutes(configuredTiming) : scheduledEnd;
+        if (end !== null) endCandidates.push(end);
+    });
+    if (typeof substitutions !== 'undefined' && substitutions) {
+        Object.values(substitutions).forEach(sub => {
+            if (!sub || String(sub.date || '') !== String(dateStr)) return;
+            if (!isMatchingFaculty(sub.originalFaculty, facultyRec)) return;
+            const pIdx = Number.isInteger(Number(sub.pIdx)) ? Number(sub.pIdx) : Number(sub.periodIndex);
+            const end = _parsePeriodEndMinutes(LEAVE_PLANNER_TIMINGS[pIdx] || '');
+            if (end !== null) endCandidates.push(end);
+        });
+    }
+    const covRows = (typeof window !== 'undefined' && Array.isArray(window.coverageRequestsList) && window.coverageRequestsList.length > 0)
+        ? window.coverageRequestsList
+        : (typeof coverageRequests !== 'undefined' && coverageRequests ? Object.values(coverageRequests) : []);
+    covRows.forEach(req => {
+        if (!req || String(req.date || '') !== String(dateStr)) return;
+        if (!isMatchingFaculty(req.absentStaff, facultyRec)) return;
+        const pIdx = Number.isInteger(Number(req.pIdx)) ? Number(req.pIdx) : Number(req.periodIndex);
+        const end = _parsePeriodEndMinutes(LEAVE_PLANNER_TIMINGS[pIdx] || '');
+        if (end !== null) endCandidates.push(end);
+    });
+    if (endCandidates.length === 0) return false;
+    const earliestEnd = Math.min(...endCandidates);
+    const now = (nowOverride && typeof nowOverride.getHours === 'function') ? nowOverride : new Date();
+    return now.getHours() * 60 + now.getMinutes() >= earliestEnd;
+}
+
+window.setInterval(() => {
+    updateLeaveButtonState();
+    window.renderMyUpcomingLeavesList?.();
+    renderCoverageRequests();
+}, 30_000);
 
 const LEAVE_PLANNER_TIMINGS = [
     '08.40 - 09.40',
@@ -3005,9 +3087,10 @@ window.renderMyUpcomingLeavesList = function () {
                 <button type="button" class="btn btn-xs btn-outline-warning py-0 px-2" onclick="window.openFacultyLeaveSubFormModal({ focusDate: '${escapeHtml(lv.date)}', toDate: '${escapeHtml(lv.date)}', scope: 'DATE' })">
                     <i class="fa-solid fa-file-lines me-1"></i> Form
                 </button>
-                <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2" onclick="window.cancelPlannedLeaveDate('${escapeHtml(String(lv.id || ''))}', '${escapeHtml(lv.date)}')">
-                    Cancel
-                </button>
+                ${isLeaveCancellationExpired(lv.date, myRec) ? '' : `
+                    <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2" onclick="window.cancelPlannedLeaveDate('${escapeHtml(String(lv.id || ''))}', '${escapeHtml(lv.date)}')">
+                        Cancel
+                    </button>`}
             </div>
         </li>`;
     }).join('');
@@ -3018,6 +3101,10 @@ window.renderMyUpcomingLeavesList = function () {
 window.cancelPlannedLeaveDate = async function (leaveId, dateStr) {
     if (!canManageSubstitutions()) return;
     const myRec = resolveLoggedInFacultyRecord();
+    if (isLeaveCancellationExpired(dateStr, myRec)) {
+        showToast('Leave Cancellation Closed', 'Your scheduled period on this date has already ended, so this leave can no longer be cancelled.');
+        return;
+    }
     if (dateStr === todayDateStr() && myRec?.name) {
         await cancelStaffLeave(myRec.name);
         window.renderMyUpcomingLeavesList?.();
@@ -3157,6 +3244,8 @@ window.submitPlannedFacultyLeave = async function (withSubstitutions = true) {
                 section,
                 day: dayName,
                 pIdx,
+                subjectName: subject,
+                venueName: venue,
                 originalFaculty: staff.name,
                 substituteFaculty,
                 reason,
@@ -3433,6 +3522,8 @@ async function respondToCoverageRequest(key, accept) {
                     section: req.section,
                     day: req.day,
                     pIdx: req.pIdx,
+                    subjectName: req.subject || '',
+                    venueName: req.venue || '',
                     originalFaculty: req.absentStaff,
                     substituteFaculty: req.requestedBy,
                     reason: req.reason,
@@ -3578,7 +3669,8 @@ async function respondToCoverageRequest(key, accept) {
                        <button class="btn btn-sm btn-outline-danger py-0" onclick="respondToCoverageRequest('${key}', false)">Decline</button>`;
             }
             const cancelBtn = (isMyLeave && r.status === 'OPEN')
-                ? (r.date === dateStr
+                    && !isLeaveCancellationExpired(r.date, myRec)
+                    ? (r.date === dateStr
                     ? `<button class="btn btn-sm btn-warning py-0 mt-1" onclick="window.cancelMyLeave()">
                            <i class="fa-solid fa-rotate-left me-1"></i>Cancel Leave
                        </button>`
@@ -4219,7 +4311,7 @@ async function initSubstitutionModal() {
                             <span class="fw-semibold">${escapeHtml(msgText)}</span>
                             <small class="d-block text-muted mt-1">Valid through ${escapeHtml(n.date)}${n.staff ? ' • ' + escapeHtml(n.staff) : ''}</small>
                         </div>
-                        ${isApproved ? `<button type="button" class="btn btn-sm btn-success fw-semibold" onclick="window.openFacultyLeaveSubFormModal?.({ focusDate: '${escapeHtml(focusDt)}', toDate: '${escapeHtml(endDt)}', scope: '${formScope}', autoGenerated: true })"><i class="fa-solid fa-file-pdf me-1"></i>Download Form</button>` : ''}
+                        ${isApproved && !isSubApproved ? `<button type="button" class="btn btn-sm btn-success fw-semibold" onclick="window.openFacultyLeaveSubFormModal?.({ focusDate: '${escapeHtml(focusDt)}', toDate: '${escapeHtml(endDt)}', scope: '${formScope}', autoGenerated: true })"><i class="fa-solid fa-file-pdf me-1"></i>Download Form</button>` : ''}
                     </div>`;
                 }).join('')}
         </div>`;
@@ -6078,77 +6170,200 @@ async function initSubstitutionModal() {
             showToast('Section Removed', `Section ${removed.name} removed.`);
         }
 
+        function _getMentorAssignment(teacherObj) {
+            if (!teacherObj) return { assignedSection: '', mentorRole: '' };
+            const adv = String(teacherObj.classAdvisorFor || '').trim();
+            const tut = String(teacherObj.tutorFor || '').trim();
+            if (adv) return { assignedSection: adv, mentorRole: 'Class Advisor' };
+            if (tut) return { assignedSection: tut, mentorRole: 'Tutor' };
+            return { assignedSection: '', mentorRole: '' };
+        }
+
+        function _matchesFacultyLoginUsername(teacherObj, targetUsername) {
+            const target = String(targetUsername || '').trim().toLowerCase();
+            if (!teacherObj || !target) return false;
+            const rawName = teacherObj.name || `${teacherObj.firstName || ''} ${teacherObj.lastName || ''}`.trim();
+            const dispName = teacherObj.displayName || rawName;
+            const empId = String(teacherObj.employeeId || '').trim().toLowerCase();
+            const linkedUname = String((teacherObj.user && teacherObj.user.username) || teacherObj.userUsername || '').trim().toLowerCase();
+            if (linkedUname && linkedUname === target) return true;
+            if (empId && empId === target) return true;
+            const genRaw = buildGeneratedUsername('FACULTY', rawName);
+            const genDisp = buildGeneratedUsername('FACULTY', dispName);
+            return Boolean((genRaw && genRaw.toLowerCase() === target) || (genDisp && genDisp.toLowerCase() === target));
+        }
+
+        function _resolveMentorAuthUsername(teacherObj, fallbackInput) {
+            const linkedUname = String((teacherObj?.user && teacherObj.user.username) || teacherObj?.userUsername || '').trim();
+            if (linkedUname) return linkedUname;
+            const nm = teacherObj?.displayName || teacherObj?.name || `${teacherObj?.firstName || ''} ${teacherObj?.lastName || ''}`.trim();
+            const gen = nm ? buildGeneratedUsername('FACULTY', nm) : '';
+            return gen || String(fallbackInput || '').trim();
+        }
+
+        window.openClassAdvisorViewEntry = async function () {
+            if (currentUserRole !== 'FACULTY') {
+                alert('Class Advisor View is available only inside the Faculty view.');
+                return;
+            }
+            const dashboardUser = String(localStorage.getItem('sece_logged_in_user') || '').trim().toLowerCase();
+            try {
+                const rawCached = sessionStorage.getItem('sece_advisor_verified_session');
+                if (rawCached) {
+                    const cached = JSON.parse(rawCached);
+                    if (cached && String(cached.dashboardUser || '').toLowerCase() === dashboardUser && cached.faculty?.id && cached.token) {
+                        // Keep the assignment fresh during this verified dashboard session.
+                        try {
+                            const res = await fetch('/api/teachers/me', {
+                                headers: { Authorization: `Bearer ${cached.token}` }
+                            });
+                            if (res.status === 401 || res.status === 403 || res.status === 404) {
+                                sessionStorage.removeItem('sece_advisor_verified_session');
+                            } else if (!res.ok) {
+                                throw new Error(`Faculty profile refresh failed (${res.status}).`);
+                            } else {
+                                const latestTeacher = await res.json();
+                                const name = latestTeacher.displayName || `${latestTeacher.firstName || ''} ${latestTeacher.lastName || ''}`.trim();
+                                const effectiveMentor = {
+                                    ...cached.faculty,
+                                    name,
+                                    displayName: latestTeacher.displayName || name,
+                                    classAdvisorFor: latestTeacher.classAdvisorFor || '',
+                                    tutorFor: latestTeacher.tutorFor || ''
+                                };
+                                const { assignedSection, mentorRole } = _getMentorAssignment(effectiveMentor);
+                                if (assignedSection) {
+                                    effectiveMentor.mentorRole = mentorRole;
+                                    window._activeClassAdvisorMentor = effectiveMentor;
+                                    renderClassAdvisorStudents(assignedSection, effectiveMentor);
+                                    bootstrap.Modal.getOrCreateInstance(document.getElementById('classAdvisorViewModal')).show();
+                                    return;
+                                }
+                                sessionStorage.removeItem('sece_advisor_verified_session');
+                            }
+                        } catch (error) {
+                            console.error('Unable to refresh the verified Faculty profile:', error);
+                            alert('Could not refresh your Faculty assignment. Check your connection and try again.');
+                            return;
+                        }
+                    } else {
+                        sessionStorage.removeItem('sece_advisor_verified_session');
+                    }
+                }
+            } catch (_) { }
+
+            const userInput = document.getElementById('advisorLoginUsername');
+            const passInput = document.getElementById('advisorLoginPassword');
+            if (userInput) userInput.value = dashboardUser || '';
+            if (passInput) passInput.value = '';
+            const loginModalEl = document.getElementById('classAdvisorLoginModal');
+            if (loginModalEl) {
+                bootstrap.Modal.getOrCreateInstance(loginModalEl).show();
+                setTimeout(() => {
+                    if (userInput && userInput.value && passInput) passInput.focus();
+                    else if (userInput) userInput.focus();
+                }, 150);
+            }
+        };
+
         async function handleClassAdvisorLogin(e) {
             e.preventDefault();
             if (currentUserRole !== 'FACULTY') {
                 alert('Class Advisor View is available only inside the Faculty view.');
                 return;
             }
-            const username = String(document.getElementById('advisorLoginUsername').value || '').trim().toLowerCase();
+            const username = String(document.getElementById('advisorLoginUsername').value || '').trim();
             const password = String(document.getElementById('advisorLoginPassword').value || '');
-
-            let faculty = staffDirectory.find(s => buildClassAdvisorUsername(s.name) === username && s.classAdvisorFor);
-            if (!faculty) {
-                try {
-                    const res = await apiFetch('/api/teachers');
-                    if (res && res.ok) {
-                        const dbTeachers = await res.json();
-                        const hit = dbTeachers.find(t => {
-                            if (!t.classAdvisorFor) return false;
-                            const nm = t.displayName || t.name || `${t.firstName || ''} ${t.lastName || ''}`.trim();
-                            const uname = (t.user && t.user.username) ? t.user.username.toLowerCase() : '';
-                            return buildClassAdvisorUsername(nm) === username || buildClassAdvisorUsername(`${t.firstName || ''} ${t.lastName || ''}`) === username || uname === username;
-                        });
-                        if (hit) {
-                            faculty = {
-                                name: hit.name || `${hit.firstName || ''} ${hit.lastName || ''}`.trim(),
-                                displayName: hit.displayName || hit.name,
-                                classAdvisorFor: hit.classAdvisorFor,
-                                userUsername: (hit.user && hit.user.username) ? hit.user.username : buildGeneratedUsername('FACULTY', hit.displayName || hit.name)
-                            };
-                        }
-                    }
-                } catch (_) { }
-            } else if (!faculty.userUsername) {
-                faculty = { ...faculty, userUsername: buildGeneratedUsername('FACULTY', faculty.name) };
-            }
-
-            if (!faculty) {
-                alert('Invalid Class Advisor username or this faculty member is not assigned as a Class Advisor.');
+            if (!username || !password) {
+                alert('Enter your Faculty Username and Faculty Password.');
                 return;
             }
-            const assignedSection = String(faculty.classAdvisorFor || '').trim();
-            let verifiedAdvisor = (getClassAdvisorPassword(username) === password);
-            if (!verifiedAdvisor && assignedSection) {
-                // Also verify against backend Faculty account credentials (e.g. fkeerj012345 / password123)
-                try {
-                    const authUsername = (faculty.userUsername || username);
-                    const authRes = await fetch('/api/auth/login', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ username: authUsername, password })
-                    });
-                    if (authRes && authRes.ok) verifiedAdvisor = true;
-                } catch (_) { }
-            }
-            if (!assignedSection || !verifiedAdvisor) {
-                alert('Invalid Class Advisor username/password or advisor assignment.');
+
+            let authResult;
+            try {
+                const authRes = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+                if (!authRes.ok) {
+                    alert('Invalid Faculty username or password. Please enter your own Faculty credentials.');
+                    return;
+                }
+                authResult = await authRes.json();
+            } catch (error) {
+                console.error('Unable to verify Class Advisor / Tutor credentials:', error);
+                alert('Could not verify your credentials. Check your connection and try again.');
                 return;
             }
+
+            if (String(authResult.role || '').toUpperCase() !== 'ROLE_FACULTY' || !authResult.token) {
+                alert('Only valid Faculty accounts can access the Class Advisor View.');
+                return;
+            }
+
+            let profile;
+            try {
+                const profileRes = await fetch('/api/teachers/me', {
+                    headers: { Authorization: `Bearer ${authResult.token}` }
+                });
+                if (!profileRes.ok) {
+                    alert('This Faculty account is not linked to a Faculty profile.');
+                    return;
+                }
+                profile = await profileRes.json();
+            } catch (error) {
+                console.error('Unable to load the authenticated Faculty profile:', error);
+                alert('Could not verify your Faculty profile. Check your connection and try again.');
+                return;
+            }
+
+            const name = profile.displayName || `${profile.firstName || ''} ${profile.lastName || ''}`.trim();
+            const faculty = {
+                id: profile.id,
+                employeeId: profile.employeeId || '',
+                name,
+                displayName: profile.displayName || name,
+                classAdvisorFor: profile.classAdvisorFor || '',
+                tutorFor: profile.tutorFor || '',
+                userUsername: authResult.username || username
+            };
+            const { assignedSection, mentorRole } = _getMentorAssignment(faculty);
+            if (!assignedSection) {
+                alert('Access Denied: Only the Class Advisor or Tutor assigned to a class can open Class Advisor View.');
+                return;
+            }
+
+            faculty.mentorRole = mentorRole;
+            window._activeClassAdvisorMentor = faculty;
+            try {
+                const dashboardUser = String(localStorage.getItem('sece_logged_in_user') || '').trim().toLowerCase();
+                sessionStorage.setItem('sece_advisor_verified_session', JSON.stringify({
+                    dashboardUser,
+                    username: faculty.userUsername,
+                    token: authResult.token,
+                    assignedSection,
+                    mentorRole,
+                    faculty
+                }));
+            } catch (_) { }
+
             document.getElementById('classAdvisorLoginForm').reset();
             const loginModal = bootstrap.Modal.getInstance(document.getElementById('classAdvisorLoginModal'));
             if (loginModal) loginModal.hide();
             renderClassAdvisorStudents(assignedSection, faculty);
-            const viewModal = new bootstrap.Modal(document.getElementById('classAdvisorViewModal'));
-            viewModal.show();
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('classAdvisorViewModal')).show();
         }
+        window._testClassAdvisorAuth = { _getMentorAssignment, _matchesFacultyLoginUsername, _resolveMentorAuthUsername };
 
         window.renderClassAdvisorStudents = async function (section, faculty) {
             const body = document.getElementById('classAdvisorStudentsBody');
             const subtitle = document.getElementById('classAdvisorViewSubtitle');
             if (!body || !subtitle) return;
 
-            subtitle.innerText = `${faculty.displayName || faculty.name} -” Class Advisor for ${section}`;
+            const roleLabel = faculty?.mentorRole || (String(faculty?.tutorFor || '').trim() && !String(faculty?.classAdvisorFor || '').trim() ? 'Tutor' : 'Class Advisor');
+            const facDisplay = faculty?.displayName || faculty?.name || 'Faculty';
+            subtitle.innerText = `${facDisplay} — ${roleLabel} for ${section}`;
             body.innerHTML = '<div class="text-center py-3"><div class="spinner-border text-info" role="status"></div></div>';
 
             try {
@@ -6419,7 +6634,9 @@ async function initSubstitutionModal() {
                 if (res.ok) {
                     showToast('Student Added', `${firstName} ${lastName} has been enrolled in ${prefilledSection}.`);
                     // Reload the view
-                    const faculty = staffDirectory.find(s => s.classAdvisorFor === prefilledSection);
+                    const faculty = window._activeClassAdvisorMentor
+                        || staffDirectory.find(s => s.classAdvisorFor === prefilledSection || s.tutorFor === prefilledSection)
+                        || window.currentFacultyProfile;
                     if (faculty) window.renderClassAdvisorStudents(prefilledSection, faculty);
                 } else {
                     const errText = await res.text().catch(() => res.status);
@@ -8902,26 +9119,24 @@ async function initSubstitutionModal() {
 
                     // Enhance credentials with extra info
                     window._credDataCache = creds.map(c => {
-                        const extra = { name: '-', sectionDept: '-', isAdvisor: false };
-                        if (c.role === 'ROLE_STUDENT' || c.role === 'STUDENT') {
+                        const extra = { name: '-', sectionDept: '-' };
+                        const normalizedRole = String(c.role || '').replace(/^ROLE_/i, '').toUpperCase();
+                        if (normalizedRole === 'STUDENT') {
                             const s = students.find(x => (x.user && x.user.username === c.username) || x.username === c.username || x.registerNumber?.toLowerCase() === c.username || (x.roll && x.roll.toLowerCase() === c.username));
                             if (s) {
                                 extra.name = s.name || s.studentName || s.firstName || '-';
                                 extra.sectionDept = s.section ? s.section.sectionName : (s.department ? s.department.name : (s.sec || '-'));
                                 extra.entityId = s.id || s.registerNumber || s.roll || `'${s.roll}'`;
                             }
-                        } else if (c.role === 'ROLE_FACULTY' || c.role === 'FACULTY') {
+                        } else if (normalizedRole === 'FACULTY') {
                             const t = teachers.find(x => (x.user && x.user.username === c.username) || x.username === c.username || buildGeneratedUsername('FACULTY', x.name) === c.username);
                             if (t) {
                                 extra.name = t.displayName || t.name || t.firstName || '-';
                                 extra.sectionDept = t.department ? (t.department.name || t.department) : (t.dept || '-');
                                 extra.entityId = t.id || t.employeeId || `'${t.name}'`;
-                                if (t.classAdvisorFor && t.classAdvisorFor.trim() !== '') {
-                                    extra.isAdvisor = true;
-                                }
                             }
                         }
-                        return { ...c, ...extra };
+                        return { ...c, ...extra, normalizedRole };
                     });
 
                     // Switch to the default tab
@@ -8936,12 +9151,10 @@ async function initSubstitutionModal() {
                 window._credCurrentRole = roleType;
                 document.getElementById('credTabStudents')?.classList.remove('active', 'text-white', 'text-dark');
                 document.getElementById('credTabFaculty')?.classList.remove('active', 'text-white', 'text-dark');
-                document.getElementById('credTabAdvisor')?.classList.remove('active', 'text-white', 'text-dark');
 
                 // reset unselected to their normal colors
                 document.getElementById('credTabStudents')?.classList.add('text-info');
                 document.getElementById('credTabFaculty')?.classList.add('text-info');
-                document.getElementById('credTabAdvisor')?.classList.add('text-warning');
 
                 if (roleType === 'STUDENT') {
                     const el = document.getElementById('credTabStudents');
@@ -8950,10 +9163,6 @@ async function initSubstitutionModal() {
                 } else if (roleType === 'FACULTY') {
                     const el = document.getElementById('credTabFaculty');
                     el?.classList.remove('text-info');
-                    el?.classList.add('active', 'text-dark', 'fw-bold');
-                } else if (roleType === 'CLASS_ADVISOR') {
-                    const el = document.getElementById('credTabAdvisor');
-                    el?.classList.remove('text-warning');
                     el?.classList.add('active', 'text-dark', 'fw-bold');
                 }
 
@@ -8969,9 +9178,8 @@ async function initSubstitutionModal() {
 
                 // Filter by role
                 let filtered = window._credDataCache.filter(c => {
-                    if (window._credCurrentRole === 'STUDENT') return c.role === 'ROLE_STUDENT' || c.role === 'STUDENT';
-                    if (window._credCurrentRole === 'FACULTY') return c.role === 'ROLE_FACULTY' || c.role === 'FACULTY';
-                    if (window._credCurrentRole === 'CLASS_ADVISOR') return (c.role === 'ROLE_FACULTY' || c.role === 'FACULTY') && c.isAdvisor;
+                    if (window._credCurrentRole === 'STUDENT') return c.normalizedRole === 'STUDENT';
+                    if (window._credCurrentRole === 'FACULTY') return c.normalizedRole === 'FACULTY';
                     return false;
                 });
 
@@ -9002,7 +9210,7 @@ async function initSubstitutionModal() {
                     <button class="btn btn-sm btn-outline-warning py-0 px-2" onclick="window.adminResetPassword('${c.username}')" title="Reset Password">
                         <i class="fa-solid fa-key"></i> Reset
                     </button>
-                    ${c.role === 'ROLE_STUDENT' ? `
+                    ${c.normalizedRole === 'STUDENT' ? `
                     <button class="btn btn-sm btn-outline-info py-0 px-2" onclick="window.editPersistentStudent(${typeof c.entityId === 'string' ? `'${c.entityId}'` : (c.entityId || `'${c.username}'`)})" title="Edit Student">
                         <i class="fa-solid fa-pen"></i> Edit
                     </button>
@@ -9010,7 +9218,7 @@ async function initSubstitutionModal() {
                         <i class="fa-solid fa-trash"></i> Delete
                     </button>
                     ` : ''}
-                    ${c.role === 'ROLE_FACULTY' ? `
+                    ${c.normalizedRole === 'FACULTY' ? `
                     <button class="btn btn-sm btn-outline-info py-0 px-2" onclick="window.editPersistentFaculty(${typeof c.entityId === 'string' ? `'${c.entityId}'` : (c.entityId || `'${c.username}'`)})" title="Edit Faculty">
                         <i class="fa-solid fa-pen"></i> Edit
                     </button>
@@ -16983,10 +17191,10 @@ async function initSubstitutionModal() {
             : String(sub.sectionName || sub.section || '').trim().toUpperCase();
         const dayStr = String(sub.day || _formatWeekday(sub.date) || '').trim().toLowerCase();
 
-        let venue = '';
-        let periodSubject = '';
+        let venue = String(sub.venueName || sub.venue || '').trim();
+        let periodSubject = String(sub.subjectName || sub.subject || '').trim();
 
-        // 1. Check backend coverage requests first (they store subjectName & venueName)
+        // Prefer saved period snapshots; older records fall back to coverage requests and timetables.
         const cov = (Array.isArray(coverageList) ? coverageList : []).find(c =>
             c.date === sub.date &&
             Number(c.periodIndex) === pIdx &&
@@ -16995,8 +17203,8 @@ async function initSubstitutionModal() {
                 : true)
         );
         if (cov) {
-            venue = String(cov.venueName || cov.venue || '').trim();
-            periodSubject = String(cov.subjectName || cov.subject || '').trim();
+            if (!venue) venue = String(cov.venueName || cov.venue || '').trim();
+            if (!periodSubject) periodSubject = String(cov.subjectName || cov.subject || '').trim();
         }
 
         // 2. Check teacher/global timetable entries
@@ -17083,7 +17291,7 @@ async function initSubstitutionModal() {
         const myDept = myTeacher?.department?.name || myTeacher?.department?.code || resolveLoggedInFacultyRecord()?.dept || '-';
         const myUser = String(myTeacher?.user?.username || localStorage.getItem('sece_logged_in_user') || '').toLowerCase();
 
-        // Filter substitutions belonging to the logged-in faculty (as assigning/absent faculty OR substitute faculty)
+        // The form belongs to the absent faculty; substitute faculty must not see or download it.
         const matchingTeacherKeys = [myName, myTeacher?.displayName, myTeacher?.firstName, myEmpId, myUser].filter(Boolean);
         const matchesMe = (candidate) => {
             if (!candidate) return false;
@@ -17101,9 +17309,7 @@ async function initSubstitutionModal() {
         const isApprovedRecord = (rec) => String(rec?.approvalStatus || 'APPROVED').trim().toUpperCase() === 'APPROVED';
 
         const myScopeSubs = (Array.isArray(substitutionsList) ? substitutionsList : []).filter(sub =>
-            matchesMe(sub.originalFaculty) ||
-            matchesMe(sub.substituteFaculty) ||
-            (myUser && String(sub.assignedBy || '').trim().toLowerCase() === myUser)
+            matchesMe(sub.originalFaculty)
         ).filter(sub => {
             const d = String(sub.date || '');
             if (scope === 'ALL') return true;
@@ -17450,14 +17656,40 @@ async function initSubstitutionModal() {
         </div>`;
     }
 
+    function _hasOwnLeaveSubFormRecords(state, focusDate, toDate, scope) {
+        const myTeacher = state?.myTeacher || resolveLoggedInFacultyRecord();
+        if (!myTeacher) return false;
+        const fallbackName = resolveLoggedInFacultyRecord()?.name;
+        const matchesMe = candidate => _doesRecordMatchTeacher(candidate, myTeacher, fallbackName);
+        const startDate = String(focusDate || todayDateStr());
+        const endDate = scope === 'RANGE' && toDate && String(toDate) >= startDate
+            ? String(toDate)
+            : startDate;
+        const matchesDate = date => {
+            const value = String(date || '');
+            if (scope === 'ALL') return true;
+            if (scope === 'RANGE') return value >= startDate && value <= endDate;
+            return value === startDate;
+        };
+        const hasOwnLeave = (Array.isArray(state.leavesList) ? state.leavesList : []).some(leave =>
+            ((myTeacher.id != null && String(leave.teacherId) === String(myTeacher.id)) || matchesMe(leave.staffName)) &&
+            matchesDate(leave.date)
+        );
+        const hasOwnAbsentSubstitution = (Array.isArray(state.substitutionsList) ? state.substitutionsList : []).some(sub =>
+            matchesMe(sub.originalFaculty) && matchesDate(sub.date)
+        );
+        return hasOwnLeave || hasOwnAbsentSubstitution;
+    }
+
     async function _loadLeaveSubFormData(focusDate) {
-        const [meRes, teachersRes, subsRes, covRes, leavesRes, allTtRes] = await Promise.allSettled([
+        const [meRes, teachersRes, subsRes, covRes, leavesRes, allTtRes, sectionsRes] = await Promise.allSettled([
             apiFetch('/api/teachers/me'),
             apiFetch('/api/teachers'),
             apiFetch('/api/operations/substitutions'),
             apiFetch('/api/operations/coverage'),
             apiFetch('/api/faculty-leaves'),
-            apiFetch('/api/timetable')
+            apiFetch('/api/timetable'),
+            apiFetch('/api/sections')
         ]);
 
         const myTeacher = (meRes.status === 'fulfilled' && meRes.value?.ok) ? await meRes.value.json().catch(() => null) : null;
@@ -17466,6 +17698,7 @@ async function initSubstitutionModal() {
         const coverageList = (covRes.status === 'fulfilled' && covRes.value?.ok) ? await covRes.value.json().catch(() => []) : [];
         const leavesList = (leavesRes.status === 'fulfilled' && leavesRes.value?.ok) ? await leavesRes.value.json().catch(() => []) : [];
         const allEntries = (allTtRes.status === 'fulfilled' && allTtRes.value?.ok) ? await allTtRes.value.json().catch(() => []) : [];
+        const sections = (sectionsRes.status === 'fulfilled' && sectionsRes.value?.ok) ? await sectionsRes.value.json().catch(() => []) : [];
 
         let teacherEntries = [];
         const resolvedMe = myTeacher || _findTeacherForForm(resolveLoggedInFacultyRecord(), teachers);
@@ -17484,13 +17717,14 @@ async function initSubstitutionModal() {
             teachers: Array.isArray(teachers) ? teachers : [],
             substitutionsList: Array.isArray(substitutionsList) ? substitutionsList : [],
             coverageList: Array.isArray(coverageList) ? coverageList : [],
+            sections: Array.isArray(sections) ? sections : [],
             leavesList: Array.isArray(leavesList) ? leavesList : [],
             teacherEntries,
             allEntries: Array.isArray(allEntries) ? allEntries : []
         };
     }
 
-    window.renderFacultyLeaveSubForm = async function () {
+    window.renderFacultyLeaveSubForm = async function (providedState) {
         if (currentUserRole !== 'FACULTY') return;
         const container = document.getElementById('facultyLeaveSubFormContainer');
         if (!container) return;
@@ -17504,9 +17738,26 @@ async function initSubstitutionModal() {
         if (toDateEl && (!toDateEl.value || toDateEl.value < focusDate)) toDateEl.value = toDate;
         const scope = scopeEl ? scopeEl.value : (toDate > focusDate ? 'RANGE' : 'DATE');
 
+        const priorState = window._facultyLeaveSubFormState;
+        window._facultyLeaveSubFormState = { ...priorState, formOwnerAuthorized: false };
+        ['downloadSubFormPngBtn', 'downloadSubFormPdfBtn', 'printSubFormBtn'].forEach(btnId => {
+            const btn = document.getElementById(btnId);
+            if (btn) btn.disabled = true;
+        });
         container.innerHTML = '<div class="text-center text-white py-5"><span class="spinner-border spinner-border-sm me-2"></span>Generating Leave / Substitution Form...</div>';
-        const data = await _loadLeaveSubFormData(focusDate);
+        const data = providedState || await _loadLeaveSubFormData(focusDate);
         const nextState = { ...data, focusDate, toDate, scope };
+        if (!_hasOwnLeaveSubFormRecords(nextState, focusDate, toDate, scope)) {
+            nextState.formOwnerAuthorized = false;
+            window._facultyLeaveSubFormState = nextState;
+            container.innerHTML = '<div class="alert alert-warning m-3">No leave or absent-period substitution records for your account on the selected date.</div>';
+            ['downloadSubFormPngBtn', 'downloadSubFormPdfBtn', 'printSubFormBtn'].forEach(btnId => {
+                const btn = document.getElementById(btnId);
+                if (btn) btn.disabled = true;
+            });
+            return;
+        }
+        nextState.formOwnerAuthorized = true;
         container.innerHTML = _buildLeaveSubFormHtml(nextState);
         window._facultyLeaveSubFormState = nextState;
 
@@ -17532,10 +17783,35 @@ async function initSubstitutionModal() {
         const autoBadge = document.getElementById('facultyLeaveSubFormAutoBadge');
         const startVal = options.focusDate || todayDateStr();
         const endVal = (options.toDate && options.toDate >= startVal) ? options.toDate : startVal;
+        const formContainer = document.getElementById('facultyLeaveSubFormContainer');
+        const priorState = window._facultyLeaveSubFormState;
+        window._facultyLeaveSubFormState = { ...priorState, formOwnerAuthorized: false };
+        ['downloadSubFormPngBtn', 'downloadSubFormPdfBtn', 'printSubFormBtn'].forEach(btnId => {
+            const btn = document.getElementById(btnId);
+            if (btn) btn.disabled = true;
+        });
+        if (formContainer) formContainer.innerHTML = '<div class="text-center text-white py-5"><span class="spinner-border spinner-border-sm me-2"></span>Checking faculty form access...</div>';
         if (dateEl) dateEl.value = startVal;
         if (toDateEl) toDateEl.value = endVal;
         if (scopeEl) scopeEl.value = options.scope || (endVal > startVal ? 'RANGE' : 'DATE');
         if (autoBadge) autoBadge.classList.toggle('d-none', !options.autoGenerated);
+
+        const selectedScope = scopeEl ? scopeEl.value : (endVal > startVal ? 'RANGE' : 'DATE');
+        const data = await _loadLeaveSubFormData(startVal);
+        const formState = { ...data, focusDate: startVal, toDate: endVal, scope: selectedScope };
+        if (!_hasOwnLeaveSubFormRecords(formState, startVal, endVal, selectedScope)) {
+            formState.formOwnerAuthorized = false;
+            window._facultyLeaveSubFormState = formState;
+            if (formContainer) {
+                formContainer.innerHTML = '<div class="alert alert-warning m-3">Only the faculty member marked absent can view or download this form.</div>';
+            }
+            if (typeof showToast === 'function') {
+                showToast('Form Not Available', 'Only the faculty member marked absent can view or download their Leave / Substitution Form.', 'warning');
+            } else {
+                alert('Only the faculty member marked absent can view or download their Leave / Substitution Form.');
+            }
+            return;
+        }
 
         if (!options.keepOpen) {
             const hideIfOpen = async (id) => {
@@ -17564,7 +17840,7 @@ async function initSubstitutionModal() {
                 bootstrap.Modal.getOrCreateInstance(modalEl).show();
             }
         }
-        await window.renderFacultyLeaveSubForm();
+        await window.renderFacultyLeaveSubForm(formState);
     };
 
     async function _ensureScriptLoaded(src, isReady) {
@@ -17678,6 +17954,12 @@ async function initSubstitutionModal() {
 
     function _assertLeaveSubFormDownloadAllowed() {
         const st = window._facultyLeaveSubFormState;
+        if (!st?.formOwnerAuthorized || !_hasOwnLeaveSubFormRecords(st, st.focusDate, st.toDate, st.scope)) {
+            if (typeof showToast === 'function') {
+                showToast('Form Not Available', 'Only the faculty member marked absent can view or download their Leave / Substitution Form.', 'warning');
+            }
+            return false;
+        }
         if (st && st.evaluatedApproval && Number(st.approvedCount || 0) === 0) {
             const msg = Number(st.pendingCount || 0) > 0
                 ? 'Your leave / substitution request is pending Admin approval. Downloads unlock only after Admin approves.'
@@ -17802,6 +18084,35 @@ async function initSubstitutionModal() {
         return false;
     }
 
+    function _resolveCoverageHistorySectionContext(sectionName, sections) {
+        const sectionText = String(sectionName || '').trim();
+        const normSection = typeof normalizeSectionCompare === 'function'
+            ? normalizeSectionCompare(sectionText)
+            : sectionText.toUpperCase();
+        const sectionRecord = (Array.isArray(sections) ? sections : []).find(section => {
+            const candidate = String(section?.sectionName || '').trim();
+            return (typeof normalizeSectionCompare === 'function'
+                ? normalizeSectionCompare(candidate)
+                : candidate.toUpperCase()) === normSection;
+        });
+        const parts = sectionText.match(/^((?:IV|III|II|I|[1-4]))\s+(.+?)\s+([A-Z0-9]+)$/i);
+        const year = sectionRecord?.year;
+        const yearLabel = year != null
+            ? ({ 1: 'I', 2: 'II', 3: 'III', 4: 'IV' }[Number(year)] || String(year))
+            : (parts?.[1] || '');
+        const department = sectionRecord?.course?.department?.code
+            || sectionRecord?.course?.department?.name
+            || parts?.[2]
+            || '';
+        const sectionLabel = sectionRecord?.sectionIdentifier || parts?.[3] || '';
+        const courseCode = sectionRecord?.course?.code || '';
+        return {
+            className: yearLabel ? `Year ${yearLabel}${courseCode ? ` ${courseCode}` : ''}` : sectionText,
+            department: String(department || '-'),
+            sectionIdentifier: String(sectionLabel || '-')
+        };
+    }
+
     function _computeFacultyCoverageHistoryModel(params) {
         const {
             role,
@@ -17809,6 +18120,7 @@ async function initSubstitutionModal() {
             teachers,
             substitutionsList,
             coverageList,
+            sections,
             teacherEntries,
             allEntries,
             selectedFacultyKey = 'ALL',
@@ -17848,6 +18160,8 @@ async function initSubstitutionModal() {
                     sectionName: secVal,
                     day: cov.day,
                     periodIndex: pIdxVal,
+                    subjectName: cov.subjectName || '',
+                    venueName: cov.venueName || '',
                     originalFaculty: cov.absentStaff || '',
                     substituteFaculty: cov.requestedBy,
                     reason: cov.reason || 'Period Coverage Approved',
@@ -17865,9 +18179,12 @@ async function initSubstitutionModal() {
             const subTeacher = _findTeacherForForm(sub.substituteFaculty, teacherList);
             const meta = _getTimetableSlotMeta(sub, absentTeacher, coverageList, teacherEntries, allEntries);
             const sec = sub.sectionName || sub.section || '-';
+            const sectionContext = _resolveCoverageHistorySectionContext(sec, sections);
             const weekday = sub.day || _formatWeekday(sub.date);
             const absentName = absentTeacher ? _getFacultyDisplayName(absentTeacher) : (sub.originalFaculty || '-');
             const subName = subTeacher ? _getFacultyDisplayName(subTeacher) : (sub.substituteFaculty || '-');
+            const coveredByMe = !isAdmin && Boolean(myTeacher && _doesRecordMatchTeacher(subName, myTeacher));
+            const coveredForMe = !isAdmin && Boolean(myTeacher && _doesRecordMatchTeacher(absentName, myTeacher));
 
             return {
                 id: sub.id || `${sub.date}_${sec}_${pIdx}`,
@@ -17877,6 +18194,9 @@ async function initSubstitutionModal() {
                 periodLabel: Number.isInteger(pIdx) ? `Period ${pIdx + 1}` : '-',
                 timing: meta.timing,
                 section: sec,
+                className: sectionContext.className,
+                department: sectionContext.department,
+                sectionIdentifier: sectionContext.sectionIdentifier,
                 venue: meta.venue,
                 subject: meta.subjectDisplay,
                 absentTeacher,
@@ -17889,6 +18209,11 @@ async function initSubstitutionModal() {
                 subId: subTeacher?.employeeId || '',
                 subDesignation: subTeacher?.designation || '',
                 subDept: subTeacher?.department?.code || subTeacher?.department?.name || '',
+                coverageRole: isAdmin
+                    ? 'Substitution Activity'
+                    : (coveredByMe && coveredForMe
+                        ? 'Covered By Me and Covered For Me'
+                        : (coveredByMe ? 'Covered By Me' : 'Covered For Me')),
                 reason: sub.reason || 'Substitution Arranged',
                 assignedAt: sub.assignedAt || ''
             };
@@ -17965,6 +18290,9 @@ async function initSubstitutionModal() {
                 dateScopedRows.some(r =>
                     (r.subKey === s.key || r.absentKey === s.key) && (
                         r.section.toLowerCase().includes(queryLower) ||
+                        r.className.toLowerCase().includes(queryLower) ||
+                        r.department.toLowerCase().includes(queryLower) ||
+                        r.sectionIdentifier.toLowerCase().includes(queryLower) ||
                         r.venue.toLowerCase().includes(queryLower) ||
                         r.subject.toLowerCase().includes(queryLower)
                     )
@@ -17991,6 +18319,9 @@ async function initSubstitutionModal() {
                 r.date.toLowerCase().includes(queryLower) ||
                 r.periodLabel.toLowerCase().includes(queryLower) ||
                 r.section.toLowerCase().includes(queryLower) ||
+                r.className.toLowerCase().includes(queryLower) ||
+                r.department.toLowerCase().includes(queryLower) ||
+                r.sectionIdentifier.toLowerCase().includes(queryLower) ||
                 r.venue.toLowerCase().includes(queryLower) ||
                 r.subject.toLowerCase().includes(queryLower) ||
                 r.absentName.toLowerCase().includes(queryLower) ||
@@ -18014,7 +18345,6 @@ async function initSubstitutionModal() {
         if (currentUserRole !== 'ADMIN' && currentUserRole !== 'FACULTY') return;
         const summaryBody = document.getElementById('coverageHistorySummaryBody');
         const detailBody = document.getElementById('coverageHistoryDetailBody');
-        window._coverageHistoryCache = null;
         const countBadge = document.getElementById('covHistDetailCountBadge');
         if (!summaryBody || !detailBody) return;
 
@@ -18071,6 +18401,7 @@ async function initSubstitutionModal() {
             teachers: state.teachers,
             substitutionsList: state.substitutionsList,
             coverageList: state.coverageList,
+            sections: state.sections,
             teacherEntries: state.teacherEntries,
             allEntries: state.allEntries,
             selectedFacultyKey,
@@ -18106,10 +18437,8 @@ async function initSubstitutionModal() {
             detailBody.innerHTML = detailRows.map(r => {
                 let roleTag = '';
                 if (!isAdmin && state.myTeacher) {
-                    const iCovered = _doesRecordMatchTeacher(r.subName, state.myTeacher);
-                    const wasCoveredForMe = _doesRecordMatchTeacher(r.absentName, state.myTeacher);
-                    if (iCovered) roleTag = '<div><span class="badge bg-success mt-1">Covered By Me</span></div>';
-                    else if (wasCoveredForMe) roleTag = '<div><span class="badge bg-warning text-dark mt-1">Covered For Me</span></div>';
+                    if (r.coverageRole.includes('Covered By Me')) roleTag += '<div><span class="badge bg-success mt-1">Covered By Me</span></div>';
+                    if (r.coverageRole.includes('Covered For Me')) roleTag += '<div><span class="badge bg-warning text-dark mt-1">Covered For Me</span></div>';
                 }
                 const absLabel = r.absentId ? `${r.absentName} (${r.absentId})` : r.absentName;
                 const subMeta = [r.subDesignation, r.subDept].filter(Boolean).join(', ');
@@ -18118,7 +18447,7 @@ async function initSubstitutionModal() {
                     <tr>
                         <td class="text-nowrap">${escapeHtml(r.date)}${r.weekday ? `<br><small class="text-muted">${escapeHtml(r.weekday)}</small>` : ''}</td>
                         <td class="text-nowrap"><strong>${escapeHtml(r.periodLabel)}</strong><br><small class="text-info">${escapeHtml(r.timing)}</small></td>
-                        <td><span class="badge bg-secondary">${escapeHtml(r.section)}</span></td>
+                        <td><strong>${escapeHtml(r.className)}</strong><br><small class="text-muted">Dept: ${escapeHtml(r.department)} | Section: ${escapeHtml(r.sectionIdentifier)}</small><br><small class="text-muted">${escapeHtml(r.section)}</small></td>
                         <td>${escapeHtml(r.venue)}</td>
                         <td>${escapeHtml(r.subject)}</td>
                         <td>${escapeHtml(absLabel)}</td>
@@ -18169,20 +18498,188 @@ async function initSubstitutionModal() {
             alert('Please wait for coverage history to load first.');
             return;
         }
-        const headers = ['Date', 'Day', 'Period', 'Timings', 'Class / Section', 'Venue', 'Subject', 'Absent Faculty', 'Handled By (Substitute Faculty)', 'Reason'];
+        const headers = ['Date', 'Day', 'Period', 'Timings', 'Class / Year', 'Department', 'Section', 'Venue', 'Subject', 'Absent Faculty', 'Handled By (Substitute Faculty)', 'Coverage Role', 'Reason'];
         const rows = model.detailRows.map(r => ({
             'Date': r.date || '',
             'Day': r.weekday || '',
             'Period': r.periodLabel || '',
             'Timings': r.timing || '',
-            'Class / Section': r.section || '',
+            'Class / Year': r.className || r.section || '',
+            'Department': r.department || '',
+            'Section': r.sectionIdentifier || r.section || '',
             'Venue': r.venue || '',
             'Subject': r.subject || '',
             'Absent Faculty': r.absentId ? `${r.absentName} (${r.absentId})` : r.absentName,
             'Handled By (Substitute Faculty)': r.subName || '',
+            'Coverage Role': r.coverageRole || '',
             'Reason': r.reason || ''
         }));
-        window._exportRowsToExcel(headers, rows, 'Coverage History', 'faculty_coverage_history', 'coverage history record(s)');
+        const dateFilter = document.getElementById('covHistDateFilter')?.value || 'all_dates';
+        const safeDate = String(dateFilter).replace(/[^0-9a-z_-]/gi, '_');
+        window._exportRowsToExcel(headers, rows, 'Coverage History', `faculty_coverage_history_${safeDate}`, 'coverage history record(s)');
+    };
+
+    window.downloadCoverageHistoryPDF = async function () {
+        if (currentUserRole !== 'ADMIN' && currentUserRole !== 'FACULTY') return;
+        const model = window._lastCoverageHistoryModel;
+        if (!model || !Array.isArray(model.detailRows)) {
+            alert('Please wait for coverage history to load first.');
+            return;
+        }
+        try {
+            await _ensureScriptLoaded('/js/vendor/jspdf.umd.min.js', () => Boolean(window.jspdf && window.jspdf.jsPDF));
+            const JsPdfCtor = window.jspdf?.jsPDF;
+            if (!JsPdfCtor) throw new Error('PDF generation library could not be loaded.');
+
+            const pdf = new JsPdfCtor({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+            const margin = 12;
+            const pageWidth = pdf.internal.pageSize.getWidth();
+            const pageHeight = pdf.internal.pageSize.getHeight();
+            const dateFilter = document.getElementById('covHistDateFilter')?.value || 'All dates';
+            const roleFilter = document.getElementById('covHistRoleFilter');
+            const roleLabel = roleFilter?.selectedOptions?.[0]?.textContent?.trim() || 'All substitution activity';
+            const lineHeight = 3.4;
+            const cellPaddingX = 1.4;
+            const cellPaddingY = 1.5;
+            const columns = [
+                { label: 'Date', width: 22, value: row => `${row.date || '-'}${row.weekday ? `\n${row.weekday}` : ''}` },
+                { label: 'Period / Time', width: 24, value: row => `${row.periodLabel || '-'}\n${row.timing || '-'}` },
+                { label: 'Class / Department / Section', width: 42, value: row => `${row.className || row.section || '-'}\nDept: ${row.department || '-'}\nSection: ${row.sectionIdentifier || '-'}` },
+                { label: 'Subject / Venue', width: 42, value: row => `Subject: ${row.subject || '-'}\nVenue: ${row.venue || '-'}` },
+                { label: 'Coverage Role', width: 27, value: row => row.coverageRole || '-' },
+                { label: 'Absent Faculty', width: 36, value: row => `${row.absentName || '-'}${row.absentId ? ` (${row.absentId})` : ''}` },
+                { label: 'Substitute Faculty', width: 36, value: row => row.subName || '-' },
+                { label: 'Reason', width: 44, value: row => row.reason || '-' }
+            ];
+            const tableWidth = columns.reduce((total, column) => total + column.width, 0);
+            if (Math.abs(tableWidth - (pageWidth - margin * 2)) > 0.1) {
+                throw new Error('Coverage history PDF table columns do not fit the page.');
+            }
+            let y = margin;
+
+            const addPageHeading = () => {
+                y = margin;
+                pdf.setFont('helvetica', 'bold');
+                pdf.setFontSize(15);
+                pdf.text('Faculty Substitution and Coverage History', margin, y);
+                y += 7;
+                pdf.setFont('helvetica', 'normal');
+                pdf.setFontSize(9);
+                pdf.text(`Date: ${dateFilter} | Filter: ${roleLabel} | Records: ${model.detailRows.length}`, margin, y);
+                y += 8;
+            };
+            const printable = value => String(value || '-').replace(/\r/g, '').replace(/[^\x20-\x7E\n]/g, ' ');
+            const drawTableHeader = () => {
+                const headerFontSize = 7;
+                const headerLineHeight = 3.2;
+                const headerLines = columns.map(column => pdf.splitTextToSize(column.label, column.width - cellPaddingX * 2));
+                const headerHeight = Math.max(...headerLines.map(lines => lines.length)) * headerLineHeight + cellPaddingY * 2;
+                let x = margin;
+                pdf.setFont('helvetica', 'bold');
+                pdf.setFontSize(headerFontSize);
+                pdf.setTextColor(255, 255, 255);
+                pdf.setDrawColor(100, 116, 139);
+                pdf.setLineWidth(0.2);
+                columns.forEach((column, index) => {
+                    pdf.setFillColor(31, 78, 121);
+                    pdf.rect(x, y, column.width, headerHeight, 'FD');
+                    pdf.text(headerLines[index], x + cellPaddingX, y + cellPaddingY + 2.2, { lineHeightFactor: 1.05 });
+                    x += column.width;
+                });
+                y += headerHeight;
+            };
+            const beginNewPage = () => {
+                pdf.addPage();
+                addPageHeading();
+                drawTableHeader();
+            };
+            const drawRowSegment = (cellLines, startLine, segmentLineCount, rowIndex) => {
+                const rowHeight = segmentLineCount * lineHeight + cellPaddingY * 2;
+                const fillColor = rowIndex % 2 === 0 ? [255, 255, 255] : [239, 245, 250];
+                let x = margin;
+                pdf.setFont('helvetica', 'normal');
+                pdf.setFontSize(7);
+                pdf.setTextColor(31, 41, 55);
+                pdf.setDrawColor(148, 163, 184);
+                pdf.setLineWidth(0.2);
+                columns.forEach((column, index) => {
+                    pdf.setFillColor(...fillColor);
+                    pdf.rect(x, y, column.width, rowHeight, 'FD');
+                    const visibleLines = cellLines[index].slice(startLine, startLine + segmentLineCount);
+                    if (visibleLines.length > 0) {
+                        pdf.text(visibleLines, x + cellPaddingX, y + cellPaddingY + 2.2, { lineHeightFactor: 1.15 });
+                    }
+                    x += column.width;
+                });
+                y += rowHeight;
+            };
+
+            const rows = model.detailRows;
+            addPageHeading();
+            drawTableHeader();
+
+            if (rows.length === 0) {
+                const emptyRowHeight = 9;
+                pdf.setFillColor(248, 250, 252);
+                pdf.setDrawColor(148, 163, 184);
+                pdf.rect(margin, y, tableWidth, emptyRowHeight, 'FD');
+                pdf.setFont('helvetica', 'normal');
+                pdf.setFontSize(8);
+                pdf.setTextColor(71, 85, 105);
+                pdf.text('No coverage history records match the selected filters.', margin + cellPaddingX, y + 6);
+            } else {
+                const contentBottom = pageHeight - margin;
+                const freshPageLineCapacity = Math.max(1, Math.floor((contentBottom - y - cellPaddingY * 2) / lineHeight));
+                rows.forEach((row, rowIndex) => {
+                    const cellLines = columns.map(column => {
+                        const value = printable(column.value(row));
+                        return value.split(/\r?\n/).flatMap(line =>
+                            pdf.splitTextToSize(line || ' ', column.width - cellPaddingX * 2)
+                        );
+                    });
+                    const rowLineCount = Math.max(...cellLines.map(lines => lines.length));
+                    const rowHeight = rowLineCount * lineHeight + cellPaddingY * 2;
+                    if (rowLineCount <= freshPageLineCapacity) {
+                        if (y + rowHeight > contentBottom) beginNewPage();
+                        drawRowSegment(cellLines, 0, rowLineCount, rowIndex);
+                        return;
+                    }
+
+                    beginNewPage();
+                    let startLine = 0;
+                    while (startLine < rowLineCount) {
+                        const availableLines = Math.floor((contentBottom - y - cellPaddingY * 2) / lineHeight);
+                        if (availableLines < 1) {
+                            beginNewPage();
+                            continue;
+                        }
+                        const segmentLineCount = Math.min(availableLines, rowLineCount - startLine);
+                        drawRowSegment(cellLines, startLine, segmentLineCount, rowIndex);
+                        startLine += segmentLineCount;
+                        if (startLine < rowLineCount) beginNewPage();
+                    }
+                });
+            }
+
+            const pageCount = pdf.internal.getNumberOfPages();
+            for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+                pdf.setPage(pageNumber);
+                pdf.setFont('helvetica', 'normal');
+                pdf.setFontSize(8);
+                pdf.setTextColor(100, 116, 139);
+                pdf.text(`Page ${pageNumber} of ${pageCount}`, pageWidth - margin, pageHeight - 5, { align: 'right' });
+            }
+
+            const dateSlug = String(dateFilter).replace(/[^0-9a-z_-]/gi, '_');
+            const fileName = `faculty_coverage_history_${dateSlug}.pdf`;
+            pdf.save(fileName);
+            if (typeof showToast === 'function') {
+                showToast('PDF Downloaded', `Saved ${fileName}`, 'success');
+            }
+        } catch (error) {
+            console.error('Error exporting coverage history PDF:', error);
+            alert(`Failed to download coverage history PDF: ${error.message || error}`);
+        }
     };
 
     // =========================================================

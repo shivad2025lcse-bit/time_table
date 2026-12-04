@@ -94,6 +94,37 @@ public class TimetableOperationsService {
     }
 
     public Substitution saveSubstitution(Substitution sub) {
+        if (sub != null && sub.getId() == null && sub.getDate() != null
+                && sub.getSectionName() != null && sub.getPeriodIndex() != null) {
+            String targetSec = sub.getSectionName().trim().replaceAll("\\s+", " ");
+            Substitution existing = substitutionRepo.findByDate(sub.getDate()).stream()
+                    .filter(s -> s.getPeriodIndex() != null
+                            && s.getPeriodIndex().equals(sub.getPeriodIndex())
+                            && s.getSectionName() != null
+                            && s.getSectionName().trim().replaceAll("\\s+", " ").equalsIgnoreCase(targetSec))
+                    .findFirst().orElse(null);
+            if (existing != null) {
+                existing.setDay(sub.getDay());
+                if (sub.getSubjectName() != null && !sub.getSubjectName().isBlank()) {
+                    existing.setSubjectName(sub.getSubjectName());
+                }
+                if (sub.getVenueName() != null && !sub.getVenueName().isBlank()) {
+                    existing.setVenueName(sub.getVenueName());
+                }
+                existing.setOriginalFaculty(sub.getOriginalFaculty());
+                existing.setSubstituteFaculty(sub.getSubstituteFaculty());
+                existing.setReason(sub.getReason());
+                existing.setAssignedBy(sub.getAssignedBy());
+                existing.setAssignedAt(sub.getAssignedAt());
+                if (sub.getApprovalStatus() != null) {
+                    existing.setApprovalStatus(sub.getApprovalStatus());
+                    existing.setApprovedBy(sub.getApprovedBy());
+                    existing.setApprovedAt(sub.getApprovedAt());
+                    existing.setApprovalRemarks(sub.getApprovalRemarks());
+                }
+                return substitutionRepo.save(existing);
+            }
+        }
         return substitutionRepo.save(sub);
     }
 
@@ -106,8 +137,200 @@ public class TimetableOperationsService {
         return coverageRepo.findAll();
     }
 
+    private String normalizeCoverageKeyPart(String val) {
+        if (val == null) return "";
+        return val.trim().replaceAll("[_\\-]+", " ").replaceAll("\\s+", " ").toLowerCase();
+    }
+
+    private String normalizeRequesterName(String val) {
+        if (val == null) return "";
+        return val.trim().toLowerCase()
+                .replaceAll("^(dr|mr|mrs|ms|prof)\\.?\\s+", "")
+                .replaceAll("\\s+", " ");
+    }
+
+    public boolean replaceLeaveDecisionNotifications(LocalDate fromDate, LocalDate toDate, String facultyName) {
+        if (notificationRepo == null || toDate == null || facultyName == null || facultyName.isBlank()) {
+            return false;
+        }
+        LocalDate start = fromDate != null ? fromDate : toDate;
+        String targetNorm = normalizeRequesterName(facultyName);
+        boolean hadPriorApproval = false;
+        for (PeriodNotification existing : notificationRepo.findAll()) {
+            String src = existing.getSource() != null ? existing.getSource().trim().toLowerCase() : "";
+            if (!"leave_approved".equals(src) && !"leave_rejected".equals(src)) continue;
+            LocalDate d = existing.getDate();
+            if (d == null || d.isBefore(start) || d.isAfter(toDate)) continue;
+            String origNorm = normalizeRequesterName(existing.getOriginalFaculty());
+            String staffNorm = normalizeRequesterName(existing.getStaff());
+            if (!targetNorm.equals(origNorm) && !targetNorm.equals(staffNorm)) continue;
+            if ("leave_approved".equals(src)) {
+                hadPriorApproval = true;
+            }
+            notificationRepo.delete(existing);
+        }
+        return hadPriorApproval;
+    }
+
+    public Substitution findApprovedSubstitutionForSlot(LocalDate date, String sectionName, Integer periodIndex) {
+        if (date == null || sectionName == null || periodIndex == null) return null;
+        String targetSec = normalizeCoverageKeyPart(sectionName);
+        return substitutionRepo.findAll().stream()
+                .filter(s -> date.equals(s.getDate())
+                        && periodIndex.equals(s.getPeriodIndex())
+                        && targetSec.equals(normalizeCoverageKeyPart(s.getSectionName()))
+                        && "APPROVED".equalsIgnoreCase(s.getApprovalStatus() != null ? s.getApprovalStatus() : "APPROVED"))
+                .findFirst().orElse(null);
+    }
+
+    public CoverageRequest findAcceptedCoverageForSlot(LocalDate date, String sectionName, Integer periodIndex) {
+        if (date == null || sectionName == null || periodIndex == null) return null;
+        String targetSec = normalizeCoverageKeyPart(sectionName);
+        return coverageRepo.findAll().stream()
+                .filter(c -> date.equals(c.getDate())
+                        && periodIndex.equals(c.getPeriodIndex())
+                        && targetSec.equals(normalizeCoverageKeyPart(c.getSectionName()))
+                        && "ACCEPTED".equalsIgnoreCase(String.valueOf(c.getStatus())))
+                .findFirst().orElse(null);
+    }
+
     public CoverageRequest saveCoverageRequest(CoverageRequest req) {
+        if (req != null && req.getDate() != null
+                && req.getSectionName() != null && req.getPeriodIndex() != null) {
+            String targetSec = normalizeCoverageKeyPart(req.getSectionName());
+            String newStatus = req.getStatus() != null ? req.getStatus().trim().toUpperCase() : "OPEN";
+            String newReqBy = normalizeRequesterName(req.getRequestedBy());
+
+            List<CoverageRequest> slotRows = coverageRepo.findAll().stream()
+                    .filter(c -> req.getDate().equals(c.getDate())
+                            && c.getPeriodIndex() != null
+                            && c.getPeriodIndex().equals(req.getPeriodIndex())
+                            && targetSec.equals(normalizeCoverageKeyPart(c.getSectionName())))
+                    .toList();
+
+            CoverageRequest existing = null;
+            if (req.getId() != null) {
+                existing = slotRows.stream().filter(c -> req.getId().equals(c.getId())).findFirst().orElse(null);
+            }
+            if (existing == null && "REQUESTED".equals(newStatus) && !newReqBy.isEmpty()) {
+                // Reuse same requester's row or an OPEN unassigned row; preserve another faculty's REQUESTED row
+                existing = slotRows.stream()
+                        .filter(c -> ("REQUESTED".equalsIgnoreCase(c.getStatus()) && newReqBy.equals(normalizeRequesterName(c.getRequestedBy())))
+                                || ("OPEN".equalsIgnoreCase(c.getStatus()) && (c.getRequestedBy() == null || c.getRequestedBy().isBlank())))
+                        .findFirst().orElse(null);
+            } else if ("REQUESTED".equals(newStatus) && existing != null
+                    && "REQUESTED".equalsIgnoreCase(existing.getStatus())
+                    && existing.getRequestedBy() != null && !existing.getRequestedBy().isBlank()
+                    && !newReqBy.isEmpty()
+                    && !newReqBy.equals(normalizeRequesterName(existing.getRequestedBy()))) {
+                // Different faculty submitted against a REQUESTED row id: create a separate competing row instead of overwriting
+                existing = null;
+                req.setId(null);
+            } else if (existing == null && !"REQUESTED".equals(newStatus)) {
+                existing = slotRows.stream().findFirst().orElse(null);
+            }
+
+            if (existing != null) {
+                existing.setDay(req.getDay());
+                existing.setSubjectName(req.getSubjectName());
+                existing.setVenueName(req.getVenueName());
+                existing.setAbsentStaff(req.getAbsentStaff());
+                existing.setReason(req.getReason());
+                existing.setStatus(req.getStatus());
+                existing.setRequestedBy(req.getRequestedBy());
+                existing.setRequestedAt(req.getRequestedAt());
+                existing.setDecidedAt(req.getDecidedAt());
+                existing.setDeclinedAt(req.getDeclinedAt());
+                return coverageRepo.save(existing);
+            }
+        }
         return coverageRepo.save(req);
+    }
+
+    public int dismissCompetingCoverageAndSubstitutions(
+            LocalDate date,
+            String sectionName,
+            Integer periodIndex,
+            Long keepCoverageId,
+            Long keepSubId,
+            String approvedSubFaculty,
+            String adminName) {
+        if (date == null || sectionName == null || periodIndex == null) return 0;
+        String targetSec = normalizeCoverageKeyPart(sectionName);
+        String winnerNorm = normalizeRequesterName(approvedSubFaculty);
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        int dismissedCount = 0;
+
+        // 1. Dismiss any competing CoverageRequest for the same (date, section, periodIndex)
+        for (CoverageRequest other : coverageRepo.findAll()) {
+            if (!date.equals(other.getDate()) || !periodIndex.equals(other.getPeriodIndex())) continue;
+            if (!targetSec.equals(normalizeCoverageKeyPart(other.getSectionName()))) continue;
+            if (keepCoverageId != null && keepCoverageId.equals(other.getId())) continue;
+
+            String otherReqBy = other.getRequestedBy();
+            String otherStatus = other.getStatus() != null ? other.getStatus().trim().toUpperCase() : "OPEN";
+            boolean sameWinner = !winnerNorm.isEmpty() && winnerNorm.equals(normalizeRequesterName(otherReqBy));
+            if (sameWinner && keepCoverageId == null && !"DISMISSED".equals(otherStatus)) {
+                other.setStatus("ACCEPTED");
+                other.setDecidedAt(now);
+                coverageRepo.save(other);
+                continue;
+            }
+            if ("REQUESTED".equals(otherStatus) && otherReqBy != null && !otherReqBy.isBlank() && !sameWinner) {
+                saveCompetingDismissalNotification(date, sectionName, other.getDay(), periodIndex, other.getAbsentStaff(), otherReqBy, approvedSubFaculty);
+                dismissedCount++;
+            } else if ("PENDING".equals(otherStatus) || "OPEN".equals(otherStatus)) {
+                dismissedCount++;
+            }
+            coverageRepo.delete(other);
+        }
+
+        // 2. Dismiss/remove any competing pending/duplicate Substitution for the same (date, section, periodIndex)
+        for (Substitution otherSub : substitutionRepo.findAll()) {
+            if (!date.equals(otherSub.getDate()) || !periodIndex.equals(otherSub.getPeriodIndex())) continue;
+            if (!targetSec.equals(normalizeCoverageKeyPart(otherSub.getSectionName()))) continue;
+            if (keepSubId != null && keepSubId.equals(otherSub.getId())) continue;
+
+            String otherFac = otherSub.getSubstituteFaculty();
+            boolean sameWinner = !winnerNorm.isEmpty() && winnerNorm.equals(normalizeRequesterName(otherFac));
+            if (!sameWinner && !"REJECTED".equalsIgnoreCase(String.valueOf(otherSub.getApprovalStatus()))) {
+                if (otherFac != null && !otherFac.isBlank()) {
+                    saveCompetingDismissalNotification(date, sectionName, otherSub.getDay(), periodIndex, otherSub.getOriginalFaculty(), otherFac, approvedSubFaculty);
+                }
+                dismissedCount++;
+                substitutionRepo.delete(otherSub);
+            }
+        }
+
+        return dismissedCount;
+    }
+
+    private void saveCompetingDismissalNotification(
+            LocalDate date,
+            String sectionName,
+            String dayLabel,
+            Integer periodIndex,
+            String absentStaff,
+            String dismissedFaculty,
+            String approvedSubFaculty) {
+        if (notificationRepo == null || date == null || dismissedFaculty == null || dismissedFaculty.isBlank()) return;
+        int pNum = periodIndex != null ? periodIndex + 1 : 0;
+        String cleanDay = dayLabel != null && !dayLabel.isBlank() ? dayLabel
+                : date.getDayOfWeek().name().charAt(0) + date.getDayOfWeek().name().substring(1).toLowerCase();
+        String winnerLabel = (approvedSubFaculty != null && !approvedSubFaculty.isBlank()) ? approvedSubFaculty : "another faculty";
+
+        PeriodNotification n = new PeriodNotification();
+        n.setDate(date);
+        n.setDay(cleanDay);
+        n.setPeriodIndex(pNum);
+        n.setSectionName(sectionName != null ? sectionName.trim() : "");
+        n.setOriginalFaculty(absentStaff != null ? absentStaff : "");
+        n.setStaff(dismissedFaculty);
+        n.setReason("Your coverage request for Period " + pNum
+                + (sectionName != null && !sectionName.isBlank() ? " (" + sectionName.trim() + ")" : "")
+                + " on " + date + " was dismissed automatically because Admin approved " + winnerLabel + ".");
+        n.setSource("sub_rejected");
+        savePeriodNotification(n);
     }
 
     public void deleteCoverageRequest(Long id) {

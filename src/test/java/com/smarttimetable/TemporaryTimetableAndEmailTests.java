@@ -671,7 +671,7 @@ class TemporaryTimetableAndEmailTests {
                 .andExpect(status().isForbidden());
 
         String substitutionPayload = String.format(
-                "{\"date\":\"%s\",\"sectionName\":\"%s\",\"day\":\"Monday\",\"periodIndex\":2,\"originalFaculty\":\"Mr. Kumar\",\"substituteFaculty\":\"Ms. Priya\",\"reason\":\"Medical leave\"}",
+                "{\"date\":\"%s\",\"sectionName\":\"%s\",\"day\":\"Monday\",\"periodIndex\":2,\"subjectName\":\"Java Programming\",\"venueName\":\"Lab 1\",\"originalFaculty\":\"Mr. Kumar\",\"substituteFaculty\":\"Ms. Priya\",\"reason\":\"Medical leave\"}",
                 nextMonday, secA.getSectionName());
         mockMvc.perform(post("/api/operations/substitutions")
                         .header("Authorization", "Bearer " + fac1Jwt)
@@ -689,6 +689,8 @@ class TemporaryTimetableAndEmailTests {
                         .header("Authorization", "Bearer " + studentJwt))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].sectionName").value(secA.getSectionName()))
+                .andExpect(jsonPath("$[0].subjectName").value("Java Programming"))
+                .andExpect(jsonPath("$[0].venueName").value("Lab 1"))
                 .andExpect(jsonPath("$[0].substituteFaculty").value("Ms. Priya"));
 
         assertThat(facultyLeaveRepo.findByDate(nextMonday)).hasSize(1);
@@ -696,6 +698,11 @@ class TemporaryTimetableAndEmailTests {
                 assertThat(request.getAbsentStaff()).isEqualTo("Mr. Kumar"));
         assertThat(substitutionRepo.findAll()).anySatisfy(substitution ->
                 assertThat(substitution.getOriginalFaculty()).isEqualTo("Mr. Kumar"));
+        assertThat(substitutionRepo.findByDateAndSectionName(nextMonday, secA.getSectionName()))
+                .anySatisfy(substitution -> {
+                    assertThat(substitution.getSubjectName()).isEqualTo("Java Programming");
+                    assertThat(substitution.getVenueName()).isEqualTo("Lab 1");
+                });
 
         Long substitutionId = substitutionRepo.findByDateAndSectionName(nextMonday, secA.getSectionName()).get(0).getId();
         mockMvc.perform(delete("/api/operations/substitutions/" + substitutionId)
@@ -1898,4 +1905,605 @@ class TemporaryTimetableAndEmailTests {
         assertThat(facultyTimetableRepo.findByUsernameIgnoreCase("25cs999")).isEmpty();
         assertThat(studentRepo.findByRegisterNumber("25CS999")).isPresent();
     }
+
+    @Test
+    void testCreateAndUpdateStudentPersistsNameAndRollNumber() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        String createJson = """
+                {
+                  "firstName": "Renius K",
+                  "lastName": "",
+                  "rollNumber": "24CS045",
+                  "registerNumber": "71812423045",
+                  "email": "renius45@example.com",
+                  "collegeEmail": "renius45@sece.ac.in",
+                  "phone": "9876501234",
+                  "parentPhone1": "9876501235",
+                  "residentType": "Day Scholar",
+                  "semester": 3,
+                  "department": { "name": "CSE" },
+                  "course": { "name": "BTECH-CSE" },
+                  "section": { "sectionName": "%s" }
+                }
+                """.formatted(secA.getSectionName());
+
+        mockMvc.perform(post("/api/students")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.firstName").value("Renius K"))
+                .andExpect(jsonPath("$.rollNumber").value("24CS045"))
+                .andExpect(jsonPath("$.name").value("Renius K"))
+                .andExpect(jsonPath("$.registerNumber").value("71812423045"));
+
+        Student saved = studentRepo.findByRegisterNumber("71812423045").orElseThrow();
+        String updateJson = """
+                {
+                  "firstName": "Renius Kumar",
+                  "lastName": "",
+                  "rollNumber": "24CS145",
+                  "registerNumber": "718124230145",
+                  "email": "renius45@example.com",
+                  "collegeEmail": "renius45@sece.ac.in",
+                  "phone": "9876501234",
+                  "parentPhone1": "9876501235",
+                  "residentType": "Day Scholar",
+                  "semester": 3,
+                  "department": { "name": "CSE" },
+                  "course": { "name": "BTECH-CSE" },
+                  "section": { "sectionName": "%s" }
+                }
+                """.formatted(secA.getSectionName());
+
+        mockMvc.perform(put("/api/students/" + saved.getId())
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.firstName").value("Renius Kumar"))
+                .andExpect(jsonPath("$.rollNumber").value("24CS145"))
+                .andExpect(jsonPath("$.registerNumber").value("718124230145"))
+                .andExpect(jsonPath("$.name").value("Renius Kumar"));
+
+        Student updated = studentRepo.findById(saved.getId()).orElseThrow();
+        assertThat(updated.getRegisterNumber()).isEqualTo("718124230145");
+        assertThat(updated.getUser().getUsername()).isEqualTo("718124230145");
+
+        String stuJwt = jwtUtil.generateToken(
+                userDetailsService.loadUserByUsername("718124230145"),
+                "ROLE_STUDENT"
+        );
+        mockMvc.perform(get("/api/students/me")
+                        .header("Authorization", "Bearer " + stuJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.registerNumber").value("718124230145"))
+                .andExpect(jsonPath("$.rollNumber").value("24CS145"))
+                .andExpect(jsonPath("$.firstName").value("Renius Kumar"));
+    }
+
+    @Test
+    void testCreateAndUpdateFacultyWithDesignationFacultyIdWithoutPersonalEmail() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        String createJson = """
+                {
+                  "employeeId": "FAC2026",
+                  "firstName": "Dr. Karthick Raj",
+                  "lastName": "",
+                  "designation": "Assistant Professor",
+                  "collegeEmail": "karthick.fac@sece.ac.in",
+                  "phone1": "9876543210",
+                  "phone2": "",
+                  "subjectHandling": "Computer Networks",
+                  "department": { "name": "CSE" }
+                }
+                """;
+
+        mockMvc.perform(post("/api/teachers")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.employeeId").value("FAC2026"))
+                .andExpect(jsonPath("$.firstName").value("Dr. Karthick Raj"))
+                .andExpect(jsonPath("$.designation").value("Assistant Professor"))
+                .andExpect(jsonPath("$.name").value("Dr. Karthick Raj"));
+
+        Teacher saved = teacherRepo.findByEmployeeId("FAC2026").orElseThrow();
+        assertThat(saved.getPersonalEmail()).isNullOrEmpty();
+        assertThat(saved.getUser()).isNotNull();
+
+        String updateJson = """
+                {
+                  "employeeId": "FAC2026A",
+                  "firstName": "Dr. Karthick R",
+                  "lastName": "",
+                  "designation": "Associate Professor",
+                  "collegeEmail": "karthick.fac@sece.ac.in",
+                  "phone1": "9876543210",
+                  "phone2": "9876500000",
+                  "subjectHandling": "Computer Networks",
+                  "department": { "name": "CSE" }
+                }
+                """;
+
+        mockMvc.perform(put("/api/teachers/" + saved.getId())
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.employeeId").value("FAC2026A"))
+                .andExpect(jsonPath("$.firstName").value("Dr. Karthick R"))
+                .andExpect(jsonPath("$.designation").value("Associate Professor"))
+                .andExpect(jsonPath("$.name").value("Dr. Karthick R"));
+
+        String facultyJwt = jwtUtil.generateToken(
+                userDetailsService.loadUserByUsername(saved.getUser().getUsername()),
+                "ROLE_FACULTY"
+        );
+        mockMvc.perform(get("/api/teachers/me")
+                        .header("Authorization", "Bearer " + facultyJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.designation").value("Associate Professor"))
+                .andExpect(jsonPath("$.personalEmail").doesNotExist());
+    }
+
+    @Test
+    void testAssignOneClassAdvisorAndTwoDistinctTutorsPerClass() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        Teacher adv = new Teacher("ADV1", "Advisor One", "", null, "adv1@sece.ac.in", "9800000001", "", "DBMS", secA.getCourse().getDepartment(), null);
+        Teacher tut1 = new Teacher("TUT1", "Tutor One", "", null, "tut1@sece.ac.in", "9800000002", "", "OS", secA.getCourse().getDepartment(), null);
+        Teacher tut2 = new Teacher("TUT2", "Tutor Two", "", null, "tut2@sece.ac.in", "9800000003", "", "CN", secA.getCourse().getDepartment(), null);
+        adv = teacherRepo.save(adv);
+        tut1 = teacherRepo.save(tut1);
+        tut2 = teacherRepo.save(tut2);
+
+        // Same faculty as Class Advisor and Tutor must be rejected
+        mockMvc.perform(put("/api/teachers/class-mentors")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sectionName\":\"" + secA.getSectionName() + "\",\"advisorId\":" + adv.getId() + ",\"tutor1Id\":" + adv.getId() + ",\"tutor2Id\":" + tut2.getId() + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Class Advisor and Tutor")));
+
+        // Same faculty as Tutor 1 and Tutor 2 must be rejected
+        mockMvc.perform(put("/api/teachers/class-mentors")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sectionName\":\"" + secA.getSectionName() + "\",\"advisorId\":" + adv.getId() + ",\"tutor1Id\":" + tut1.getId() + ",\"tutor2Id\":" + tut1.getId() + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("different")));
+
+        // Valid 1 Class Advisor + 2 Tutors succeeds
+        mockMvc.perform(put("/api/teachers/class-mentors")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sectionName\":\"" + secA.getSectionName() + "\",\"advisorId\":" + adv.getId() + ",\"tutor1Id\":" + tut1.getId() + ",\"tutor2Id\":" + tut2.getId() + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.advisorId").value(adv.getId()))
+                .andExpect(jsonPath("$.tutorIds.length()").value(2));
+
+        assertThat(teacherRepo.findById(adv.getId()).orElseThrow().getClassAdvisorFor()).isEqualTo(secA.getSectionName());
+        assertThat(teacherRepo.findById(tut1.getId()).orElseThrow().getTutorFor()).isEqualTo(secA.getSectionName());
+        assertThat(teacherRepo.findById(tut2.getId()).orElseThrow().getTutorFor()).isEqualTo(secA.getSectionName());
+
+        // Existing Class Advisor cannot be assigned as Tutor for another class
+        mockMvc.perform(put("/api/teachers/class-mentors")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sectionName\":\"II CSE B\",\"advisorId\":" + tut2.getId() + ",\"tutor1Id\":" + adv.getId() + "}"))
+                .andExpect(status().isBadRequest());
+
+        // Delete Tutor role cleanly
+        mockMvc.perform(delete("/api/teachers/" + tut1.getId() + "/tutor")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isNoContent());
+        assertThat(teacherRepo.findById(tut1.getId()).orElseThrow().getTutorFor()).isEmpty();
+    }
+
+    @Test
+    void testAdminApprovalWorkflowUnlocksFacultyLeaveAndKeepsPastHistoryInDb() throws Exception {
+        String fac1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_fac1_zz"), "ROLE_FACULTY");
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_admin_zz"), "ROLE_ADMIN");
+
+        LocalDate pastDate = LocalDate.now().minusDays(2);
+        String leaveJson = String.format(
+                "{\"teacherId\":%d,\"date\":\"%s\",\"reason\":\"Workshop Duty\"}",
+                fac1.getId(), nextMonday);
+
+        // Faculty submission enters PENDING status awaiting Admin approval
+        mockMvc.perform(post("/api/faculty-leaves")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(leaveJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("PENDING"));
+
+        String subJson = String.format(
+                "{\"date\":\"%s\",\"sectionName\":\"%s\",\"day\":\"Monday\",\"periodIndex\":2,\"originalFaculty\":\"Mr. Kumar\",\"substituteFaculty\":\"Ms. Priya\",\"reason\":\"Workshop Duty\"}",
+                nextMonday, secA.getSectionName());
+        mockMvc.perform(post("/api/operations/substitutions")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(subJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("PENDING"));
+
+        Long leaveId = facultyLeaveRepo.findByDate(nextMonday).get(0).getId();
+        Long subId = substitutionRepo.findByDateAndSectionName(nextMonday, secA.getSectionName()).get(0).getId();
+
+        String approveBody = String.format(
+                "{\"staffName\":\"Mr. Kumar\",\"dates\":[\"%s\"],\"leaveIds\":[%d],\"substitutionIds\":[%d],\"remarks\":\"Approved by HOD/Admin\"}",
+                nextMonday, leaveId, subId);
+
+        // Non-admin faculty cannot approve leave
+        mockMvc.perform(post("/api/faculty-leaves/approve")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(approveBody))
+                .andExpect(status().isForbidden());
+
+        // Admin approves -> records transition to APPROVED and leave_approved notification is saved for Mr. Kumar
+        mockMvc.perform(post("/api/faculty-leaves/approve")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(approveBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("APPROVED"));
+
+        assertThat(facultyLeaveRepo.findById(leaveId).orElseThrow().getApprovalStatus()).isEqualTo("APPROVED");
+        assertThat(substitutionRepo.findById(subId).orElseThrow().getApprovalStatus()).isEqualTo("APPROVED");
+        assertThat(periodNotificationRepo.findAll()).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("leave_approved");
+            assertThat(n.getOriginalFaculty()).isEqualTo("Mr. Kumar");
+            assertThat(n.getDate()).isEqualTo(nextMonday);
+        });
+        assertThat(periodNotificationRepo.findAll()).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("sub_approved");
+            assertThat(n.getStaff()).isEqualTo("Ms. Priya");
+            assertThat(n.getDate()).isEqualTo(nextMonday);
+        });
+
+        // Past-date substitution record remains stored permanently in DB and returned by /api/operations/substitutions
+        Substitution pastSub = new Substitution();
+        pastSub.setDate(pastDate);
+        pastSub.setSectionName(secA.getSectionName());
+        pastSub.setDay("Monday");
+        pastSub.setPeriodIndex(1);
+        pastSub.setOriginalFaculty("Mr. Kumar");
+        pastSub.setSubstituteFaculty("Ms. Priya");
+        pastSub.setReason("Earlier Leave");
+        pastSub.setApprovalStatus("APPROVED");
+        pastSub = substitutionRepo.save(pastSub);
+
+        Long savedPastId = pastSub.getId();
+        mockMvc.perform(get("/api/operations/substitutions")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + savedPastId + ")].date").value(pastDate.toString()));
+
+        // Cancelling a leave MUST cascade-delete its substitutions, coverage requests, and leave/sub/approval notifications
+        PeriodNotification subNotif = new PeriodNotification();
+        subNotif.setDate(nextMonday);
+        subNotif.setDay("Monday");
+        subNotif.setPeriodIndex(3);
+        subNotif.setSectionName(secA.getSectionName());
+        subNotif.setOriginalFaculty("Mr. Kumar");
+        subNotif.setStaff("Ms. Priya");
+        subNotif.setReason("Workshop Duty");
+        subNotif.setSource("substitution");
+        periodNotificationRepo.save(subNotif);
+
+        com.smarttimetable.faculty.entity.CoverageRequest covReq = new com.smarttimetable.faculty.entity.CoverageRequest();
+        covReq.setDate(nextMonday);
+        covReq.setSectionName(secA.getSectionName());
+        covReq.setDay("Monday");
+        covReq.setPeriodIndex(2);
+        covReq.setAbsentStaff("Mr. Kumar");
+        covReq.setStatus("ACCEPTED");
+        covReq.setRequestedBy("Ms. Priya");
+        coverageRequestRepo.save(covReq);
+
+        mockMvc.perform(delete("/api/faculty-leaves/" + leaveId)
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isNoContent());
+
+        assertThat(facultyLeaveRepo.findByDate(nextMonday)).isEmpty();
+        assertThat(substitutionRepo.findByDateAndSectionName(nextMonday, secA.getSectionName())).isEmpty();
+        assertThat(coverageRequestRepo.findAll()).noneMatch(r ->
+                nextMonday.equals(r.getDate()) && "Mr. Kumar".equals(r.getAbsentStaff()));
+        assertThat(periodNotificationRepo.findAll()).noneMatch(n ->
+                nextMonday.equals(n.getDate()) && "Mr. Kumar".equals(n.getOriginalFaculty()));
+    }
+
+    @Test
+    void testAdminClearCoverageHistoryByFacultyDateRangeAndSelectAll() throws Exception {
+        String fac1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_fac1_zz"), "ROLE_FACULTY");
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_admin_zz"), "ROLE_ADMIN");
+
+        LocalDate d1 = nextMonday.minusDays(5);
+        LocalDate d2 = nextMonday.minusDays(2);
+        LocalDate d3 = nextMonday;
+
+        Substitution s1 = new Substitution();
+        s1.setDate(d1);
+        s1.setSectionName(secA.getSectionName());
+        s1.setDay("Wednesday");
+        s1.setPeriodIndex(1);
+        s1.setOriginalFaculty("Mr. Kumar");
+        s1.setSubstituteFaculty("Ms. Priya");
+        s1.setApprovalStatus("APPROVED");
+        substitutionRepo.save(s1);
+
+        Substitution s2 = new Substitution();
+        s2.setDate(d2);
+        s2.setSectionName(secA.getSectionName());
+        s2.setDay("Saturday");
+        s2.setPeriodIndex(2);
+        s2.setOriginalFaculty("Ms. Priya");
+        s2.setSubstituteFaculty("Mr. Kumar");
+        s2.setApprovalStatus("APPROVED");
+        substitutionRepo.save(s2);
+
+        Substitution s3 = new Substitution();
+        s3.setDate(d3);
+        s3.setSectionName(secA.getSectionName());
+        s3.setDay("Monday");
+        s3.setPeriodIndex(4);
+        s3.setOriginalFaculty("Mr. Rajesh");
+        s3.setSubstituteFaculty("Dr. Kavitha");
+        s3.setApprovalStatus("APPROVED");
+        substitutionRepo.save(s3);
+
+        // Faculty cannot clear history
+        mockMvc.perform(post("/api/operations/substitutions/clear-history")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scope\":\"ALL\"}"))
+                .andExpect(status().isForbidden());
+
+        // Admin clears ONLY Mr. Kumar (fac1) within [d1 .. d1] -> deletes s1 only, keeps s2 & s3
+        String facDatePayload = String.format(
+                "{\"scope\":\"FACULTY\",\"teacherId\":%d,\"facultyName\":\"Mr. Kumar\",\"roleScope\":\"ALL\",\"fromDate\":\"%s\",\"toDate\":\"%s\"}",
+                fac1.getId(), d1, d1);
+        mockMvc.perform(post("/api/operations/substitutions/clear-history")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(facDatePayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deletedSubstitutions").value(1));
+
+        assertThat(substitutionRepo.findAll()).hasSize(2);
+
+        // Admin selects All Faculty History with blank dates for fresh DB deployment -> clears remaining rows
+        mockMvc.perform(post("/api/operations/substitutions/clear-history")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scope\":\"ALL\",\"clearFacultyLeaves\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deletedSubstitutions").value(2));
+
+        assertThat(substitutionRepo.findAll()).isEmpty();
+    }
+
+    @Test
+    void testAdminCanApproveOrDeclineSingleRequestedCoveragePeriod() throws Exception {
+        String fac1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_fac1_zz"), "ROLE_FACULTY");
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_admin_zz"), "ROLE_ADMIN");
+
+        com.smarttimetable.faculty.entity.CoverageRequest covReq = new com.smarttimetable.faculty.entity.CoverageRequest();
+        covReq.setDate(nextMonday);
+        covReq.setSectionName(secA.getSectionName());
+        covReq.setDay("Monday");
+        covReq.setPeriodIndex(0);
+        covReq.setSubjectName("Java Programming");
+        covReq.setVenueName("IT 101");
+        covReq.setAbsentStaff("Mr. Kumar");
+        covReq.setReason("Personal work");
+        covReq.setStatus("REQUESTED");
+        covReq.setRequestedBy("Ms. Priya");
+        covReq = coverageRequestRepo.save(covReq);
+
+        // Non-admin cannot approve or reject coverage period directly
+        mockMvc.perform(post("/api/operations/coverage/" + covReq.getId() + "/approve")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden());
+
+        // Admin declines -> reopens to OPEN and saves sub_rejected for Ms. Priya
+        mockMvc.perform(post("/api/operations/coverage/" + covReq.getId() + "/reject")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"remarks\":\"Busy slot\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("REJECTED"))
+                .andExpect(jsonPath("$.coverage.status").value("OPEN"));
+
+        assertThat(periodNotificationRepo.findAll()).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("sub_rejected");
+            assertThat(n.getStaff()).isEqualTo("Ms. Priya");
+        });
+
+        // Requested again -> Admin approves that single period -> APPROVED Substitution + leave_approved + sub_approved
+        covReq.setStatus("REQUESTED");
+        covReq.setRequestedBy("Ms. Priya");
+        coverageRequestRepo.save(covReq);
+
+        mockMvc.perform(post("/api/operations/coverage/" + covReq.getId() + "/approve")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"remarks\":\"Approved for Period 1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("APPROVED"))
+                .andExpect(jsonPath("$.substitution.approvalStatus").value("APPROVED"))
+                .andExpect(jsonPath("$.substitution.substituteFaculty").value("Ms. Priya"))
+                .andExpect(jsonPath("$.substitution.subjectName").value("Java Programming"))
+                .andExpect(jsonPath("$.substitution.venueName").value("IT 101"));
+
+        assertThat(coverageRequestRepo.findById(covReq.getId()).orElseThrow().getStatus()).isEqualTo("ACCEPTED");
+        assertThat(substitutionRepo.findAll()).anySatisfy(substitution -> {
+            assertThat(substitution.getSubjectName()).isEqualTo("Java Programming");
+            assertThat(substitution.getVenueName()).isEqualTo("IT 101");
+        });
+        assertThat(periodNotificationRepo.findAll()).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("leave_approved");
+            assertThat(n.getOriginalFaculty()).isEqualTo("Mr. Kumar");
+        });
+        assertThat(periodNotificationRepo.findAll()).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("sub_approved");
+            assertThat(n.getStaff()).isEqualTo("Ms. Priya");
+        });
+    }
+
+    @Test
+    void testAdminApprovingOneFacultyDismissesCompetingCoverageRequestsAutomatically() throws Exception {
+        String fac2Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_fac2_zz"), "ROLE_FACULTY");
+        User fac3User = userRepo.save(new User("test_fac3_zz", passwordEncoder.encode("pass123"), Role.ROLE_FACULTY, "fac3_zz@test.edu", true));
+        Teacher fac3 = new Teacher();
+        fac3.setEmployeeId("EMPZZ3");
+        fac3.setFirstName("Kavitha");
+        fac3.setLastName("R");
+        fac3.setDisplayName("Dr. Kavitha");
+        fac3.setPersonalEmail("fac3_zz@personal.test");
+        fac3.setCollegeEmail("fac3_zz@college.test");
+        fac3.setPhone1("+91 98765 43211");
+        fac3.setDepartment(fac2.getDepartment());
+        fac3.setUser(fac3User);
+        teacherRepo.save(fac3);
+        String fac3Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_fac3_zz"), "ROLE_FACULTY");
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_admin_zz"), "ROLE_ADMIN");
+
+        String req1Body = String.format(
+                "{\"date\":\"%s\",\"sectionName\":\"%s\",\"day\":\"Monday\",\"periodIndex\":0,"
+                        + "\"subjectName\":\"Java Programming\",\"venueName\":\"IT 101\","
+                        + "\"absentStaff\":\"Mr. Kumar\",\"reason\":\"Personal work\","
+                        + "\"status\":\"REQUESTED\",\"requestedBy\":\"Ms. Priya\"}",
+                nextMonday, secA.getSectionName());
+        String req2Body = String.format(
+                "{\"date\":\"%s\",\"sectionName\":\"%s\",\"day\":\"Monday\",\"periodIndex\":0,"
+                        + "\"subjectName\":\"Java Programming\",\"venueName\":\"IT 101\","
+                        + "\"absentStaff\":\"Mr. Kumar\",\"reason\":\"Personal work\","
+                        + "\"status\":\"REQUESTED\",\"requestedBy\":\"Dr. Kavitha\"}",
+                nextMonday, secA.getSectionName());
+
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        String resp1 = mockMvc.perform(post("/api/operations/coverage")
+                        .header("Authorization", "Bearer " + fac2Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(req1Body))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long cov1Id = mapper.readTree(resp1).get("id").asLong();
+
+        String resp2 = mockMvc.perform(post("/api/operations/coverage")
+                        .header("Authorization", "Bearer " + fac3Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(req2Body))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long cov2Id = mapper.readTree(resp2).get("id").asLong();
+
+        assertThat(cov2Id).isNotEqualTo(cov1Id);
+        assertThat(coverageRequestRepo.findAll()).hasSize(2);
+
+        // Pre-seed an earlier leave_approved alert for Mr. Kumar on nextMonday to verify old form notice gets deleted on update
+        PeriodNotification staleFormNotif = new PeriodNotification();
+        staleFormNotif.setDate(nextMonday);
+        staleFormNotif.setDay("Monday");
+        staleFormNotif.setPeriodIndex(0);
+        staleFormNotif.setSectionName("");
+        staleFormNotif.setOriginalFaculty("Mr. Kumar");
+        staleFormNotif.setStaff("Mr. Kumar");
+        staleFormNotif.setReason("Your leave (" + nextMonday + ") is approved by Admin.");
+        staleFormNotif.setSource("leave_approved");
+        periodNotificationRepo.save(staleFormNotif);
+
+        // Admin approves Ms. Priya -> Dr. Kavitha's competing request is automatically dismissed & old form notice is replaced
+        mockMvc.perform(post("/api/operations/coverage/" + cov1Id + "/approve")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"remarks\":\"Approved Priya\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalStatus").value("APPROVED"))
+                .andExpect(jsonPath("$.dismissedCompetingCount").value(1))
+                .andExpect(jsonPath("$.substitution.substituteFaculty").value("Ms. Priya"));
+
+        assertThat(coverageRequestRepo.findById(cov1Id).orElseThrow().getStatus()).isEqualTo("ACCEPTED");
+        assertThat(coverageRequestRepo.findById(cov2Id)).isEmpty();
+        assertThat(substitutionRepo.findAll()).hasSize(1);
+        List<PeriodNotification> kumarFormNotifs = periodNotificationRepo.findAll().stream()
+                .filter(n -> "leave_approved".equals(n.getSource())
+                        && "Mr. Kumar".equals(n.getOriginalFaculty())
+                        && nextMonday.equals(n.getDate()))
+                .toList();
+        assertThat(kumarFormNotifs).hasSize(1);
+        assertThat(kumarFormNotifs.get(0).getReason()).contains("has been updated").contains("Ms. Priya");
+        assertThat(periodNotificationRepo.findAll()).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("sub_rejected");
+            assertThat(n.getStaff()).isEqualTo("Dr. Kavitha");
+            assertThat(n.getReason()).contains("Ms. Priya");
+        });
+
+        // Further REQUESTED attempts for this already-approved period return 409 Conflict
+        String lateBody = String.format(
+                "{\"date\":\"%s\",\"sectionName\":\"%s\",\"day\":\"Monday\",\"periodIndex\":0,"
+                        + "\"subjectName\":\"Java Programming\",\"venueName\":\"IT 101\","
+                        + "\"absentStaff\":\"Mr. Kumar\",\"reason\":\"Personal work\","
+                        + "\"status\":\"REQUESTED\",\"requestedBy\":\"Dr. Kavitha\"}",
+                nextMonday, secA.getSectionName());
+        mockMvc.perform(post("/api/operations/coverage")
+                        .header("Authorization", "Bearer " + fac3Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(lateBody))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void testTeacherProfileExposesTutorForAlongWithClassAdvisorFor() throws Exception {
+        fac2.setTutorFor(secA.getSectionName());
+        teacherRepo.save(fac2);
+        String fac2Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_fac2_zz"), "ROLE_FACULTY");
+
+        mockMvc.perform(get("/api/teachers/me")
+                        .header("Authorization", "Bearer " + fac2Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tutorFor").value(secA.getSectionName()));
+    }
+
+    @Test
+    void testFacultyCannotCancelLeaveOnceScheduledPeriodHasEnded() throws Exception {
+        String fac1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_fac1_zz"), "ROLE_FACULTY");
+
+        com.smarttimetable.faculty.entity.FacultyLeave pastLeave = new com.smarttimetable.faculty.entity.FacultyLeave();
+        pastLeave.setTeacher(fac1);
+        pastLeave.setDate(java.time.LocalDate.now().minusDays(1));
+        pastLeave.setReason("Earlier absence");
+        pastLeave.setCreatedBy("test_fac1_zz");
+        pastLeave.setCreatedAt(java.time.LocalDateTime.now().minusDays(1));
+        pastLeave.setApprovalStatus("APPROVED");
+        pastLeave = facultyLeaveRepo.save(pastLeave);
+
+        mockMvc.perform(delete("/api/faculty-leaves/" + pastLeave.getId())
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isConflict());
+
+        // Future leave (nextMonday) can still be cancelled normally before its period ends
+        com.smarttimetable.faculty.entity.FacultyLeave futureLeave = new com.smarttimetable.faculty.entity.FacultyLeave();
+        futureLeave.setTeacher(fac1);
+        futureLeave.setDate(nextMonday);
+        futureLeave.setReason("Future leave");
+        futureLeave.setCreatedBy("test_fac1_zz");
+        futureLeave.setCreatedAt(java.time.LocalDateTime.now());
+        futureLeave.setApprovalStatus("PENDING");
+        futureLeave = facultyLeaveRepo.save(futureLeave);
+
+        mockMvc.perform(delete("/api/faculty-leaves/" + futureLeave.getId())
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isNoContent());
+    }
+
 }

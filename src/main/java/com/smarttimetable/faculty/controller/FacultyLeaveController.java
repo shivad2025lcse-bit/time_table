@@ -1,12 +1,22 @@
 package com.smarttimetable.faculty.controller;
 
+import com.smarttimetable.advisor.entity.PeriodNotification;
+import com.smarttimetable.advisor.entity.TimetableEntry;
+import com.smarttimetable.advisor.repository.PeriodNotificationRepository;
+import com.smarttimetable.advisor.repository.TimetableRepository;
+import com.smarttimetable.advisor.service.TimetableOperationsService;
+import com.smarttimetable.faculty.entity.CoverageRequest;
 import com.smarttimetable.faculty.entity.FacultyLeave;
 import com.smarttimetable.common.entity.Role;
+import com.smarttimetable.faculty.entity.Substitution;
 import com.smarttimetable.faculty.entity.Teacher;
 import com.smarttimetable.common.entity.User;
+import com.smarttimetable.faculty.repository.CoverageRequestRepository;
 import com.smarttimetable.faculty.repository.FacultyLeaveRepository;
+import com.smarttimetable.faculty.repository.SubstitutionRepository;
 import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.common.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,10 +26,15 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.TextStyle;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 @RestController
 @RequestMapping("/api/faculty-leaves")
@@ -29,6 +44,21 @@ public class FacultyLeaveController {
     private final FacultyLeaveRepository leaveRepository;
     private final TeacherRepository teacherRepository;
     private final UserRepository userRepository;
+
+    @Autowired(required = false)
+    private SubstitutionRepository substitutionRepository;
+
+    @Autowired(required = false)
+    private CoverageRequestRepository coverageRequestRepository;
+
+    @Autowired(required = false)
+    private PeriodNotificationRepository periodNotificationRepository;
+
+    @Autowired(required = false)
+    private TimetableOperationsService timetableOperationsService;
+
+    @Autowired(required = false)
+    private TimetableRepository timetableRepository;
 
     public FacultyLeaveController(
             FacultyLeaveRepository leaveRepository,
@@ -42,8 +72,31 @@ public class FacultyLeaveController {
     @GetMapping
     @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY', 'ROLE_STUDENT')")
     public List<Map<String, Object>> getLeaves(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        return leaveRepository.findByDate(date).stream().map(this::toResponse).toList();
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
+            @RequestParam(required = false) Long teacherId) {
+        if (date != null) {
+            return leaveRepository.findByDate(date).stream().map(this::toResponse).toList();
+        }
+        if (fromDate != null && toDate != null) {
+            if (toDate.isBefore(fromDate)) {
+                LocalDate tmp = fromDate;
+                fromDate = toDate;
+                toDate = tmp;
+            }
+            List<FacultyLeave> rows = teacherId != null
+                    ? leaveRepository.findByTeacherIdAndDateBetweenOrderByDateAsc(teacherId, fromDate, toDate)
+                    : leaveRepository.findByDateBetweenOrderByDateAsc(fromDate, toDate);
+            return rows.stream().map(this::toResponse).toList();
+        }
+        if (teacherId != null) {
+            return leaveRepository.findByTeacherIdOrderByDateAsc(teacherId).stream().map(this::toResponse).toList();
+        }
+        return leaveRepository.findAll().stream()
+                .sorted(java.util.Comparator.comparing(FacultyLeave::getDate, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+                .map(this::toResponse)
+                .toList();
     }
 
     @PostMapping
@@ -72,16 +125,320 @@ public class FacultyLeaveController {
                     .body(Map.of("error", "Faculty can only submit leave for their own account."));
         }
 
-        FacultyLeave leave = leaveRepository.findByDateAndTeacherId(date, teacherId)
+        FacultyLeave leave = saveOrUpdateLeave(teacher, date, payload.get("reason"), actor);
+        return ResponseEntity.ok(toResponse(leave));
+    }
+
+    @PostMapping("/batch")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
+    public ResponseEntity<?> markLongLeave(@RequestBody Map<String, Object> payload, Authentication authentication) {
+        Long teacherId;
+        try {
+            teacherId = Long.valueOf(String.valueOf(payload.get("teacherId")));
+        } catch (NumberFormatException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", "A valid teacherId is required."));
+        }
+        Teacher teacher = teacherRepository.findById(teacherId).orElse(null);
+        if (teacher == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Faculty profile not found."));
+        }
+
+        User actor = userRepository.findByUsernameIgnoreCase(authentication.getName()).orElse(null);
+        if (actor == null) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Authenticated user not found."));
+        }
+        if (actor.getRole() == Role.ROLE_FACULTY
+                && (teacher.getUser() == null || !teacher.getUser().getId().equals(actor.getId()))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", "Faculty can only submit leave for their own account."));
+        }
+
+        java.util.Set<LocalDate> targetDates = new java.util.LinkedHashSet<>();
+        Object datesObj = payload.get("dates");
+        if (datesObj instanceof List<?> rawDates && !rawDates.isEmpty()) {
+            for (Object d : rawDates) {
+                try {
+                    targetDates.add(LocalDate.parse(String.valueOf(d).trim()));
+                } catch (DateTimeParseException ex) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "Invalid leave date in dates list: " + d));
+                }
+            }
+        } else {
+            LocalDate fromDate;
+            LocalDate toDate;
+            try {
+                fromDate = LocalDate.parse(String.valueOf(payload.get("fromDate")));
+                toDate = payload.get("toDate") != null && !String.valueOf(payload.get("toDate")).isBlank()
+                        ? LocalDate.parse(String.valueOf(payload.get("toDate")))
+                        : fromDate;
+            } catch (DateTimeParseException ex) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Valid fromDate/toDate or dates list are required."));
+            }
+            if (toDate.isBefore(fromDate)) {
+                return ResponseEntity.badRequest().body(Map.of("error", "To Date cannot be earlier than From Date."));
+            }
+            if (java.time.temporal.ChronoUnit.DAYS.between(fromDate, toDate) > 60) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Leave range cannot exceed 60 days at once."));
+            }
+            boolean includeSundays = Boolean.parseBoolean(String.valueOf(payload.getOrDefault("includeSundays", "false")));
+            for (LocalDate d = fromDate; !d.isAfter(toDate); d = d.plusDays(1)) {
+                if (!includeSundays && d.getDayOfWeek() == java.time.DayOfWeek.SUNDAY && !fromDate.equals(toDate)) {
+                    continue;
+                }
+                targetDates.add(d);
+            }
+        }
+
+        if (targetDates.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "No valid working dates selected for leave."));
+        }
+
+        Object reasonObj = payload.get("reason");
+        List<Map<String, Object>> saved = new java.util.ArrayList<>();
+        for (LocalDate d : targetDates) {
+            saved.add(toResponse(saveOrUpdateLeave(teacher, d, reasonObj, actor)));
+        }
+        return ResponseEntity.ok(Map.of("count", saved.size(), "leaves", saved));
+    }
+
+    private FacultyLeave saveOrUpdateLeave(Teacher teacher, LocalDate date, Object reasonObj, User actor) {
+        FacultyLeave leave = leaveRepository.findByDateAndTeacherId(date, teacher.getId())
                 .orElseGet(FacultyLeave::new);
         leave.setTeacher(teacher);
         leave.setDate(date);
-        leave.setReason(payload.get("reason") != null ? payload.get("reason").toString().trim() : "");
+        leave.setReason(reasonObj != null ? reasonObj.toString().trim() : "");
         leave.setCreatedBy(actor.getUsername());
         if (leave.getCreatedAt() == null) {
             leave.setCreatedAt(LocalDateTime.now());
         }
-        return ResponseEntity.ok(toResponse(leaveRepository.save(leave)));
+        if (actor.getRole() == Role.ROLE_ADMIN) {
+            leave.setApprovalStatus("APPROVED");
+            leave.setApprovedBy(actor.getUsername());
+            leave.setApprovedAt(LocalDateTime.now());
+            leave.setApprovalRemarks("");
+        } else {
+            leave.setApprovalStatus("PENDING");
+            leave.setApprovedBy(null);
+            leave.setApprovedAt(null);
+            leave.setApprovalRemarks("");
+        }
+        return leaveRepository.save(leave);
+    }
+
+    @PostMapping("/approve")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<?> approveLeaves(@RequestBody Map<String, Object> payload, Authentication authentication) {
+        return handleApprovalDecision(payload, authentication, "APPROVED");
+    }
+
+    @PostMapping("/reject")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<?> rejectLeaves(@RequestBody Map<String, Object> payload, Authentication authentication) {
+        return handleApprovalDecision(payload, authentication, "REJECTED");
+    }
+
+    private ResponseEntity<?> handleApprovalDecision(
+            Map<String, Object> payload,
+            Authentication authentication,
+            String targetStatus) {
+        String adminUsername = authentication != null ? authentication.getName() : "admin";
+        String remarks = payload.get("remarks") != null ? payload.get("remarks").toString().trim() : "";
+
+        java.util.Set<Long> leaveIdSet = parseIdSet(payload.get("leaveIds"));
+        if (payload.get("leaveId") != null) {
+            try { leaveIdSet.add(Long.valueOf(String.valueOf(payload.get("leaveId")))); } catch (NumberFormatException ignored) {}
+        }
+        java.util.Set<Long> subIdSet = parseIdSet(payload.get("substitutionIds"));
+
+        Long teacherId = null;
+        if (payload.get("teacherId") != null && !String.valueOf(payload.get("teacherId")).isBlank()) {
+            try { teacherId = Long.valueOf(String.valueOf(payload.get("teacherId"))); } catch (NumberFormatException ignored) {}
+        }
+
+        List<FacultyLeave> leavesToUpdate = new java.util.ArrayList<>();
+        if (!leaveIdSet.isEmpty()) {
+            leavesToUpdate.addAll(leaveRepository.findAllById(leaveIdSet));
+        } else if (teacherId != null) {
+            leavesToUpdate.addAll(leaveRepository.findByTeacherIdOrderByDateAsc(teacherId));
+        }
+
+        Object datesObj = payload.get("dates");
+        if (datesObj instanceof List<?> rawDates && !rawDates.isEmpty()) {
+            java.util.Set<LocalDate> filterDates = new java.util.HashSet<>();
+            for (Object d : rawDates) {
+                try { filterDates.add(LocalDate.parse(String.valueOf(d).trim())); } catch (DateTimeParseException ignored) {}
+            }
+            if (!filterDates.isEmpty()) {
+                leavesToUpdate.removeIf(lv -> lv.getDate() == null || !filterDates.contains(lv.getDate()));
+            }
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        List<Map<String, Object>> updatedLeaves = new java.util.ArrayList<>();
+        java.util.Map<Teacher, List<LocalDate>> datesByTeacher = new java.util.LinkedHashMap<>();
+
+        for (FacultyLeave lv : leavesToUpdate) {
+            lv.setApprovalStatus(targetStatus);
+            lv.setApprovedBy(adminUsername);
+            lv.setApprovedAt(now);
+            lv.setApprovalRemarks(remarks);
+            FacultyLeave saved = leaveRepository.save(lv);
+            updatedLeaves.add(toResponse(saved));
+            if (saved.getTeacher() != null && saved.getDate() != null) {
+                datesByTeacher.computeIfAbsent(saved.getTeacher(), k -> new java.util.ArrayList<>()).add(saved.getDate());
+            }
+        }
+
+        // Approve or reject associated Substitution records as well
+        int updatedSubsCount = 0;
+        if (substitutionRepository != null) {
+            List<Substitution> allSubs = substitutionRepository.findAll();
+            for (Substitution sub : allSubs) {
+                boolean explicitMatch = subIdSet.contains(sub.getId());
+                boolean implicitMatch = false;
+                if (!explicitMatch && sub.getDate() != null) {
+                    for (Map.Entry<Teacher, List<LocalDate>> entry : datesByTeacher.entrySet()) {
+                        if (entry.getValue().contains(sub.getDate()) && matchesTeacherName(entry.getKey(), sub.getOriginalFaculty())) {
+                            implicitMatch = true;
+                            break;
+                        }
+                    }
+                }
+                if (explicitMatch || implicitMatch) {
+                    sub.setApprovalStatus(targetStatus);
+                    sub.setApprovedBy(adminUsername);
+                    sub.setApprovedAt(now);
+                    sub.setApprovalRemarks(remarks);
+                    Substitution savedSub = substitutionRepository.save(sub);
+                    updatedSubsCount++;
+                    if (timetableOperationsService != null && "APPROVED".equals(targetStatus)) {
+                        timetableOperationsService.dismissCompetingCoverageAndSubstitutions(
+                                savedSub.getDate(),
+                                savedSub.getSectionName(),
+                                savedSub.getPeriodIndex(),
+                                null,
+                                savedSub.getId(),
+                                savedSub.getSubstituteFaculty(),
+                                adminUsername);
+                    }
+                    if (periodNotificationRepository != null && "APPROVED".equals(targetStatus)
+                            && savedSub.getDate() != null && savedSub.getOriginalFaculty() != null) {
+                        int pNum = savedSub.getPeriodIndex() != null ? savedSub.getPeriodIndex() + 1 : 0;
+                        String subSec = savedSub.getSectionName() != null ? savedSub.getSectionName().trim() : "";
+                        // Replace any stale OPEN/leave period notification for this slot with the approved substitution alert
+                        if (pNum > 0 && !subSec.isEmpty()) {
+                            for (PeriodNotification existingNotif : periodNotificationRepository.findAll()) {
+                                if (savedSub.getDate().equals(existingNotif.getDate())
+                                        && "leave".equalsIgnoreCase(String.valueOf(existingNotif.getSource()))
+                                        && existingNotif.getPeriodIndex() != null
+                                        && existingNotif.getPeriodIndex() == pNum
+                                        && existingNotif.getSectionName() != null
+                                        && subSec.equalsIgnoreCase(existingNotif.getSectionName().trim())) {
+                                    periodNotificationRepository.delete(existingNotif);
+                                }
+                            }
+                        }
+                        // Ensure the substitute faculty also gets an explicit approval notification (expires after date ends)
+                        String subStaffName = savedSub.getSubstituteFaculty();
+                        if (subStaffName != null && !subStaffName.isBlank()) {
+                            PeriodNotification subAppNotif = new PeriodNotification();
+                            subAppNotif.setDate(savedSub.getDate());
+                            subAppNotif.setDay(savedSub.getDay() != null ? savedSub.getDay()
+                                    : savedSub.getDate().getDayOfWeek().name().charAt(0) + savedSub.getDate().getDayOfWeek().name().substring(1).toLowerCase());
+                            subAppNotif.setPeriodIndex(pNum);
+                            subAppNotif.setSectionName(subSec);
+                            subAppNotif.setOriginalFaculty(savedSub.getOriginalFaculty());
+                            subAppNotif.setStaff(subStaffName);
+                            subAppNotif.setReason("Your coverage for Period " + (pNum > 0 ? pNum : 1)
+                                    + (subSec.isEmpty() ? "" : " (" + subSec + ")")
+                                    + " on " + savedSub.getDate() + " is approved by Admin.");
+                            subAppNotif.setSource("sub_approved");
+                            periodNotificationRepository.save(subAppNotif);
+                        }
+                    }
+                    if (periodNotificationRepository != null && explicitMatch && datesByTeacher.isEmpty() && sub.getOriginalFaculty() != null) {
+                        LocalDate d = sub.getDate();
+                        saveApprovalNotification(sub.getOriginalFaculty(), d, d, targetStatus, remarks);
+                    }
+                }
+            }
+        }
+
+        // Persist return notification for the applied faculty alone (expires automatically after max leave date)
+        if (periodNotificationRepository != null) {
+            for (Map.Entry<Teacher, List<LocalDate>> entry : datesByTeacher.entrySet()) {
+                Teacher t = entry.getKey();
+                List<LocalDate> dList = entry.getValue().stream().sorted().toList();
+                LocalDate minDate = dList.get(0);
+                LocalDate maxDate = dList.get(dList.size() - 1);
+                String staffName = t.getDisplayName() != null && !t.getDisplayName().isBlank()
+                        ? t.getDisplayName()
+                        : (t.getName() != null ? t.getName() : "");
+                saveApprovalNotification(staffName, minDate, maxDate, targetStatus, remarks);
+            }
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "approvalStatus", targetStatus,
+                "updatedLeavesCount", updatedLeaves.size(),
+                "updatedSubstitutionsCount", updatedSubsCount,
+                "leaves", updatedLeaves
+        ));
+    }
+
+    private void saveApprovalNotification(
+            String facultyName,
+            LocalDate fromDate,
+            LocalDate toDate,
+            String targetStatus,
+            String remarks) {
+        if (periodNotificationRepository == null || facultyName == null || facultyName.isBlank() || toDate == null) return;
+        LocalDate effectiveStart = fromDate != null ? fromDate : toDate;
+        boolean hadPriorApproval = timetableOperationsService != null
+                && timetableOperationsService.replaceLeaveDecisionNotifications(effectiveStart, toDate, facultyName);
+        String dateSummary = fromDate != null && !fromDate.equals(toDate)
+                ? fromDate + " to " + toDate
+                : toDate.toString();
+        String msg = "APPROVED".equals(targetStatus)
+                ? ((hadPriorApproval
+                        ? "Your Leave / Sub Form approved by Admin (" + dateSummary + ") has been updated."
+                        : "Your leave (" + dateSummary + ") is approved by Admin.")
+                    + (remarks != null && !remarks.isBlank() ? " Note: " + remarks : ""))
+                : ("Your leave (" + dateSummary + ") was declined by Admin." + (remarks != null && !remarks.isBlank() ? " Reason: " + remarks : ""));
+
+        PeriodNotification notif = new PeriodNotification();
+        notif.setDate(toDate);
+        notif.setDay(toDate.getDayOfWeek().name().charAt(0) + toDate.getDayOfWeek().name().substring(1).toLowerCase());
+        notif.setPeriodIndex(0);
+        notif.setSectionName("");
+        notif.setOriginalFaculty(facultyName);
+        notif.setStaff(facultyName);
+        notif.setReason(msg);
+        notif.setSource("APPROVED".equals(targetStatus) ? "leave_approved" : "leave_rejected");
+        periodNotificationRepository.save(notif);
+    }
+
+    private java.util.Set<Long> parseIdSet(Object rawObj) {
+        java.util.Set<Long> set = new java.util.LinkedHashSet<>();
+        if (rawObj instanceof List<?> list) {
+            for (Object o : list) {
+                try { set.add(Long.valueOf(String.valueOf(o).trim())); } catch (NumberFormatException ignored) {}
+            }
+        }
+        return set;
+    }
+
+    private boolean matchesTeacherName(Teacher teacher, String candidate) {
+        if (teacher == null || candidate == null || candidate.isBlank()) return false;
+        String cNorm = candidate.trim().toLowerCase().replaceAll("^(dr|mr|mrs|ms|prof)\\.?\\s+", "").replaceAll("\\s+", " ");
+        String full = (((teacher.getFirstName() != null ? teacher.getFirstName() : "") + " "
+                + (teacher.getLastName() != null ? teacher.getLastName() : "")).trim()).toLowerCase()
+                .replaceAll("^(dr|mr|mrs|ms|prof)\\.?\\s+", "").replaceAll("\\s+", " ");
+        String disp = (teacher.getDisplayName() != null ? teacher.getDisplayName() : "").trim().toLowerCase()
+                .replaceAll("^(dr|mr|mrs|ms|prof)\\.?\\s+", "").replaceAll("\\s+", " ");
+        if (!full.isEmpty() && (cNorm.equals(full) || cNorm.contains(full) || full.contains(cNorm))) return true;
+        if (!disp.isEmpty() && (cNorm.equals(disp) || cNorm.contains(disp) || disp.contains(cNorm))) return true;
+        return teacher.getEmployeeId() != null && candidate.trim().equalsIgnoreCase(teacher.getEmployeeId().trim());
     }
 
     @DeleteMapping("/{id}")
@@ -100,8 +457,122 @@ public class FacultyLeaveController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(Map.of("error", "Faculty can only cancel their own leave."));
         }
+        if (actor.getRole() == Role.ROLE_FACULTY && isLeaveCancellationExpired(leave)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "Leave can no longer be cancelled once your scheduled period on this date has ended."));
+        }
+        Teacher leaveTeacher = leave.getTeacher();
+        LocalDate leaveDate = leave.getDate();
+        if (leaveTeacher != null && leaveDate != null) {
+            if (substitutionRepository != null) {
+                for (Substitution sub : substitutionRepository.findAll()) {
+                    if (leaveDate.equals(sub.getDate()) && matchesTeacherName(leaveTeacher, sub.getOriginalFaculty())) {
+                        substitutionRepository.delete(sub);
+                    }
+                }
+            }
+            if (coverageRequestRepository != null) {
+                for (CoverageRequest req : coverageRequestRepository.findAll()) {
+                    if (leaveDate.equals(req.getDate()) && matchesTeacherName(leaveTeacher, req.getAbsentStaff())) {
+                        coverageRequestRepository.delete(req);
+                    }
+                }
+            }
+            if (periodNotificationRepository != null) {
+                for (PeriodNotification n : periodNotificationRepository.findAll()) {
+                    if (leaveDate.equals(n.getDate()) && n.getSource() != null) {
+                        String src = n.getSource().trim().toLowerCase();
+                        if (("leave".equals(src) || "substitution".equals(src)
+                                || "leave_approved".equals(src) || "leave_rejected".equals(src)
+                                || "sub_approved".equals(src))
+                                && matchesTeacherName(leaveTeacher, n.getOriginalFaculty())) {
+                            periodNotificationRepository.delete(n);
+                        }
+                    }
+                }
+            }
+        }
         leaveRepository.delete(leave);
         return ResponseEntity.noContent().build();
+    }
+
+    boolean isLeaveCancellationExpired(FacultyLeave leave) {
+        return isLeaveCancellationExpiredAt(leave, LocalDate.now(), LocalTime.now());
+    }
+
+    boolean isLeaveCancellationExpiredAt(FacultyLeave leave, LocalDate currentDate, LocalTime currentTime) {
+        if (leave == null || leave.getDate() == null) return false;
+        if (leave.getDate().isBefore(currentDate)) return true;
+        if (leave.getDate().isAfter(currentDate) || leave.getTeacher() == null) return false;
+
+        List<LocalTime> periodEndTimes = new java.util.ArrayList<>();
+        String dayName = currentDate.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH);
+        if (timetableRepository != null) {
+            timetableRepository.findByTeacherId(leave.getTeacher().getId()).stream()
+                    .filter(entry -> dayName.equalsIgnoreCase(entry.getDay()))
+                    .map(TimetableEntry::getTimeSlot)
+                    .filter(Objects::nonNull)
+                    .map(slot -> parsePeriodEndTime(slot.getEndTime()))
+                    .filter(Objects::nonNull)
+                    .forEach(periodEndTimes::add);
+        }
+        LocalTime[] fallbackEndTimes = new LocalTime[] {
+                LocalTime.of(9, 40),
+                LocalTime.of(10, 40),
+                LocalTime.of(12, 0),
+                LocalTime.of(13, 0),
+                LocalTime.of(14, 30),
+                LocalTime.of(15, 20),
+                LocalTime.of(16, 10)
+        };
+        if (substitutionRepository != null) {
+            for (Substitution sub : substitutionRepository.findAll()) {
+                if (leave.getDate().equals(sub.getDate())
+                        && matchesTeacherName(leave.getTeacher(), sub.getOriginalFaculty())
+                        && sub.getPeriodIndex() != null
+                        && sub.getPeriodIndex() >= 0
+                        && sub.getPeriodIndex() < fallbackEndTimes.length) {
+                    periodEndTimes.add(fallbackEndTimes[sub.getPeriodIndex()]);
+                }
+            }
+        }
+        if (coverageRequestRepository != null) {
+            for (CoverageRequest req : coverageRequestRepository.findAll()) {
+                if (leave.getDate().equals(req.getDate())
+                        && matchesTeacherName(leave.getTeacher(), req.getAbsentStaff())
+                        && req.getPeriodIndex() != null
+                        && req.getPeriodIndex() >= 0
+                        && req.getPeriodIndex() < fallbackEndTimes.length) {
+                    periodEndTimes.add(fallbackEndTimes[req.getPeriodIndex()]);
+                }
+            }
+        }
+
+        return periodEndTimes.stream()
+                .min(LocalTime::compareTo)
+                .map(endTime -> !currentTime.isBefore(endTime))
+                .orElse(false);
+    }
+
+    private LocalTime parsePeriodEndTime(String value) {
+        if (value == null || value.isBlank()) return null;
+        String normalized = value.trim().replace('.', ':').toUpperCase(Locale.ENGLISH);
+        boolean hasMeridiem = normalized.endsWith("AM") || normalized.endsWith("PM");
+        for (DateTimeFormatter formatter : List.of(
+                DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH),
+                DateTimeFormatter.ofPattern("H:mm", Locale.ENGLISH),
+                DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ENGLISH))) {
+            try {
+                LocalTime parsed = LocalTime.parse(normalized, formatter);
+                if (!hasMeridiem && parsed.getHour() >= 1 && parsed.getHour() <= 7) {
+                    return parsed.plusHours(12);
+                }
+                return parsed;
+            } catch (DateTimeParseException ignored) {
+                // Try the next supported timetable time format.
+            }
+        }
+        return null;
     }
 
     private Map<String, Object> toResponse(FacultyLeave leave) {
@@ -115,6 +586,10 @@ public class FacultyLeaveController {
         response.put("reason", leave.getReason() != null ? leave.getReason() : "");
         response.put("createdBy", leave.getCreatedBy() != null ? leave.getCreatedBy() : "");
         response.put("createdAt", leave.getCreatedAt());
+        response.put("approvalStatus", leave.getApprovalStatus() != null ? leave.getApprovalStatus() : "APPROVED");
+        response.put("approvedBy", leave.getApprovedBy() != null ? leave.getApprovedBy() : "");
+        response.put("approvedAt", leave.getApprovedAt());
+        response.put("approvalRemarks", leave.getApprovalRemarks() != null ? leave.getApprovalRemarks() : "");
         return response;
     }
 }

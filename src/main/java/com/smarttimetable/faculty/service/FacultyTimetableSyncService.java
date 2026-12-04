@@ -114,6 +114,7 @@ public class FacultyTimetableSyncService {
     public void syncExistingTimetablesOnStartup() {
         try {
             if (teacherService != null) {
+                teacherService.alignFacultySchemaOnStartup();
                 Map<String, Object> cleanup = teacherService.purgeMisplacedStudentTeachers();
                 log.info("Startup student/faculty hygiene cleanup: {}", cleanup);
             }

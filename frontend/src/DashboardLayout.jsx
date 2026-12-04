@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import "./index.css";
 
-const EXPECTED_LEGACY_VER = "78";
+const EXPECTED_LEGACY_VER = "80";
 
 export default function DashboardLayout() {
     const location = useLocation();
@@ -524,7 +524,7 @@ export default function DashboardLayout() {
                                     </button>
 
                                     <div className="mt-2 pt-2 border-top border-secondary">
-                                        <button className="sidebar-nav-link text-warning" data-bs-toggle="modal" data-bs-target="#classAdvisorLoginModal" onClick={() => window.innerWidth <= 992 && setIsSidebarOpen(false)}>
+                                        <button type="button" className="sidebar-nav-link text-warning" onClick={() => { window.openClassAdvisorViewEntry?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                             <i className="fa-solid fa-user-tie fa-fw me-3 text-warning"></i> Class Advisor View
                                         </button>
                                     </div>
@@ -957,9 +957,6 @@ export default function DashboardLayout() {
                                                     </li>
                                                     <li className="nav-item">
                                                         <button className="nav-link text-info" id="credTabFaculty" onClick={() => window.switchCredTab && window.switchCredTab('FACULTY')}>Faculty</button>
-                                                    </li>
-                                                    <li className="nav-item">
-                                                        <button className="nav-link text-warning" id="credTabAdvisor" onClick={() => window.switchCredTab && window.switchCredTab('CLASS_ADVISOR')}>Advisor</button>
                                                     </li>
                                                 </ul>
                                                 {/* Table */}
@@ -1579,27 +1576,29 @@ export default function DashboardLayout() {
                                 </div>
 
 
+                                {isFaculty && (
+                                    <>
                                 <div className="modal fade" id="classAdvisorLoginModal" tabIndex="-1">
                                     <div className="modal-dialog modal-dialog-centered">
                                         <div className="modal-content bg-dark text-white border-secondary">
                                             <div className="modal-header border-secondary">
-                                                <h5 className="modal-title text-warning fw-bold"><i className="fa-solid fa-user-tie me-2"></i>Class Advisor Login</h5>
+                                                <h5 className="modal-title text-warning fw-bold"><i className="fa-solid fa-user-tie me-2"></i>Class Advisor / Tutor Login</h5>
                                                 <div>
                                                     <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                                                 </div>
                                             </div>
                                             <div className="modal-body">
-                                                <div className="alert alert-info py-2 small">Use the separate Class Advisor credentials. Username = <code>a</code> + first 4 letters of name; password = <code>12345</code>. Example for Keerthika: Username: <code>akeer</code> / Password: <code>12345</code>. Only the assigned class is shown.</div>
+                                                <div className="alert alert-info py-2 small">Enter your own <strong>Faculty Username</strong> and <strong>Faculty Password</strong> (verified once per dashboard session). Only the assigned <strong>Class Advisor</strong> or <strong>Tutor</strong> for a class can access its Class Advisor View.</div>
                                                 <form id="classAdvisorLoginForm" onSubmit={(event) => window.handleClassAdvisorLogin(event)} >
                                                     <div className="mb-3">
-                                                        <label className="form-label small">Class Advisor Username</label>
-                                                        <input id="advisorLoginUsername" className="form-control bg-dark text-white border-secondary" autoComplete="username" required />
+                                                        <label className="form-label small">Faculty Username</label>
+                                                        <input id="advisorLoginUsername" className="form-control bg-dark text-white border-secondary" autoComplete="username" placeholder="e.g. fkeerj012345" required />
                                                     </div>
                                                     <div className="mb-3">
-                                                        <label className="form-label small">Class Advisor Password</label>
-                                                        <input id="advisorLoginPassword" type="password" className="form-control bg-dark text-white border-secondary" autoComplete="current-password" required />
+                                                        <label className="form-label small">Faculty Password</label>
+                                                        <input id="advisorLoginPassword" type="password" className="form-control bg-dark text-white border-secondary" autoComplete="current-password" placeholder="Enter your faculty password" required />
                                                     </div>
-                                                    <button className="btn btn-warning w-100 fw-bold" type="submit"><i className="fa-solid fa-right-to-bracket me-1"></i> Verify & Open Class Advisor View</button>
+                                                    <button className="btn btn-warning w-100 fw-bold" type="submit"><i className="fa-solid fa-right-to-bracket me-1"></i> Verify &amp; Open Class Advisor View</button>
                                                 </form>
                                             </div>
                                         </div>
@@ -1625,6 +1624,8 @@ export default function DashboardLayout() {
                                         </div>
                                     </div>
                                 </div>
+                                    </>
+                                )}
 
                                 <div className="modal fade" id="publishClassFilesModal" tabIndex="-1">
                                     <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
@@ -2160,7 +2161,7 @@ export default function DashboardLayout() {
                                                             {isAdmin ? 'All Faculty Substitution & Coverage History' : 'My Substitution & Coverage History'}
                                                         </h5>
                                                         <small id="covHistModalSubtitle" className="text-muted">
-                                                            {isAdmin ? 'Select any faculty to view total periods covered and detailed substitution history.' : 'Your total covered periods and substitution history details.'}
+                                                            {isAdmin ? 'Select any faculty to view periods covered, periods substituted, and detailed history.' : 'View periods you covered and your periods covered by other faculty.'}
                                                         </small>
                                                     </div>
                                                     <div className="d-flex flex-wrap align-items-center gap-2">
@@ -2171,6 +2172,9 @@ export default function DashboardLayout() {
                                                         )}
                                                         <button type="button" id="covHistDownloadExcelBtn" className="btn btn-sm btn-outline-success" onClick={() => window.downloadCoverageHistoryExcel?.()}>
                                                             <i className="fa-solid fa-file-excel me-1"></i> Export Excel
+                                                        </button>
+                                                        <button type="button" id="covHistDownloadPdfBtn" className="btn btn-sm btn-outline-danger" onClick={() => window.downloadCoverageHistoryPDF?.()}>
+                                                            <i className="fa-solid fa-file-pdf me-1"></i> Download PDF
                                                         </button>
                                                         <button type="button" className="btn btn-sm btn-outline-light" onClick={() => window.openCoverageHistoryModal?.({ keepOpen: true })} title="Refresh History">
                                                             <i className="fa-solid fa-rotate"></i>
@@ -2298,7 +2302,7 @@ export default function DashboardLayout() {
                                                                     <tr>
                                                                         <th>Date</th>
                                                                         <th>Period &amp; Timings</th>
-                                                                        <th>Class / Section</th>
+                                                                        <th>Class / Department / Section</th>
                                                                         <th>Venue</th>
                                                                         <th>Subject</th>
                                                                         <th>Absent / Assigning Faculty</th>

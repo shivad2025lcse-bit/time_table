@@ -137,18 +137,48 @@ describe('DashboardLayout login and admin navigation', () => {
     }
   });
 
+  it('shows faculty credential entry for Class Advisor View only in Faculty View', () => {
+    const { container } = renderRoute('/faculty');
+    const entryButton = [...container.querySelectorAll('button')]
+      .find((button) => button.textContent.includes('Class Advisor View'));
+    const loginModal = container.querySelector('#classAdvisorLoginModal');
+
+    expect(entryButton).not.toBeNull();
+    expect(loginModal.querySelector('#advisorLoginUsername').getAttribute('autocomplete')).toBe('username');
+    expect(loginModal.querySelector('#advisorLoginPassword').getAttribute('type')).toBe('password');
+    expect(loginModal.textContent).toContain('Faculty Username');
+    expect(loginModal.textContent).toContain('Faculty Password');
+    expect(loginModal.textContent).toContain('Tutor');
+    expect(loginModal.textContent).not.toContain('separate Class Advisor credentials');
+    cleanup();
+
+    for (const route of ['/admin', '/student']) {
+      const otherView = renderRoute(route);
+      expect([...otherView.container.querySelectorAll('button')]
+        .some((button) => button.textContent.includes('Class Advisor View'))).toBe(false);
+      expect(otherView.container.querySelector('#classAdvisorLoginModal')).toBeNull();
+      cleanup();
+    }
+  });
+
   it('renders Coverage History controls in Admin and Faculty views and hides from Student view', () => {
     const adminView = renderRoute('/admin');
     expect(adminView.container.querySelector('#adminCoverageHistoryNavBtn')).not.toBeNull();
     expect(adminView.container.querySelector('#adminCoverageHistoryCard')).not.toBeNull();
     expect(adminView.container.querySelector('#facultyCoverageHistoryModal')).not.toBeNull();
     expect(adminView.container.querySelector('#covHistFacultyFilter')).not.toBeNull();
+    expect(adminView.container.querySelector('#covHistDownloadPdfBtn')).not.toBeNull();
+    expect(adminView.container.querySelector('#covHistDownloadExcelBtn')).not.toBeNull();
+    expect(adminView.container.querySelector('#covHistDateFilter')).not.toBeNull();
     cleanup();
 
     const facultyView = renderRoute('/faculty');
     expect(facultyView.container.querySelector('#facultyCoverageHistoryNavBtn')).not.toBeNull();
     expect(facultyView.container.querySelector('#facultyCoverageHistoryModal')).not.toBeNull();
     expect(facultyView.container.querySelector('#covHistFacultyFilter')).toBeNull();
+    expect(facultyView.container.querySelector('#covHistDownloadPdfBtn')).not.toBeNull();
+    expect(facultyView.container.querySelector('#covHistDownloadExcelBtn')).not.toBeNull();
+    expect(facultyView.container.querySelector('#covHistDateFilter')).not.toBeNull();
     cleanup();
 
     const studentView = renderRoute('/student');
@@ -167,6 +197,16 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(modal.querySelector('#advisorSelectTutor2')).not.toBeNull();
     const headers = [...modal.querySelectorAll('thead th')].map((th) => th.textContent.trim());
     expect(headers).toEqual(['Assigned Class', 'Class Advisor (1)', 'Tutor 1', 'Tutor 2', 'Action']);
+  });
+
+  it('shows only Student and Faculty roles in the Admin User Credentials modal', () => {
+    const { container } = renderRoute('/admin');
+    const modal = container.querySelector('#viewCredentialsModal');
+    const roles = [...modal.querySelectorAll('#credTabs .nav-link')]
+      .map((tab) => tab.textContent.trim());
+
+    expect(roles).toEqual(['Students', 'Faculty']);
+    expect(modal.querySelector('#credentialsTableBody')).not.toBeNull();
   });
 
   it('renders Approve Faculty Leaves option and modal only in Admin View', () => {

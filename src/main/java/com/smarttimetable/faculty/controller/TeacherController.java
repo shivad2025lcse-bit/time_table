@@ -56,8 +56,9 @@ public class TeacherController {
         response.put("firstName", teacher.getFirstName());
         response.put("lastName", teacher.getLastName());
         response.put("displayName", teacher.getDisplayName());
+        response.put("designation", teacher.getDesignation());
         response.put("classAdvisorFor", teacher.getClassAdvisorFor());
-        response.put("personalEmail", teacher.getPersonalEmail());
+        response.put("tutorFor", teacher.getTutorFor());
         response.put("collegeEmail", teacher.getCollegeEmail());
         if (teacher.getDepartment() != null) {
             Map<String, String> department = new LinkedHashMap<>();
@@ -103,6 +104,12 @@ public class TeacherController {
         if (advisor == null) {
             return ResponseEntity.notFound().build();
         }
+        if (advisor.getTutorFor() != null && !advisor.getTutorFor().trim().isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error",
+                    advisor.getName() + " is already assigned as Tutor for " + advisor.getTutorFor() + " and cannot be both Class Advisor and Tutor."
+            ));
+        }
 
         String assignedSection = sectionName.trim();
         for (Teacher teacher : teacherRepository.findAll()) {
@@ -118,6 +125,113 @@ public class TeacherController {
         return ResponseEntity.ok(teacherRepository.save(advisor));
     }
 
+    @PutMapping("/class-mentors")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @Transactional
+    public ResponseEntity<?> assignClassMentors(@RequestBody Map<String, Object> request) {
+        String sectionName = request.get("sectionName") != null ? request.get("sectionName").toString().trim() : "";
+        if (sectionName.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Class / section is required."));
+        }
+
+        Long advisorId = parseOptionalTeacherId(request.get("advisorId"));
+        Long tutor1Id = parseOptionalTeacherId(request.get("tutor1Id"));
+        Long tutor2Id = parseOptionalTeacherId(request.get("tutor2Id"));
+
+        if (advisorId == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Please select a Class Advisor from the faculty list."));
+        }
+        if (advisorId.equals(tutor1Id) || advisorId.equals(tutor2Id)) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Same faculty cannot be assigned as both Class Advisor and Tutor."));
+        }
+        if (tutor1Id != null && tutor1Id.equals(tutor2Id)) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Tutor 1 and Tutor 2 must be different faculty members."));
+        }
+
+        Teacher advisor = teacherRepository.findById(advisorId).orElse(null);
+        if (advisor == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Selected Class Advisor was not found."));
+        }
+        if (advisor.getTutorFor() != null && !advisor.getTutorFor().trim().isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error",
+                    advisor.getName() + " is already assigned as a Tutor for " + advisor.getTutorFor() + " and cannot be both Class Advisor and Tutor."
+            ));
+        }
+
+        java.util.List<Teacher> tutors = new java.util.ArrayList<>();
+        for (Long tId : new Long[] { tutor1Id, tutor2Id }) {
+            if (tId == null) continue;
+            Teacher tutor = teacherRepository.findById(tId).orElse(null);
+            if (tutor == null) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Selected Tutor was not found."));
+            }
+            if (tutor.getClassAdvisorFor() != null && !tutor.getClassAdvisorFor().trim().isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of(
+                        "error",
+                        tutor.getName() + " is already Class Advisor for " + tutor.getClassAdvisorFor() + " and cannot be both Class Advisor and Tutor."
+                ));
+            }
+            if (tutor.getTutorFor() != null && !tutor.getTutorFor().trim().isEmpty()
+                    && !sectionName.equalsIgnoreCase(tutor.getTutorFor().trim())) {
+                return ResponseEntity.badRequest().body(Map.of(
+                        "error",
+                        tutor.getName() + " is already assigned as Tutor for " + tutor.getTutorFor() + "."
+                ));
+            }
+            tutors.add(tutor);
+        }
+
+        if (tutors.size() > 2) {
+            return ResponseEntity.badRequest().body(Map.of("error", "A class can have at most 2 Tutors."));
+        }
+
+        for (Teacher teacher : teacherRepository.findAll()) {
+            boolean changed = false;
+            if (!advisorId.equals(teacher.getId())
+                    && teacher.getClassAdvisorFor() != null
+                    && sectionName.equalsIgnoreCase(teacher.getClassAdvisorFor().trim())) {
+                teacher.setClassAdvisorFor("");
+                changed = true;
+            }
+            if (!java.util.Objects.equals(teacher.getId(), tutor1Id)
+                    && !java.util.Objects.equals(teacher.getId(), tutor2Id)
+                    && teacher.getTutorFor() != null
+                    && sectionName.equalsIgnoreCase(teacher.getTutorFor().trim())) {
+                teacher.setTutorFor("");
+                changed = true;
+            }
+            if (changed) {
+                teacherRepository.save(teacher);
+            }
+        }
+
+        advisor.setClassAdvisorFor(sectionName);
+        teacherRepository.save(advisor);
+
+        for (Teacher tutor : tutors) {
+            tutor.setTutorFor(sectionName);
+            teacherRepository.save(tutor);
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "sectionName", sectionName,
+                "advisorId", advisor.getId(),
+                "tutorIds", tutors.stream().map(Teacher::getId).toList()
+        ));
+    }
+
+    private Long parseOptionalTeacherId(Object raw) {
+        if (raw == null) return null;
+        String s = raw.toString().trim();
+        if (s.isEmpty()) return null;
+        try {
+            return Long.valueOf(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     @DeleteMapping("/{id}/class-advisor")
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     public ResponseEntity<Void> removeClassAdvisor(@PathVariable Long id) {
@@ -128,6 +242,19 @@ public class TeacherController {
 
         advisor.setClassAdvisorFor("");
         teacherRepository.save(advisor);
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/{id}/tutor")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<Void> removeClassTutor(@PathVariable Long id) {
+        Teacher tutor = teacherRepository.findById(id).orElse(null);
+        if (tutor == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        tutor.setTutorFor("");
+        teacherRepository.save(tutor);
         return ResponseEntity.noContent().build();
     }
 

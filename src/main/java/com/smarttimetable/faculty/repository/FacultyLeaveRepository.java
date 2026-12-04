@@ -12,4 +12,7 @@ import java.util.Optional;
 public interface FacultyLeaveRepository extends JpaRepository<FacultyLeave, Long> {
     List<FacultyLeave> findByDate(LocalDate date);
     Optional<FacultyLeave> findByDateAndTeacherId(LocalDate date, Long teacherId);
+    List<FacultyLeave> findByTeacherIdOrderByDateAsc(Long teacherId);
+    List<FacultyLeave> findByDateBetweenOrderByDateAsc(LocalDate fromDate, LocalDate toDate);
+    List<FacultyLeave> findByTeacherIdAndDateBetweenOrderByDateAsc(Long teacherId, LocalDate fromDate, LocalDate toDate);
 }

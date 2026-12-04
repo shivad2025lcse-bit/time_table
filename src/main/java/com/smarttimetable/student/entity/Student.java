@@ -18,6 +18,9 @@ public class Student {
     @Column(name = "register_number", unique = true, nullable = false)
     private String registerNumber;
 
+    @Column(name = "roll_number")
+    private String rollNumber;
+
     @Column(name = "first_name", nullable = false)
     private String firstName;
 
@@ -93,6 +96,9 @@ public class Student {
     public String getRegisterNumber() { return registerNumber; }
     public void setRegisterNumber(String registerNumber) { this.registerNumber = registerNumber; }
 
+    public String getRollNumber() { return rollNumber; }
+    public void setRollNumber(String rollNumber) { this.rollNumber = rollNumber; }
+
     public String getFirstName() { return firstName; }
     public void setFirstName(String firstName) { this.firstName = firstName; }
 
@@ -100,7 +106,11 @@ public class Student {
     public void setLastName(String lastName) { this.lastName = lastName; }
 
     // Helper method to keep compatibility with AuthService
-    public String getName() { return firstName + " " + lastName; }
+    public String getName() {
+        String fn = firstName != null ? firstName.trim() : "";
+        String ln = (lastName != null && !lastName.trim().equals(".")) ? lastName.trim() : "";
+        return (fn + (ln.isEmpty() ? "" : " " + ln)).trim();
+    }
 
     public String getEmail() { return email; }
     public void setEmail(String email) { this.email = email; }

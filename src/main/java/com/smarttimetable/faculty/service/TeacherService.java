@@ -66,20 +66,29 @@ public class TeacherService {
     @Autowired(required = false)
     private CustomVenueRepository customVenueRepository;
 
+    @Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     public Teacher updateTeacherDetails(Teacher existing, Teacher teacherDetails) {
         if (teacherDetails.getEmployeeId() != null && !teacherDetails.getEmployeeId().isEmpty()) {
-            existing.setEmployeeId(teacherDetails.getEmployeeId());
+            existing.setEmployeeId(teacherDetails.getEmployeeId().trim());
         }
-        existing.setFirstName(teacherDetails.getFirstName());
-        existing.setLastName(teacherDetails.getLastName());
+        existing.setFirstName(teacherDetails.getFirstName() != null ? teacherDetails.getFirstName().trim() : "");
+        existing.setLastName(teacherDetails.getLastName() != null ? teacherDetails.getLastName().trim() : "");
+        if (teacherDetails.getDesignation() != null) {
+            existing.setDesignation(teacherDetails.getDesignation().trim());
+        }
         if (teacherDetails.getDisplayName() != null && !teacherDetails.getDisplayName().isBlank()) {
             existing.setDisplayName(teacherDetails.getDisplayName().trim());
-        } else if (teacherDetails.getFirstName() != null) {
-            String fullName = (teacherDetails.getFirstName() + " " + (teacherDetails.getLastName() != null ? teacherDetails.getLastName() : "")).trim();
+        } else {
+            String ln = existing.getLastName() != null && !existing.getLastName().equals(".") ? existing.getLastName() : "";
+            String fullName = (existing.getFirstName() + (ln.isEmpty() ? "" : " " + ln)).trim();
             if (!fullName.isEmpty()) existing.setDisplayName(fullName);
         }
-        existing.setPersonalEmail(teacherDetails.getPersonalEmail());
-        existing.setCollegeEmail(teacherDetails.getCollegeEmail());
+        if (teacherDetails.getPersonalEmail() != null) {
+            existing.setPersonalEmail(teacherDetails.getPersonalEmail().trim());
+        }
+        existing.setCollegeEmail(teacherDetails.getCollegeEmail() != null ? teacherDetails.getCollegeEmail().trim() : "");
         existing.setPhone1(teacherDetails.getPhone1());
         existing.setPhone2(teacherDetails.getPhone2());
         existing.setSubjectHandling(teacherDetails.getSubjectHandling());
@@ -142,15 +151,40 @@ public class TeacherService {
         }
     }
 
+    public void alignFacultySchemaOnStartup() {
+        if (jdbcTemplate == null) return;
+        try { jdbcTemplate.execute("ALTER TABLE teachers ALTER COLUMN personal_email SET NULL"); } catch (Exception ignored) {}
+        try { jdbcTemplate.execute("ALTER TABLE teachers ALTER COLUMN last_name SET NULL"); } catch (Exception ignored) {}
+        try { jdbcTemplate.execute("UPDATE teachers SET personal_email = NULL WHERE personal_email IS NOT NULL"); } catch (Exception ignored) {}
+    }
+
     public Teacher saveTeacher(Teacher teacher) {
+        if (teacher.getFirstName() != null) teacher.setFirstName(teacher.getFirstName().trim());
+        if (teacher.getLastName() == null) teacher.setLastName("");
+        else teacher.setLastName(teacher.getLastName().trim());
+        if (teacher.getEmployeeId() != null) teacher.setEmployeeId(teacher.getEmployeeId().trim());
+        if (teacher.getDesignation() != null) teacher.setDesignation(teacher.getDesignation().trim());
+        if (teacher.getDisplayName() == null || teacher.getDisplayName().isBlank()) {
+            String ln = teacher.getLastName() != null && !teacher.getLastName().equals(".") ? teacher.getLastName() : "";
+            String full = ((teacher.getFirstName() != null ? teacher.getFirstName() : "") + (ln.isEmpty() ? "" : " " + ln)).trim();
+            if (!full.isEmpty()) teacher.setDisplayName(full);
+        }
         assertNotStudentAccount(teacher);
         Department resolvedDept = resolveOrCreateDepartment(teacher.getDepartment());
         if (resolvedDept != null) {
             teacher.setDepartment(resolvedDept);
         }
         if (teacher.getId() == null && teacher.getUser() == null) {
-            String firstName = teacher.getFirstName() != null ? teacher.getFirstName().toLowerCase().replaceAll("[^a-z]", "") : "";
-            String lastName = teacher.getLastName() != null ? teacher.getLastName().toLowerCase().replaceAll("[^a-z]", "") : "";
+            String rawFull = teacher.getFirstName() != null ? teacher.getFirstName() : "";
+            String cleanForSplit = rawFull.replaceAll("(?i)^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s*", "").trim();
+            String[] words = cleanForSplit.split("\\s+");
+            String firstWord = words.length > 0 ? words[0] : "";
+            String lastWord = (teacher.getLastName() != null && !teacher.getLastName().isBlank())
+                    ? teacher.getLastName()
+                    : (words.length > 1 ? words[words.length - 1] : "");
+
+            String firstName = firstWord.toLowerCase().replaceAll("[^a-z]", "");
+            String lastName = lastWord.toLowerCase().replaceAll("[^a-z]", "");
             
             String firstPart = firstName.length() >= 4 ? firstName.substring(0, 4) : firstName;
             String lastPart = lastName.length() >= 1 ? lastName.substring(0, 1) : lastName;
