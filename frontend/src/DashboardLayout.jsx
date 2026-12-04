@@ -3429,6 +3429,36 @@ export default function DashboardLayout() {
                                                 <div id="adminFacTtMeta" className="small text-info mb-2"></div>
                                                 <div id="adminFacTtAlert" className="alert d-none small py-2 mb-2"></div>
 
+                                                <div className="p-3 rounded border border-info bg-secondary bg-opacity-10 mb-3">
+                                                    <label htmlFor="adminFacTtUploadInput" className="form-label fw-bold text-info mb-2">
+                                                        <i className="fa-solid fa-cloud-arrow-up me-2"></i>Step 1: Upload Faculty Timetable PDF or Image
+                                                    </label>
+                                                    <div className="d-flex flex-wrap align-items-center gap-2">
+                                                        <input
+                                                            type="file"
+                                                            id="adminFacTtUploadInput"
+                                                            accept=".pdf,.png,.jpg,.jpeg,.webp"
+                                                            className="form-control form-control-sm bg-dark text-white border-secondary"
+                                                            style={{ maxWidth: "420px" }}
+                                                            onChange={(e) => window.importAdminFacultyTimetablePdfOrImage?.(e)}
+                                                        />
+                                                        <span className="small text-muted">Supports `.pdf`, `.png`, `.jpg`, `.jpeg`, `.webp`</span>
+                                                    </div>
+                                                    <div id="adminFacTtUploadStatus" className="small mt-2 d-none"></div>
+                                                    <div className="small text-muted mt-2">
+                                                        Upload replaces the selected faculty's full weekly timetable, including clearing empty periods. Review the extracted Subject, Class, and Venue cells below, then save to update both Faculty and Student/Class timetables.
+                                                    </div>
+                                                </div>
+                                                <div id="adminFacTtUploadPreviewWrap" className="mb-3 d-none">
+                                                    <div className="d-flex justify-content-between align-items-center mb-1">
+                                                        <span className="small fw-bold text-info"><i className="fa-solid fa-image me-1"></i>Extracted Image Preview</span>
+                                                        <button type="button" className="btn btn-xs btn-outline-secondary py-0 px-2" onClick={() => document.getElementById('adminFacTtUploadPreviewImg')?.classList.toggle('d-none')}>Toggle Image</button>
+                                                    </div>
+                                                    <div className="text-center p-2 rounded border border-secondary bg-black bg-opacity-50">
+                                                        <img id="adminFacTtUploadPreviewImg" alt="Faculty timetable upload preview" style={{ maxHeight: "240px", maxWidth: "100%", objectFit: "contain" }} />
+                                                    </div>
+                                                </div>
+
                                                 <form id="adminFacultyTimetableForm" onSubmit={(e) => { e.preventDefault(); window.saveAdminFacultyTimetable?.(); }}>
                                                     <p className="small text-muted mb-2">
                                                         Format: <code>Subject, Class, Venue</code> (e.g. <code>JAVA, II CSE C, SF 04</code>). Leave blank for <code>FREE</code>.

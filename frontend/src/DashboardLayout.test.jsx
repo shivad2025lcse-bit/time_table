@@ -72,6 +72,18 @@ describe('DashboardLayout login and admin navigation', () => {
     ]);
   });
 
+  it('offers PDF/image upload in the Admin faculty timetable editor', () => {
+    const { container } = renderRoute('/admin');
+    const modal = container.querySelector('#adminFacultyTimetableModal');
+    const uploadInput = modal.querySelector('#adminFacTtUploadInput');
+
+    expect(uploadInput).not.toBeNull();
+    expect(uploadInput.getAttribute('accept')).toBe('.pdf,.png,.jpg,.jpeg,.webp');
+    expect(modal.querySelector('#adminFacTtUploadStatus')).not.toBeNull();
+    expect(modal.querySelector('#adminFacTtUploadPreviewImg')).not.toBeNull();
+    expect(modal.textContent).toContain('update both Faculty and Student/Class timetables');
+  });
+
   it('restricts Add and Edit Student Register Number inputs to 12 integer digits', () => {
     const { container } = renderRoute('/admin');
     for (const id of ['msRegNo', 'rsRegNo', 'esRegNo']) {

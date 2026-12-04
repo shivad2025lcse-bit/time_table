@@ -11259,13 +11259,16 @@ async function initSubstitutionModal() {
                 }
             };
 
-            window.importFacultyTimetablePdfOrImage = async function (event) {
+            async function _importFacultyTimetablePdfOrImage(event, isAdminUpload) {
                 const file = event?.target?.files?.[0];
                 if (!file) return;
 
-                const statusEl = document.getElementById('facultyAiExtractStatus');
-                const previewWrap = document.getElementById('facultyAiPreviewWrap');
-                const previewImg = document.getElementById('facultyAiPreviewImg');
+                const statusEl = document.getElementById(isAdminUpload ? 'adminFacTtUploadStatus' : 'facultyAiExtractStatus');
+                const previewWrap = document.getElementById(isAdminUpload ? 'adminFacTtUploadPreviewWrap' : 'facultyAiPreviewWrap');
+                const previewImg = document.getElementById(isAdminUpload ? 'adminFacTtUploadPreviewImg' : 'facultyAiPreviewImg');
+                const selectedAdminUsername = isAdminUpload
+                    ? String(document.getElementById('adminFacTtSelect')?.value || '').trim().toLowerCase()
+                    : '';
 
                 const clearFacultyPreview = () => {
                     if (previewImg) {
@@ -11278,6 +11281,17 @@ async function initSubstitutionModal() {
                 };
 
                 clearFacultyPreview();
+
+                if (isAdminUpload && !selectedAdminUsername) {
+                    const message = 'Select a faculty member before uploading a timetable.';
+                    if (statusEl) {
+                        statusEl.className = 'small mt-2 text-danger fw-semibold';
+                        statusEl.textContent = message;
+                    }
+                    showToast('Faculty Required', message, 'warning');
+                    event.target.value = '';
+                    return;
+                }
 
                 if (!_isSupportedTtUploadFile(file)) {
                     if (statusEl) {
@@ -11344,6 +11358,44 @@ async function initSubstitutionModal() {
                         previewWrap.classList.remove('d-none');
                     }
 
+                    if (isAdminUpload) {
+                        if (document.getElementById('adminFacTtSelect')?.value !== selectedAdminUsername) {
+                            throw new Error('The selected faculty changed during upload. Select the faculty again and retry.');
+                        }
+                        const periodColumns = _adminFacTtColumns.filter(col => !col.isBreak && col.key !== 'ACT');
+                        if (periodColumns.length < 7) {
+                            throw new Error('The faculty timetable needs seven teaching period columns before importing.');
+                        }
+
+                        const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                        let totalEntries = 0;
+                        days.forEach(day => {
+                            const periods = Array.isArray(ttData[day]) ? ttData[day] : [];
+                            for (let p = 0; p < 7; p++) {
+                                const input = document.getElementById(`adminFacTt_${day}_${periodColumns[p].key}`);
+                                if (!input) continue;
+
+                                const item = periods[p];
+                                const subject = String(item?.sub || item?.subject || item?.subjectName || '').trim();
+                                const section = String(item?.class || item?.className || item?.section || item?.sectionName || item?.faculty || '').trim();
+                                const venue = String(item?.venue || item?.roomNumber || item?.labName || '').trim();
+                                const value = subject && !/^(FREE|BREAK)$/i.test(subject)
+                                    ? [subject, section, venue].filter(Boolean).join(', ')
+                                    : '';
+                                input.value = value;
+                                if (value) totalEntries++;
+                            }
+                        });
+
+                        if (statusEl) {
+                            statusEl.className = 'small mt-2 text-success fw-semibold';
+                            statusEl.innerHTML = `<i class="fa-solid fa-circle-check me-1"></i>${modeNote || 'Scan completed!'} Detected ${totalEntries} period(s). Review the grid below and click <strong>Save Changes &amp; Notify Faculty</strong> to update both timetables.`;
+                        }
+                        showToast('Scan Completed', `Extracted ${totalEntries} period(s). Review the grid and save to sync Faculty and Student/Class timetables.`);
+                        event.target.value = '';
+                        return;
+                    }
+
                     if (typeof window.renderMyTimetable === 'function') {
                         window.renderMyTimetable();
                     }
@@ -11391,7 +11443,10 @@ async function initSubstitutionModal() {
                     showToast('Invalid Timetable File', errMsg, 'danger');
                     alert(errMsg);
                 }
-            };
+            }
+
+            window.importFacultyTimetablePdfOrImage = event => _importFacultyTimetablePdfOrImage(event, false);
+            window.importAdminFacultyTimetablePdfOrImage = event => _importFacultyTimetablePdfOrImage(event, true);
 
             // =========================
             // ADMIN: VIEW & EDIT FACULTY TIMETABLE + TARGETED FACULTY NOTIFICATIONS
@@ -11420,10 +11475,30 @@ async function initSubstitutionModal() {
                 }
             }
 
+            let _facultyTimetableBackfillToken = null;
+            let _facultyTimetableBackfillPromise = null;
+
             window.syncFacultyPersonalTtFromBackend = async function (targetUsername) {
                 const uname = String(targetUsername || localStorage.getItem('sece_logged_in_user') || '').trim().toLowerCase();
                 if (!uname) return null;
                 try {
+                    const token = localStorage.getItem('jwt_token');
+                    if (token && token !== _facultyTimetableBackfillToken) {
+                        _facultyTimetableBackfillToken = token;
+                        _facultyTimetableBackfillPromise = operationsApiRequest('/api/operations/sync-faculty-timetables', {
+                            method: 'POST'
+                        });
+                    }
+                    if (_facultyTimetableBackfillPromise) {
+                        try {
+                            await _facultyTimetableBackfillPromise;
+                        } catch (error) {
+                            _facultyTimetableBackfillToken = null;
+                            _facultyTimetableBackfillPromise = null;
+                            throw error;
+                        }
+                    }
+
                     const body = await operationsApiRequest(`/api/operations/faculty-timetables/${encodeURIComponent(uname)}`);
                     if (body && body.dataJson && body.dataJson !== '{}') {
                         const parsed = _parseJsonSafe(body.dataJson, null);
@@ -11577,7 +11652,18 @@ async function initSubstitutionModal() {
                 const sel = document.getElementById('adminFacTtSelect');
                 const metaEl = document.getElementById('adminFacTtMeta');
                 const alertBox = document.getElementById('adminFacTtAlert');
+                const uploadInput = document.getElementById('adminFacTtUploadInput');
+                const uploadStatus = document.getElementById('adminFacTtUploadStatus');
+                const uploadPreviewWrap = document.getElementById('adminFacTtUploadPreviewWrap');
+                const uploadPreviewImg = document.getElementById('adminFacTtUploadPreviewImg');
                 if (alertBox) alertBox.classList.add('d-none');
+                if (uploadInput) uploadInput.value = '';
+                if (uploadStatus) {
+                    uploadStatus.className = 'small mt-2 d-none';
+                    uploadStatus.innerHTML = '';
+                }
+                if (uploadPreviewImg) uploadPreviewImg.removeAttribute('src');
+                if (uploadPreviewWrap) uploadPreviewWrap.classList.add('d-none');
                 if (!sel || !sel.value) return;
 
                 const uname = sel.value.toLowerCase();
