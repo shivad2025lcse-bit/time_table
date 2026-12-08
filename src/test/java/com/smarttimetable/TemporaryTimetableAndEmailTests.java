@@ -109,6 +109,7 @@ class TemporaryTimetableAndEmailTests {
     @Autowired private CustomUserDetailsService userDetailsService;
     @Autowired private FacultyTimetableRepository facultyTimetableRepo;
     @Autowired private com.smarttimetable.faculty.service.TeacherService teacherService;
+    @Autowired private com.smarttimetable.admin.service.AcademicCalendarService academicCalendarService;
 
     private User adminUser, fac1User, fac2User, stu1User, stu2User;
     private Section secA, secB;
@@ -2504,6 +2505,83 @@ class TemporaryTimetableAndEmailTests {
         mockMvc.perform(delete("/api/faculty-leaves/" + futureLeave.getId())
                         .header("Authorization", "Bearer " + fac1Jwt))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void testAdminAcademicCalendarUploadRoleEnforcementAndHolidayRules() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_admin_zz"), "ROLE_ADMIN");
+        String fac1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_fac1_zz"), "ROLE_FACULTY");
+        String stu1Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("test_stu1_zz"), "ROLE_STUDENT");
+
+        org.springframework.mock.web.MockMultipartFile samplePdf = new org.springframework.mock.web.MockMultipartFile(
+                "file",
+                "SECE_Even_Sem_Calendar.pdf",
+                "application/pdf",
+                "%PDF-1.4\nSECE Academic Calendar 2026-2027 EVEN Semester\n%%EOF".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        String holidaysJson = "["
+                + "{\"date\":\"2026-12-25\",\"endDate\":\"2027-01-03\",\"label\":\"Winter Vacation\",\"type\":\"HOLIDAY\"},"
+                + "{\"date\":\"2026-10-20\",\"endDate\":\"2026-10-21\",\"label\":\"Pooja Holiday\",\"type\":\"HOLIDAY\"},"
+                + "{\"date\":\"2026-12-19\",\"endDate\":\"2026-12-19\",\"label\":\"Compensated Saturday\",\"type\":\"WORKING\"}"
+                + "]";
+
+        // Faculty & Student cannot upload Academic Calendar
+        mockMvc.perform(multipart("/api/academic-calendar")
+                        .file(samplePdf)
+                        .param("title", "2026-2027 EVEN Sem")
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(multipart("/api/academic-calendar")
+                        .file(samplePdf)
+                        .param("title", "2026-2027 EVEN Sem")
+                        .header("Authorization", "Bearer " + stu1Jwt))
+                .andExpect(status().isForbidden());
+
+        // Admin uploads EVEN semester calendar
+        String uploadResp = mockMvc.perform(multipart("/api/academic-calendar")
+                        .file(samplePdf)
+                        .param("title", "Academic Calendar 2026-2027 (EVEN Semester)")
+                        .param("academicYear", "2026-2027")
+                        .param("semesterType", "EVEN")
+                        .param("startDate", "2026-12-01")
+                        .param("endDate", "2027-04-30")
+                        .param("firstThirdSatHoliday", "true")
+                        .param("allSaturdaysHoliday", "false")
+                        .param("sundayHoliday", "true")
+                        .param("holidaysJson", holidaysJson)
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Academic Calendar 2026-2027 (EVEN Semester)"))
+                .andExpect(jsonPath("$.active").value(true))
+                .andExpect(jsonPath("$.hasFile").value(true))
+                .andReturn().getResponse().getContentAsString();
+
+        long calId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(uploadResp).get("id").asLong();
+
+        // Both Faculty & Student can view active calendar and preview/download file
+        mockMvc.perform(get("/api/academic-calendar/active").header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(calId));
+        mockMvc.perform(get("/api/academic-calendar/active").header("Authorization", "Bearer " + stu1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(calId));
+        mockMvc.perform(get("/api/academic-calendar/" + calId + "/file").header("Authorization", "Bearer " + stu1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/pdf"));
+
+        // Verify backend working-day evaluation excludes Sunday, 1st Sat, Vacation range, & outside semester dates
+        com.smarttimetable.admin.entity.AcademicCalendar activeCal = academicCalendarService.getActiveCalendar().orElseThrow();
+        assertThat(academicCalendarService.isWorkingDay(activeCal, java.time.LocalDate.of(2026, 12, 4))).isTrue();
+        assertThat(academicCalendarService.isWorkingDay(activeCal, java.time.LocalDate.of(2026, 12, 5))).isFalse(); // 1st Sat
+        assertThat(academicCalendarService.isWorkingDay(activeCal, java.time.LocalDate.of(2026, 12, 6))).isFalse(); // Sunday
+        assertThat(academicCalendarService.isWorkingDay(activeCal, java.time.LocalDate.of(2026, 12, 12))).isTrue(); // 2nd Sat
+        assertThat(academicCalendarService.isWorkingDay(activeCal, java.time.LocalDate.of(2026, 12, 19))).isTrue(); // Compensated 3rd Sat
+        assertThat(academicCalendarService.isWorkingDay(activeCal, java.time.LocalDate.of(2026, 12, 28))).isFalse(); // Winter Vacation
+        assertThat(academicCalendarService.isWorkingDay(activeCal, java.time.LocalDate.of(2027, 5, 10))).isFalse(); // Outside EVEN Sem
+
+        // Faculty cannot delete or mutate calendar
+        mockMvc.perform(delete("/api/academic-calendar/" + calId).header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isForbidden());
     }
 
 }

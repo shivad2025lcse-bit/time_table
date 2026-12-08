@@ -167,18 +167,34 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(adminView.container.querySelector('#adminCoverageHistoryCard')).not.toBeNull();
     expect(adminView.container.querySelector('#facultyCoverageHistoryModal')).not.toBeNull();
     expect(adminView.container.querySelector('#covHistFacultyFilter')).not.toBeNull();
+    expect(adminView.container.querySelector('#covHistClassFilter option[value="ALL"]').textContent).toBe('All Classes');
+    expect(adminView.container.querySelector('#covHistRoleFilter option[value="CLASS_WISE"]').textContent).toContain('Year / Dept / Section');
+    expect([...adminView.container.querySelectorAll('#coverageHistoryClassSummaryTable thead th')].map((th) => th.textContent.trim()))
+      .toEqual(['Faculty', 'Year / Class', 'Department', 'Section', 'Periods Covered']);
     expect(adminView.container.querySelector('#covHistDownloadPdfBtn')).not.toBeNull();
     expect(adminView.container.querySelector('#covHistDownloadExcelBtn')).not.toBeNull();
     expect(adminView.container.querySelector('#covHistDateFilter')).not.toBeNull();
+    expect(adminView.container.querySelector('label[for="covHistDateFilter"]').textContent).toBe('From Date');
+    expect(adminView.container.querySelector('#covHistToDateFilter')).not.toBeNull();
+    expect(adminView.container.querySelector('label[for="covHistToDateFilter"]').textContent).toBe('To Date');
+    expect(adminView.container.querySelector('#covHistClearDateRangeBtn')).not.toBeNull();
     cleanup();
 
     const facultyView = renderRoute('/faculty');
     expect(facultyView.container.querySelector('#facultyCoverageHistoryNavBtn')).not.toBeNull();
     expect(facultyView.container.querySelector('#facultyCoverageHistoryModal')).not.toBeNull();
     expect(facultyView.container.querySelector('#covHistFacultyFilter')).toBeNull();
+    expect(facultyView.container.querySelector('#covHistClassFilter option[value="ALL"]').textContent).toBe('All Classes');
+    expect(facultyView.container.querySelector('#covHistRoleFilter option[value="CLASS_WISE"]').textContent).toContain('Year / Dept / Section');
+    expect([...facultyView.container.querySelectorAll('#coverageHistoryClassSummaryTable thead th')].map((th) => th.textContent.trim()))
+      .toEqual(['Faculty', 'Year / Class', 'Department', 'Section', 'Periods Covered']);
     expect(facultyView.container.querySelector('#covHistDownloadPdfBtn')).not.toBeNull();
     expect(facultyView.container.querySelector('#covHistDownloadExcelBtn')).not.toBeNull();
     expect(facultyView.container.querySelector('#covHistDateFilter')).not.toBeNull();
+    expect(facultyView.container.querySelector('label[for="covHistDateFilter"]').textContent).toBe('From Date');
+    expect(facultyView.container.querySelector('#covHistToDateFilter')).not.toBeNull();
+    expect(facultyView.container.querySelector('label[for="covHistToDateFilter"]').textContent).toBe('To Date');
+    expect(facultyView.container.querySelector('#covHistClearDateRangeBtn')).not.toBeNull();
     cleanup();
 
     const studentView = renderRoute('/student');
@@ -245,5 +261,37 @@ describe('DashboardLayout login and admin navigation', () => {
     const studentView = renderRoute('/student');
     expect(studentView.container.querySelector('#adminToggleResetCovHistBtn')).toBeNull();
     expect(studentView.container.querySelector('#adminResetCoverageHistoryPanel')).toBeNull();
+  });
+
+  it('renders Academic Calendar upload controls only in Admin View and read-only calendar viewer for Faculty & Students', () => {
+    const adminView = renderRoute('/admin');
+    expect(adminView.container.querySelector('#adminAcademicCalendarNavBtn')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminAcademicCalendarCard')).not.toBeNull();
+    expect(adminView.container.querySelector('#academicCalendarModal')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminAcademicCalendarUploadPanel')).not.toBeNull();
+    expect(adminView.container.querySelector('#acadCalFileInput')).not.toBeNull();
+    expect(adminView.container.querySelector('#academicCalendarUploadStatus')).not.toBeNull();
+    expect(adminView.container.querySelector('#acadCalDefaultRuleBanner')).not.toBeNull();
+    expect(adminView.container.querySelector('#acadCalFirstThirdSatCheck')).toBeNull();
+    expect(adminView.container.querySelector('#covHistAcademicCalendarBanner')).not.toBeNull();
+    expect(adminView.container.querySelector('#covHistUseAssignedTtCheck').checked).toBe(true);
+    expect(adminView.container.querySelector('#covHistShowExcludedCheck')).not.toBeNull();
+    cleanup();
+
+    const facultyView = renderRoute('/faculty');
+    const facultyCalendarLinks = facultyView.container.querySelectorAll('#facultyAcademicCalendarNavBtn');
+    expect(facultyCalendarLinks).toHaveLength(1);
+    expect(facultyCalendarLinks[0].querySelector('i').classList.contains('text-info')).toBe(true);
+    expect(facultyCalendarLinks[0].querySelector('i').classList.contains('text-warning')).toBe(false);
+    expect(facultyView.container.querySelector('#academicCalendarModal')).not.toBeNull();
+    expect(facultyView.container.querySelector('#adminAcademicCalendarUploadPanel')).toBeNull();
+    expect(facultyView.container.querySelector('#acadCalFileInput')).toBeNull();
+    cleanup();
+
+    const studentView = renderRoute('/student');
+    expect(studentView.container.querySelector('#studentAcademicCalendarNavBtn')).not.toBeNull();
+    expect(studentView.container.querySelector('#academicCalendarModal')).not.toBeNull();
+    expect(studentView.container.querySelector('#adminAcademicCalendarUploadPanel')).toBeNull();
+    expect(studentView.container.querySelector('#acadCalFileInput')).toBeNull();
   });
 });

@@ -475,6 +475,9 @@ export default function DashboardLayout() {
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#publishClassFilesModal" onClick={() => { window.openPublishClassFilesModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-file-arrow-up fa-fw me-3 text-info"></i> Publish Files to Students
                                     </button>
+                                    <button id="adminAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
+                                    </button>
                                 </>
                             )}
 
@@ -522,6 +525,9 @@ export default function DashboardLayout() {
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#publishClassFilesModal" onClick={() => { window.openPublishClassFilesModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-file-arrow-up fa-fw me-3 text-info"></i> Publish Files to Students
                                     </button>
+                                    <button id="facultyAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
+                                    </button>
 
                                     <div className="mt-2 pt-2 border-top border-secondary">
                                         <button type="button" className="sidebar-nav-link text-warning" onClick={() => { window.openClassAdvisorViewEntry?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
@@ -547,6 +553,9 @@ export default function DashboardLayout() {
                                     </button>
                                     <button className="sidebar-nav-link" onClick={() => { window.showTtPopup && window.showTtPopup(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-regular fa-calendar fa-fw me-3 text-primary"></i> Timetable
+                                    </button>
+                                    <button id="studentAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
                                     </button>
                                     <button className="sidebar-nav-link" onClick={() => { window.loadStudentClassDocuments && window.loadStudentClassDocuments(); document.getElementById('studentClassDocsArea')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-file-pdf fa-fw me-3 text-info"></i> Faculty &amp; Class Files / Notices
@@ -908,6 +917,17 @@ export default function DashboardLayout() {
                                                                 </div>
                                                             </div>
                                                         </div>
+                                                        {isAdmin && (
+                                                            <div className="col-lg-4 col-md-6 col-sm-12">
+                                                                <div id="adminAcademicCalendarCard" className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} onClick={() => window.openAcademicCalendarModal && window.openAcademicCalendarModal()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(13,202,240,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                                    <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
+                                                                        <i className="fa-solid fa-calendar-days text-info mb-3" style={{ fontSize: "2.5rem" }}></i>
+                                                                        <h5 className="text-light fw-bold mb-2">Academic Calendar</h5>
+                                                                        <p className="text-muted small mb-0">Upload semester calendar (PDF/Image) &amp; holidays for faculty &amp; students.</p>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        )}
                                                         {isAdmin && (
                                                             <div className="col-lg-4 col-md-6 col-sm-12">
                                                                 <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#viewCredentialsModal" onClick={() => window.renderCredentialsList && window.renderCredentialsList()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(0,255,150,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
@@ -2238,37 +2258,61 @@ export default function DashboardLayout() {
                                                             </div>
                                                         </div>
                                                     )}
+                                                    <div id="covHistAcademicCalendarBanner" className="alert alert-info py-2 px-3 mb-3 d-none small d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                        <span id="covHistAcademicCalendarBannerText"></span>
+                                                        <div className="d-flex flex-wrap gap-3">
+                                                            <div className="form-check form-check-inline mb-0">
+                                                                <input className="form-check-input" type="checkbox" id="covHistUseAssignedTtCheck" defaultChecked onChange={() => window.renderCoverageHistory?.()} />
+                                                                <label className="form-check-label small" htmlFor="covHistUseAssignedTtCheck">Count assigned timetable periods only</label>
+                                                            </div>
+                                                            <div className="form-check form-check-inline mb-0">
+                                                                <input className="form-check-input" type="checkbox" id="covHistShowExcludedCheck" onChange={() => window.renderCoverageHistory?.()} />
+                                                                <label className="form-check-label small" htmlFor="covHistShowExcludedCheck">Show excluded periods</label>
+                                                            </div>
+                                                        </div>
+                                                    </div>
                                                     <div className="row g-2 mb-3 align-items-end">
                                                         {isAdmin && (
-                                                            <div className="col-md-3">
+                                                            <div className="col-lg-2 col-md-4">
                                                                 <label className="form-label small text-muted mb-1">Select Faculty</label>
                                                                 <select id="covHistFacultyFilter" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()}>
                                                                     <option value="ALL">All Faculty</option>
                                                                 </select>
                                                             </div>
                                                         )}
-                                                        <div className={isAdmin ? 'col-md-3' : 'col-md-4'}>
+                                                        <div className="col-lg-2 col-md-4">
                                                             <label className="form-label small text-muted mb-1">Filter Type</label>
                                                             <select id="covHistRoleFilter" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()}>
                                                                 <option value="ALL">All Substitution Activity</option>
                                                                 <option value="COVERED_BY">{isAdmin ? 'Periods Covered By Faculty' : 'Periods Covered By Me'}</option>
                                                                 <option value="COVERED_FOR">{isAdmin ? 'Periods Substituted (Absent)' : 'My Periods Covered By Others'}</option>
+                                                                <option value="CLASS_WISE">Periods Covered by Year / Dept / Section</option>
                                                             </select>
                                                         </div>
-                                                        <div className={isAdmin ? 'col-md-3' : 'col-md-4'}>
-                                                            <label className="form-label small text-muted mb-1">Date (blank = All Dates)</label>
+                                                        <div className="col-lg-2 col-md-4">
+                                                            <label className="form-label small text-muted mb-1" htmlFor="covHistClassFilter">Class / Year / Dept</label>
+                                                            <select id="covHistClassFilter" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()}>
+                                                                <option value="ALL">All Classes</option>
+                                                            </select>
+                                                        </div>
+                                                        <div className="col-lg-2 col-md-4">
+                                                            <label className="form-label small text-muted mb-1" htmlFor="covHistDateFilter">From Date</label>
+                                                            <input type="date" id="covHistDateFilter" className="form-control form-control-sm bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()} />
+                                                        </div>
+                                                        <div className="col-lg-2 col-md-4">
+                                                            <label className="form-label small text-muted mb-1" htmlFor="covHistToDateFilter">To Date</label>
                                                             <div className="input-group input-group-sm">
-                                                                <input type="date" id="covHistDateFilter" className="form-control bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()} />
-                                                                <button type="button" className="btn btn-outline-secondary" onClick={() => { const el = document.getElementById('covHistDateFilter'); if (el) el.value = ''; window.renderCoverageHistory?.(); }}>All</button>
+                                                                <input type="date" id="covHistToDateFilter" className="form-control bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()} />
+                                                                <button type="button" id="covHistClearDateRangeBtn" className="btn btn-outline-secondary" onClick={() => { const fromEl = document.getElementById('covHistDateFilter'); const toEl = document.getElementById('covHistToDateFilter'); if (fromEl) fromEl.value = ''; if (toEl) toEl.value = ''; window.renderCoverageHistory?.(); }}>All</button>
                                                             </div>
                                                         </div>
-                                                        <div className={isAdmin ? 'col-md-3' : 'col-md-4'}>
+                                                        <div className={isAdmin ? 'col-lg-2 col-md-12' : 'col-lg-4 col-md-12'}>
                                                             <label className="form-label small text-muted mb-1">Search</label>
                                                             <input type="text" id="covHistSearchInput" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="Name, section, venue, subject..." onInput={() => window.renderCoverageHistory?.()} />
                                                         </div>
                                                     </div>
 
-                                                    <div className="mb-4">
+                                                    <div id="coverageHistoryFacultySummary" className="mb-4">
                                                         <h6 className="fw-bold text-warning mb-2"><i className="fa-solid fa-chart-simple me-1"></i> Total Periods Covered by Faculty</h6>
                                                         <div className="table-responsive" style={{ maxHeight: '220px', overflowY: 'auto' }}>
                                                             <table id="coverageHistorySummaryTable" className="table table-dark table-striped table-hover table-sm align-middle small mb-0">
@@ -2286,6 +2330,26 @@ export default function DashboardLayout() {
                                                                 </thead>
                                                                 <tbody id="coverageHistorySummaryBody">
                                                                     <tr><td colSpan={isAdmin ? 8 : 7} className="text-center text-muted py-3">Loading summary...</td></tr>
+                                                                </tbody>
+                                                            </table>
+                                                        </div>
+                                                    </div>
+
+                                                    <div id="coverageHistoryClassSummary" className="mb-4 d-none">
+                                                        <h6 className="fw-bold text-warning mb-2"><i className="fa-solid fa-chart-column me-1"></i> Periods Covered by Year / Department / Section</h6>
+                                                        <div className="table-responsive" style={{ maxHeight: '220px', overflowY: 'auto' }}>
+                                                            <table id="coverageHistoryClassSummaryTable" className="table table-dark table-striped table-hover table-sm align-middle small mb-0">
+                                                                <thead className="table-secondary sticky-top">
+                                                                    <tr>
+                                                                        <th>Faculty</th>
+                                                                        <th>Year / Class</th>
+                                                                        <th>Department</th>
+                                                                        <th>Section</th>
+                                                                        <th className="text-center">Periods Covered</th>
+                                                                    </tr>
+                                                                </thead>
+                                                                <tbody id="coverageHistoryClassSummaryBody">
+                                                                    <tr><td colSpan="5" className="text-center text-muted py-3">Select the class-wise coverage filter to view the breakdown.</td></tr>
                                                                 </tbody>
                                                             </table>
                                                         </div>
@@ -2324,6 +2388,141 @@ export default function DashboardLayout() {
                                         </div>
                                     </div>
                                 )}
+
+                                {/* Academic Calendar Modal (Admin uploads/updates PDF or Image; Faculty & Students view) */}
+                                <div className="modal fade" id="academicCalendarModal" tabIndex="-1">
+                                    <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+                                        <div className="modal-content bg-dark text-white border-secondary">
+                                            <div className="modal-header border-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                <div>
+                                                    <h5 className="modal-title text-info fw-bold mb-0">
+                                                        <i className="fa-solid fa-calendar-days me-2 text-warning"></i>
+                                                        Academic Calendar
+                                                    </h5>
+                                                    <small className="text-muted">
+                                                        {isAdmin
+                                                            ? 'Upload or update the semester Academic Calendar (PDF or Image) & holidays. Period coverage history counts use active semester working days only.'
+                                                            : 'Official Semester Academic Calendar uploaded by Admin (Holidays & Working Days schedule).'}
+                                                    </small>
+                                                </div>
+                                                <div className="d-flex align-items-center gap-2">
+                                                    <a id="academicCalendarDownloadLink" href="#download-calendar" target="_blank" rel="noreferrer" className="btn btn-sm btn-outline-info d-none">
+                                                        <i className="fa-solid fa-download me-1"></i> Open / Download File
+                                                    </a>
+                                                    <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                                                </div>
+                                            </div>
+                                            <div className="modal-body">
+                                                {isAdmin && (
+                                                    <div id="adminAcademicCalendarUploadPanel" className="card bg-black bg-opacity-50 border-info mb-3">
+                                                        <div className="card-header border-info py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                                            <span className="fw-bold text-info small">
+                                                                <i className="fa-solid fa-file-arrow-up me-2"></i>Upload / Update Semester Academic Calendar (Admin Only)
+                                                            </span>
+                                                            <span className="badge bg-warning text-dark">Sem-to-Sem Update Syncs Coverage History</span>
+                                                        </div>
+                                                        <div className="card-body">
+                                                            <form id="academicCalendarUploadForm" onSubmit={(e) => window.handleAcademicCalendarUpload?.(e)}>
+                                                                <div className="row g-2 mb-2">
+                                                                    <div className="col-md-4">
+                                                                        <label className="form-label small text-muted mb-1">Calendar Title</label>
+                                                                        <input id="acadCalTitleInput" type="text" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. 2026-2027 EVEN Semester" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">Academic Year</label>
+                                                                        <input id="acadCalYearInput" type="text" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="2026-2027" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">Semester</label>
+                                                                        <select id="acadCalSemSelect" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="EVEN">
+                                                                            <option value="ODD">ODD</option>
+                                                                            <option value="EVEN">EVEN</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">Start Date</label>
+                                                                        <input id="acadCalStartDateInput" type="date" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">End Date</label>
+                                                                        <input id="acadCalEndDateInput" type="date" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                </div>
+                                                                <div className="row g-2 mb-2 align-items-end">
+                                                                    <div className="col-md-5">
+                                                                        <label className="form-label small text-warning mb-1">Calendar File (PDF or Image: .pdf, .png, .jpg, .webp)</label>
+                                                                        <input id="acadCalFileInput" type="file" accept=".pdf,image/*" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                    <div className="col-md-5">
+                                                                        <div id="acadCalDefaultRuleBanner" className="p-2 rounded border border-info bg-dark text-white small d-flex align-items-center gap-2">
+                                                                            <i className="fa-solid fa-calendar-check text-info"></i>
+                                                                            <div>
+                                                                                <strong className="text-info">Default Plan:</strong> According to Academic Calendar{' '}
+                                                                                <span className="text-muted">(Sundays, 1st &amp; 3rd Saturdays &amp; Festival Holidays auto-excluded)</span>
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+                                                                    <div className="col-md-2 text-end">
+                                                                        <button type="submit" id="acadCalUploadSubmitBtn" className="btn btn-sm btn-info fw-bold w-100 text-dark">
+                                                                            <i className="fa-solid fa-cloud-arrow-up me-1"></i> Upload &amp; Activate
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                                <div id="academicCalendarUploadStatus" className="alert alert-danger py-2 mt-2 mb-0 small d-none" role="alert" aria-live="polite"></div>
+                                                            </form>
+
+                                                            <div className="mt-3 pt-2 border-top border-secondary">
+                                                                <div className="small fw-semibold text-warning mb-2">
+                                                                    <i className="fa-solid fa-umbrella-beach me-1"></i> Festival / Pooja Holidays &amp; Working Saturday Overrides (Excluded/Included in Coverage History)
+                                                                </div>
+                                                                <div className="row g-2 align-items-end mb-2">
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">From Date</label>
+                                                                        <input id="acadCalHolidayFromInput" type="date" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">To Date</label>
+                                                                        <input id="acadCalHolidayToInput" type="date" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                    <div className="col-md-4">
+                                                                        <label className="form-label small text-muted mb-1">Holiday / Event Name</label>
+                                                                        <input id="acadCalHolidayLabelInput" type="text" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Pooja Holiday / Pongal / Republic Day" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">Day Type</label>
+                                                                        <select id="acadCalHolidayTypeSelect" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="HOLIDAY">
+                                                                            <option value="HOLIDAY">Holiday (Exclude)</option>
+                                                                            <option value="WORKING">Compensated Working Day (Include)</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <button type="button" id="acadCalAddHolidayBtn" className="btn btn-sm btn-outline-warning w-100 fw-semibold" onClick={() => window.addAcademicCalendarHolidayEntry?.()}>
+                                                                            <i className="fa-solid fa-plus me-1"></i> Add Entry
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                                <div id="acadCalPendingHolidaysList" className="small"></div>
+                                                                <div id="acadCalUpdateExistingRow" className="mt-2 text-end d-none">
+                                                                    <button type="button" id="acadCalSaveChangesBtn" className="btn btn-sm btn-success fw-semibold" onClick={() => window.saveActiveAcademicCalendarChanges?.()}>
+                                                                        <i className="fa-solid fa-floppy-disk me-1"></i> Save Rules &amp; Holidays to Active Calendar
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                <div id="academicCalendarMetaSummary" className="mb-3"></div>
+                                                <div id="academicCalendarViewerContainer" className="mb-3"></div>
+                                                <div id="academicCalendarHolidaysSection" className="mb-3"></div>
+                                                {isAdmin && <div id="academicCalendarHistorySection"></div>}
+                                            </div>
+                                            <div className="modal-footer border-secondary">
+                                                <button type="button" className="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
 
                                 {isAdmin && (
                                     <div className="modal fade" id="adminLeaveApprovalModal" tabIndex="-1">
@@ -2390,6 +2589,140 @@ export default function DashboardLayout() {
                                         </div>
                                     </div>
                                 )}
+
+                                {/* Academic Calendar Modal (Admin uploads/updates PDF or Image; Faculty & Students view) */}
+                                <div className="modal fade" id="academicCalendarModal" tabIndex="-1">
+                                    <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+                                        <div className="modal-content bg-dark text-white border-secondary">
+                                            <div className="modal-header border-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                <div>
+                                                    <h5 className="modal-title text-info fw-bold mb-0">
+                                                        <i className="fa-solid fa-calendar-days me-2 text-warning"></i>
+                                                        Academic Calendar
+                                                    </h5>
+                                                    <small className="text-muted">
+                                                        {isAdmin
+                                                            ? 'Upload or update the semester Academic Calendar (PDF or Image) & holidays. Period coverage history counts use active semester working days only.'
+                                                            : 'Official Semester Academic Calendar uploaded by Admin (Holidays & Working Days schedule).'}
+                                                    </small>
+                                                </div>
+                                                <div className="d-flex align-items-center gap-2">
+                                                    <a id="academicCalendarDownloadLink" href="#download-calendar" target="_blank" rel="noreferrer" className="btn btn-sm btn-outline-info d-none">
+                                                        <i className="fa-solid fa-download me-1"></i> Open / Download File
+                                                    </a>
+                                                    <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                                                </div>
+                                            </div>
+                                            <div className="modal-body">
+                                                {isAdmin && (
+                                                    <div id="adminAcademicCalendarUploadPanel" className="card bg-black bg-opacity-50 border-info mb-3">
+                                                        <div className="card-header border-info py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                                            <span className="fw-bold text-info small">
+                                                                <i className="fa-solid fa-file-arrow-up me-2"></i>Upload / Update Semester Academic Calendar (Admin Only)
+                                                            </span>
+                                                            <span className="badge bg-warning text-dark">Sem-to-Sem Update Syncs Coverage History</span>
+                                                        </div>
+                                                        <div className="card-body">
+                                                            <form id="academicCalendarUploadForm" onSubmit={(e) => window.handleAcademicCalendarUpload?.(e)}>
+                                                                <div className="row g-2 mb-2">
+                                                                    <div className="col-md-4">
+                                                                        <label className="form-label small text-muted mb-1">Calendar Title</label>
+                                                                        <input id="acadCalTitleInput" type="text" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. 2026-2027 EVEN Semester" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">Academic Year</label>
+                                                                        <input id="acadCalYearInput" type="text" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="2026-2027" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">Semester</label>
+                                                                        <select id="acadCalSemSelect" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="EVEN">
+                                                                            <option value="ODD">ODD</option>
+                                                                            <option value="EVEN">EVEN</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">Start Date</label>
+                                                                        <input id="acadCalStartDateInput" type="date" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">End Date</label>
+                                                                        <input id="acadCalEndDateInput" type="date" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                </div>
+                                                                <div className="row g-2 mb-2 align-items-end">
+                                                                    <div className="col-md-5">
+                                                                        <label className="form-label small text-warning mb-1">Calendar File (PDF or Image: .pdf, .png, .jpg, .webp)</label>
+                                                                        <input id="acadCalFileInput" type="file" accept=".pdf,image/*" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                    <div className="col-md-5">
+                                                                        <div id="acadCalDefaultRuleBanner" className="p-2 rounded border border-info bg-dark text-white small d-flex align-items-center gap-2">
+                                                                            <i className="fa-solid fa-calendar-check text-info"></i>
+                                                                            <div>
+                                                                                <strong className="text-info">Default Plan:</strong> According to Academic Calendar{' '}
+                                                                                <span className="text-muted">(Sundays, 1st &amp; 3rd Saturdays &amp; Festival Holidays auto-excluded)</span>
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+                                                                    <div className="col-md-2 text-end">
+                                                                        <button type="submit" id="acadCalUploadSubmitBtn" className="btn btn-sm btn-info fw-bold w-100 text-dark">
+                                                                            <i className="fa-solid fa-cloud-arrow-up me-1"></i> Upload &amp; Activate
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            </form>
+
+                                                            <div className="mt-3 pt-2 border-top border-secondary">
+                                                                <div className="small fw-semibold text-warning mb-2">
+                                                                    <i className="fa-solid fa-umbrella-beach me-1"></i> Festival / Pooja Holidays &amp; Working Saturday Overrides (Excluded/Included in Coverage History)
+                                                                </div>
+                                                                <div className="row g-2 align-items-end mb-2">
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">From Date</label>
+                                                                        <input id="acadCalHolidayFromInput" type="date" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">To Date</label>
+                                                                        <input id="acadCalHolidayToInput" type="date" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                    <div className="col-md-4">
+                                                                        <label className="form-label small text-muted mb-1">Holiday / Event Name</label>
+                                                                        <input id="acadCalHolidayLabelInput" type="text" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Pooja Holiday / Pongal / Republic Day" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">Day Type</label>
+                                                                        <select id="acadCalHolidayTypeSelect" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="HOLIDAY">
+                                                                            <option value="HOLIDAY">Holiday (Exclude)</option>
+                                                                            <option value="WORKING">Compensated Working Day (Include)</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <button type="button" id="acadCalAddHolidayBtn" className="btn btn-sm btn-outline-warning w-100 fw-semibold" onClick={() => window.addAcademicCalendarHolidayEntry?.()}>
+                                                                            <i className="fa-solid fa-plus me-1"></i> Add Entry
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                                <div id="acadCalPendingHolidaysList" className="small"></div>
+                                                                <div id="acadCalUpdateExistingRow" className="mt-2 text-end d-none">
+                                                                    <button type="button" id="acadCalSaveChangesBtn" className="btn btn-sm btn-success fw-semibold" onClick={() => window.saveActiveAcademicCalendarChanges?.()}>
+                                                                        <i className="fa-solid fa-floppy-disk me-1"></i> Save Rules &amp; Holidays to Active Calendar
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                <div id="academicCalendarMetaSummary" className="mb-3"></div>
+                                                <div id="academicCalendarViewerContainer" className="mb-3"></div>
+                                                <div id="academicCalendarHolidaysSection" className="mb-3"></div>
+                                                {isAdmin && <div id="academicCalendarHistorySection"></div>}
+                                            </div>
+                                            <div className="modal-footer border-secondary">
+                                                <button type="button" className="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
 
                                 <div className="modal fade" id="adminAbsentNotifModal" tabIndex="-1">
                                     <div className="modal-dialog modal-dialog-centered">

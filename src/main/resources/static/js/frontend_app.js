@@ -17183,7 +17183,7 @@ async function initSubstitutionModal() {
         }) || null;
     }
 
-    function _getTimetableSlotMeta(sub, absentTeacher, coverageList, teacherEntries, allEntries) {
+    function _getTimetableSlotMeta(sub, absentTeacher, coverageList, teacherEntries, allEntries, sections = []) {
         const pIdx = Number.isInteger(Number(sub.pIdx)) ? Number(sub.pIdx) : Number(sub.periodIndex);
         const slotNumber = Number.isInteger(pIdx) ? pIdx + 1 : null;
         const secNorm = typeof normalizeSectionCompare === 'function'
@@ -17191,53 +17191,74 @@ async function initSubstitutionModal() {
             : String(sub.sectionName || sub.section || '').trim().toUpperCase();
         const dayStr = String(sub.day || _formatWeekday(sub.date) || '').trim().toLowerCase();
 
-        let venue = String(sub.venueName || sub.venue || '').trim();
-        let periodSubject = String(sub.subjectName || sub.subject || '').trim();
-
-        // Prefer saved period snapshots; older records fall back to coverage requests and timetables.
-        const cov = (Array.isArray(coverageList) ? coverageList : []).find(c =>
-            c.date === sub.date &&
-            Number(c.periodIndex) === pIdx &&
-            (typeof normalizeSectionCompare === 'function'
-                ? normalizeSectionCompare(c.sectionName || c.section) === secNorm
-                : true)
-        );
-        if (cov) {
-            if (!venue) venue = String(cov.venueName || cov.venue || '').trim();
-            if (!periodSubject) periodSubject = String(cov.subjectName || cov.subject || '').trim();
-        }
-
-        // 2. Check teacher/global timetable entries
         const combinedEntries = [
             ...(Array.isArray(teacherEntries) ? teacherEntries : []),
             ...(Array.isArray(allEntries) ? allEntries : [])
         ];
-        if (slotNumber && combinedEntries.length > 0) {
-            const match = combinedEntries.find(e => {
-                const eSlot = Number(e.slotNumber);
-                const eSec = typeof normalizeSectionCompare === 'function'
-                    ? normalizeSectionCompare(e.sectionName || e.section)
-                    : String(e.sectionName || e.section || '').trim().toUpperCase();
-                const eDay = String(e.day || '').trim().toLowerCase();
-                const matchesTeacher = absentTeacher?.id && e.teacherId
-                    ? String(absentTeacher.id) === String(e.teacherId)
+        const matchesSectionSlot = entry => {
+            if (!entry || !slotNumber) return false;
+            const entrySlot = Number(entry.slotNumber);
+            const entrySection = typeof normalizeSectionCompare === 'function'
+                ? normalizeSectionCompare(entry.sectionName || entry.section)
+                : String(entry.sectionName || entry.section || '').trim().toUpperCase();
+            const entryDay = String(entry.day || '').trim().toLowerCase();
+            return entrySlot === slotNumber && entrySection === secNorm && (!dayStr || entryDay === dayStr);
+        };
+        const sectionRecord = (Array.isArray(sections) ? sections : []).find(section => {
+            const candidate = typeof normalizeSectionCompare === 'function'
+                ? normalizeSectionCompare(section.sectionName || section.name)
+                : String(section.sectionName || section.name || '').trim().toUpperCase();
+            return candidate === secNorm;
+        });
+        const sectionSemester = Number(sectionRecord?.semester);
+        const sectionScheduleEntries = (Array.isArray(allEntries) ? allEntries : []).filter(matchesSectionSlot);
+        const classTimetableEntry = sectionScheduleEntries.find(entry =>
+            !Number.isInteger(sectionSemester) || entry.semester == null || Number(entry.semester) === sectionSemester
+        ) || sectionScheduleEntries[0];
+
+        let venue = '';
+        let periodSubject = '';
+        if (classTimetableEntry) {
+            venue = String(classTimetableEntry.roomNumber || classTimetableEntry.labName || classTimetableEntry.assignedVenue || '').trim();
+            periodSubject = String(classTimetableEntry.subjectName || classTimetableEntry.subjectCode || '').trim();
+        }
+
+        // Use the class timetable first; saved snapshots and coverage requests are fallback for older/unavailable entries.
+        if (!venue || !periodSubject) {
+            const savedVenue = String(sub.venueName || sub.venue || '').trim();
+            const savedSubject = String(sub.subjectName || sub.subject || '').trim();
+            if (!venue) venue = savedVenue;
+            if (!periodSubject) periodSubject = savedSubject;
+        }
+        if (!venue || !periodSubject) {
+            const cov = (Array.isArray(coverageList) ? coverageList : []).find(c =>
+                c.date === sub.date &&
+                Number(c.periodIndex) === pIdx &&
+                (typeof normalizeSectionCompare === 'function'
+                    ? normalizeSectionCompare(c.sectionName || c.section) === secNorm
+                    : true)
+            );
+            if (cov) {
+                if (!venue) venue = String(cov.venueName || cov.venue || '').trim();
+                if (!periodSubject) periodSubject = String(cov.subjectName || cov.subject || '').trim();
+            }
+        }
+
+        if ((!venue || !periodSubject) && slotNumber && combinedEntries.length > 0) {
+            const match = combinedEntries.find(entry => {
+                if (!matchesSectionSlot(entry)) return false;
+                const matchesTeacher = absentTeacher?.id && entry.teacherId
+                    ? String(absentTeacher.id) === String(entry.teacherId)
                     : true;
-                return eSlot === slotNumber && eSec === secNorm && (!dayStr || eDay === dayStr) && matchesTeacher;
-            }) || combinedEntries.find(e => {
-                const eSlot = Number(e.slotNumber);
-                const eSec = typeof normalizeSectionCompare === 'function'
-                    ? normalizeSectionCompare(e.sectionName || e.section)
-                    : String(e.sectionName || e.section || '').trim().toUpperCase();
-                const eDay = String(e.day || '').trim().toLowerCase();
-                return eSlot === slotNumber && eSec === secNorm && (!dayStr || eDay === dayStr);
-            });
+                return matchesTeacher;
+            }) || combinedEntries.find(matchesSectionSlot);
             if (match) {
-                if (!venue) venue = String(match.roomNumber || match.labName || '').trim();
+                if (!venue) venue = String(match.roomNumber || match.labName || match.assignedVenue || '').trim();
                 if (!periodSubject) periodSubject = String(match.subjectName || match.subjectCode || '').trim();
             }
         }
 
-        // 3. Fallback to in-memory timetableData
+        // Fall back to the local timetable cache only when backend records do not have the class period.
         if ((!venue || !periodSubject) && typeof timetableData !== 'undefined' && Number.isInteger(pIdx)) {
             const rawSec = sub.sectionName || sub.section || '';
             const dayName = sub.day || _formatWeekday(sub.date);
@@ -17251,15 +17272,8 @@ async function initSubstitutionModal() {
             }
         }
 
-        // Fetch Subject Handling directly from the Teacher profile by Faculty ID / record
         const facultySubjectHandling = String(absentTeacher?.subjectHandling || '').trim();
-        let subjectDisplay = '-';
-        if (periodSubject && facultySubjectHandling && periodSubject.toLowerCase() !== facultySubjectHandling.toLowerCase()) {
-            subjectDisplay = `${periodSubject} (${facultySubjectHandling})`;
-        } else {
-            subjectDisplay = facultySubjectHandling || periodSubject || '-';
-        }
-
+        const subjectDisplay = periodSubject || facultySubjectHandling || '-';
         const timing = (Number.isInteger(pIdx) && FACULTY_SUB_PERIOD_TIMINGS[pIdx])
             ? FACULTY_SUB_PERIOD_TIMINGS[pIdx]
             : '-';
@@ -17267,7 +17281,9 @@ async function initSubstitutionModal() {
         return {
             timing,
             venue: venue || '-',
-            subjectDisplay
+            subjectDisplay,
+            scheduledTeacherId: classTimetableEntry?.teacherId ?? null,
+            scheduledTeacherName: String(classTimetableEntry?.teacherName || '').trim()
         };
     }
 
@@ -17681,15 +17697,16 @@ async function initSubstitutionModal() {
         return hasOwnLeave || hasOwnAbsentSubstitution;
     }
 
-    async function _loadLeaveSubFormData(focusDate) {
-        const [meRes, teachersRes, subsRes, covRes, leavesRes, allTtRes, sectionsRes] = await Promise.allSettled([
+    async function _loadLeaveSubFormData(focusDate, includeHistorySectionTimetables = false) {
+        const [meRes, teachersRes, subsRes, covRes, leavesRes, allTtRes, sectionsRes, calRes] = await Promise.allSettled([
             apiFetch('/api/teachers/me'),
             apiFetch('/api/teachers'),
             apiFetch('/api/operations/substitutions'),
             apiFetch('/api/operations/coverage'),
             apiFetch('/api/faculty-leaves'),
             apiFetch('/api/timetable'),
-            apiFetch('/api/sections')
+            apiFetch('/api/sections'),
+            apiFetch('/api/academic-calendar/active')
         ]);
 
         const myTeacher = (meRes.status === 'fulfilled' && meRes.value?.ok) ? await meRes.value.json().catch(() => null) : null;
@@ -17697,8 +17714,10 @@ async function initSubstitutionModal() {
         const substitutionsList = (subsRes.status === 'fulfilled' && subsRes.value?.ok) ? await subsRes.value.json().catch(() => []) : [];
         const coverageList = (covRes.status === 'fulfilled' && covRes.value?.ok) ? await covRes.value.json().catch(() => []) : [];
         const leavesList = (leavesRes.status === 'fulfilled' && leavesRes.value?.ok) ? await leavesRes.value.json().catch(() => []) : [];
-        const allEntries = (allTtRes.status === 'fulfilled' && allTtRes.value?.ok) ? await allTtRes.value.json().catch(() => []) : [];
+        let allEntries = (allTtRes.status === 'fulfilled' && allTtRes.value?.ok) ? await allTtRes.value.json().catch(() => []) : [];
         const sections = (sectionsRes.status === 'fulfilled' && sectionsRes.value?.ok) ? await sectionsRes.value.json().catch(() => []) : [];
+        const calRaw = (calRes.status === 'fulfilled' && calRes.value?.ok) ? await calRes.value.json().catch(() => null) : null;
+        const activeAcademicCalendar = (calRaw && calRaw.id != null && calRaw.active !== false) ? calRaw : null;
 
         let teacherEntries = [];
         const resolvedMe = myTeacher || _findTeacherForForm(resolveLoggedInFacultyRecord(), teachers);
@@ -17712,6 +17731,41 @@ async function initSubstitutionModal() {
             } catch (_) { }
         }
 
+        if (includeHistorySectionTimetables && currentUserRole === 'FACULTY' && Array.isArray(sections)) {
+            const historySectionNames = new Set([
+                ...(Array.isArray(substitutionsList) ? substitutionsList : [])
+                    .filter(sub => String(sub?.approvalStatus || 'APPROVED').trim().toUpperCase() === 'APPROVED')
+                    .map(sub => sub.sectionName || sub.section),
+                ...(Array.isArray(coverageList) ? coverageList : [])
+                    .filter(cov => String(cov?.status || '').trim().toUpperCase() === 'ACCEPTED')
+                    .map(cov => cov.sectionName || cov.section)
+            ].filter(Boolean).map(normalizeSectionCompare));
+            const historySections = sections.filter(section =>
+                historySectionNames.has(normalizeSectionCompare(section.sectionName || section.name))
+            );
+            const sectionResults = await Promise.allSettled(historySections.map(async section => {
+                const sectionId = section.id || section.sectionId;
+                if (!sectionId) return [];
+                const semesterQuery = section.semester != null
+                    ? `?semester=${encodeURIComponent(section.semester)}`
+                    : '';
+                const response = await apiFetch(`/api/timetable/section/${encodeURIComponent(sectionId)}${semesterQuery}`);
+                if (!response?.ok) throw new Error(`Section timetable request failed for ${section.sectionName || section.name}.`);
+                const entries = await response.json();
+                if (!Array.isArray(entries)) throw new Error(`Section timetable response was invalid for ${section.sectionName || section.name}.`);
+                return entries;
+            }));
+            const sectionEntries = [];
+            sectionResults.forEach((result, index) => {
+                if (result.status === 'fulfilled') {
+                    sectionEntries.push(...result.value);
+                } else {
+                    console.warn(`Could not load section timetable for ${historySections[index].sectionName || historySections[index].name}:`, result.reason);
+                }
+            });
+            allEntries = [...sectionEntries, ...(Array.isArray(allEntries) ? allEntries : [])];
+        }
+
         return {
             myTeacher: resolvedMe,
             teachers: Array.isArray(teachers) ? teachers : [],
@@ -17720,7 +17774,8 @@ async function initSubstitutionModal() {
             sections: Array.isArray(sections) ? sections : [],
             leavesList: Array.isArray(leavesList) ? leavesList : [],
             teacherEntries,
-            allEntries: Array.isArray(allEntries) ? allEntries : []
+            allEntries: Array.isArray(allEntries) ? allEntries : [],
+            activeAcademicCalendar
         };
     }
 
@@ -18113,6 +18168,56 @@ async function initSubstitutionModal() {
         };
     }
 
+    function _evaluateDateAgainstAcademicCalendar(dateStr, calendar) {
+        if (!calendar || !dateStr) return { workingDay: true, reason: 'Working Day' };
+        const dStr = String(dateStr).trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return { workingDay: true, reason: 'Working Day' };
+
+        if (calendar.startDate && dStr < String(calendar.startDate)) {
+            return { workingDay: false, reason: `Before Semester Start (${calendar.startDate})` };
+        }
+        if (calendar.endDate && dStr > String(calendar.endDate)) {
+            return { workingDay: false, reason: `After Semester End (${calendar.endDate})` };
+        }
+
+        const holidays = Array.isArray(calendar.holidays) ? calendar.holidays : [];
+        const matchesEntry = (entry) => {
+            const s = String(entry?.date || '').trim();
+            if (!s) return false;
+            const e = String(entry?.endDate || s).trim() || s;
+            return dStr >= s && dStr <= (e >= s ? e : s);
+        };
+
+        const workingOverride = holidays.find(h => String(h?.type || '').toUpperCase() === 'WORKING' && matchesEntry(h));
+        if (workingOverride) {
+            return { workingDay: true, reason: workingOverride.label || 'Compensated Working Day' };
+        }
+        const holidayMatch = holidays.find(h => String(h?.type || 'HOLIDAY').toUpperCase() !== 'WORKING' && matchesEntry(h));
+        if (holidayMatch) {
+            return { workingDay: false, reason: holidayMatch.label || 'Declared Holiday' };
+        }
+
+        const [yr, mo, dy] = dStr.split('-').map(Number);
+        const dt = new Date(yr, mo - 1, dy);
+        const dow = dt.getDay();
+        if (calendar.sundayHoliday !== false && dow === 0) {
+            return { workingDay: false, reason: 'Sunday Holiday' };
+        }
+        if (dow === 6) {
+            if (calendar.allSaturdaysHoliday === true) {
+                return { workingDay: false, reason: 'Saturday Holiday' };
+            }
+            if (calendar.firstThirdSatHoliday !== false) {
+                const weekOfMonth = Math.floor((dy - 1) / 7) + 1;
+                if (weekOfMonth === 1 || weekOfMonth === 3) {
+                    return { workingDay: false, reason: `${weekOfMonth === 1 ? '1st' : '3rd'} Saturday Holiday` };
+                }
+            }
+        }
+        return { workingDay: true, reason: 'Working Day' };
+    }
+    window._evaluateDateAgainstAcademicCalendar = _evaluateDateAgainstAcademicCalendar;
+
     function _computeFacultyCoverageHistoryModel(params) {
         const {
             role,
@@ -18123,9 +18228,15 @@ async function initSubstitutionModal() {
             sections,
             teacherEntries,
             allEntries,
+            activeAcademicCalendar = null,
+            showExcludedHolidays = false,
             selectedFacultyKey = 'ALL',
+            selectedSectionName = 'ALL',
             roleFilter = 'ALL',
             dateFilter = '',
+            dateFromFilter = '',
+            dateToFilter = '',
+            useAssignedTimetable = true,
             searchQuery = ''
         } = params;
 
@@ -18177,7 +18288,26 @@ async function initSubstitutionModal() {
             const pIdx = Number.isInteger(Number(sub.pIdx)) ? Number(sub.pIdx) : Number(sub.periodIndex);
             const absentTeacher = _findTeacherForForm(sub.originalFaculty, teacherList);
             const subTeacher = _findTeacherForForm(sub.substituteFaculty, teacherList);
-            const meta = _getTimetableSlotMeta(sub, absentTeacher, coverageList, teacherEntries, allEntries);
+            const meta = _getTimetableSlotMeta(sub, absentTeacher, coverageList, teacherEntries, allEntries, sections);
+            const hasScheduledTeacher = meta.scheduledTeacherId != null || Boolean(meta.scheduledTeacherName);
+            const scheduledTeacherMatches = (teacher, fallbackName) => {
+                if (meta.scheduledTeacherId != null && teacher?.id != null) {
+                    return String(meta.scheduledTeacherId) === String(teacher.id);
+                }
+                return Boolean(meta.scheduledTeacherName && _doesRecordMatchTeacher(
+                    meta.scheduledTeacherName,
+                    teacher,
+                    fallbackName
+                ));
+            };
+            const isAssignedTtPeriod = hasScheduledTeacher && (
+                scheduledTeacherMatches(absentTeacher, sub.originalFaculty) ||
+                scheduledTeacherMatches(subTeacher, sub.substituteFaculty)
+            );
+            const assignedTtNote = !hasScheduledTeacher
+                ? 'No assigned timetable period found'
+                : `Assigned to ${meta.scheduledTeacherName || 'another faculty'}`;
+
             const sec = sub.sectionName || sub.section || '-';
             const sectionContext = _resolveCoverageHistorySectionContext(sec, sections);
             const weekday = sub.day || _formatWeekday(sub.date);
@@ -18185,6 +18315,7 @@ async function initSubstitutionModal() {
             const subName = subTeacher ? _getFacultyDisplayName(subTeacher) : (sub.substituteFaculty || '-');
             const coveredByMe = !isAdmin && Boolean(myTeacher && _doesRecordMatchTeacher(subName, myTeacher));
             const coveredForMe = !isAdmin && Boolean(myTeacher && _doesRecordMatchTeacher(absentName, myTeacher));
+            const calEval = _evaluateDateAgainstAcademicCalendar(sub.date, activeAcademicCalendar);
 
             return {
                 id: sub.id || `${sub.date}_${sec}_${pIdx}`,
@@ -18209,6 +18340,11 @@ async function initSubstitutionModal() {
                 subId: subTeacher?.employeeId || '',
                 subDesignation: subTeacher?.designation || '',
                 subDept: subTeacher?.department?.code || subTeacher?.department?.name || '',
+                isAssignedTtPeriod,
+                assignedTtNote,
+                isCalendarCounted: Boolean(calEval.workingDay),
+                calendarNote: calEval.reason || 'Working Day',
+                isHistoryCounted: Boolean(calEval.workingDay) && (!useAssignedTimetable || isAssignedTtPeriod),
                 coverageRole: isAdmin
                     ? 'Substitution Activity'
                     : (coveredByMe && coveredForMe
@@ -18217,7 +18353,7 @@ async function initSubstitutionModal() {
                 reason: sub.reason || 'Substitution Arranged',
                 assignedAt: sub.assignedAt || ''
             };
-        }).sort((a, b) => {
+        }).filter(Boolean).sort((a, b) => {
             const dCmp = String(b.date).localeCompare(String(a.date));
             if (dCmp !== 0) return dCmp;
             return (b.pIdx || 0) - (a.pIdx || 0);
@@ -18231,12 +18367,63 @@ async function initSubstitutionModal() {
                 _doesRecordMatchTeacher(r.absentName, myTeacher, resolveLoggedInFacultyRecord()?.name)
             );
 
-        // Apply Date filter to counts/details if specified
-        const dateScopedRows = dateFilter
-            ? baseScopedRows.filter(r => r.date === dateFilter)
+        const fromDate = dateFromFilter || dateFilter;
+        const dateScopedRows = fromDate || dateToFilter
+            ? baseScopedRows.filter(r => {
+                const rowDate = String(r.date || '');
+                return (!fromDate || rowDate >= fromDate) && (!dateToFilter || rowDate <= dateToFilter);
+            })
             : baseScopedRows;
 
-        // Build per-faculty summary
+        const classScopedRows = selectedSectionName && selectedSectionName !== 'ALL'
+            ? dateScopedRows.filter(r => normSecSafe(r.section) === normSecSafe(selectedSectionName))
+            : dateScopedRows;
+        const countedRows = classScopedRows.filter(r => r.isHistoryCounted);
+        const excludedCount = classScopedRows.length - countedRows.length;
+        const classSummaryMap = new Map();
+        countedRows
+            .filter(r => isAdmin
+                ? (!selectedFacultyKey || selectedFacultyKey === 'ALL' || r.subKey === selectedFacultyKey)
+                : Boolean(myTeacher && _doesRecordMatchTeacher(r.subName, myTeacher, resolveLoggedInFacultyRecord()?.name)))
+            .filter(r => !queryLower || [
+                r.date,
+                r.periodLabel,
+                r.section,
+                r.className,
+                r.department,
+                r.sectionIdentifier,
+                r.venue,
+                r.subject,
+                r.absentName,
+                r.subName,
+                r.reason
+            ].some(value => String(value || '').toLowerCase().includes(queryLower)))
+            .forEach(r => {
+                const groupKey = [r.subKey, r.className, r.department, r.sectionIdentifier, r.section]
+                    .map(value => String(value || '').trim().toLowerCase())
+                    .join('|');
+                if (!classSummaryMap.has(groupKey)) {
+                    classSummaryMap.set(groupKey, {
+                        facultyKey: r.subKey,
+                        facultyName: r.subName,
+                        className: r.className,
+                        department: r.department,
+                        sectionIdentifier: r.sectionIdentifier,
+                        section: r.section,
+                        periodsCovered: 0
+                    });
+                }
+                classSummaryMap.get(groupKey).periodsCovered++;
+            });
+        const classSummaryRows = Array.from(classSummaryMap.values())
+            .sort((a, b) =>
+                a.className.localeCompare(b.className) ||
+                a.department.localeCompare(b.department) ||
+                a.sectionIdentifier.localeCompare(b.sectionIdentifier) ||
+                a.facultyName.localeCompare(b.facultyName)
+            );
+
+        // Build per-faculty summary ONLY from active Academic Calendar working-day rows
         const summaryMap = new Map();
         const ensureSummaryEntry = (key, teacherObj, fallbackName) => {
             if (!key) return null;
@@ -18258,7 +18445,7 @@ async function initSubstitutionModal() {
 
         if (isAdmin) {
             teacherList.forEach(t => ensureSummaryEntry(_teacherKey(t), t, _getFacultyDisplayName(t)));
-            dateScopedRows.forEach(r => {
+            countedRows.forEach(r => {
                 const subEntry = ensureSummaryEntry(r.subKey, r.subTeacher, r.subName);
                 if (subEntry) { subEntry.coveredByCount++; subEntry.totalCount++; }
                 const absEntry = ensureSummaryEntry(r.absentKey, r.absentTeacher, r.absentName);
@@ -18270,11 +18457,11 @@ async function initSubstitutionModal() {
         } else if (myTeacher) {
             const myKey = _teacherKey(myTeacher);
             const myEntry = ensureSummaryEntry(myKey, myTeacher, _getFacultyDisplayName(myTeacher));
-            dateScopedRows.forEach(r => {
+            countedRows.forEach(r => {
                 if (_doesRecordMatchTeacher(r.subName, myTeacher)) myEntry.coveredByCount++;
                 if (_doesRecordMatchTeacher(r.absentName, myTeacher)) myEntry.coveredForCount++;
             });
-            myEntry.totalCount = dateScopedRows.length;
+            myEntry.totalCount = countedRows.length;
         }
 
         let summaryRows = Array.from(summaryMap.values());
@@ -18287,7 +18474,7 @@ async function initSubstitutionModal() {
                 s.employeeId.toLowerCase().includes(queryLower) ||
                 s.designation.toLowerCase().includes(queryLower) ||
                 s.dept.toLowerCase().includes(queryLower) ||
-                dateScopedRows.some(r =>
+                countedRows.some(r =>
                     (r.subKey === s.key || r.absentKey === s.key) && (
                         r.section.toLowerCase().includes(queryLower) ||
                         r.className.toLowerCase().includes(queryLower) ||
@@ -18302,15 +18489,19 @@ async function initSubstitutionModal() {
         summaryRows.sort((a, b) => (b.coveredByCount - a.coveredByCount) || (b.totalCount - a.totalCount) || a.name.localeCompare(b.name));
 
         // Filter detail rows by selected faculty (Admin), roleFilter, and searchQuery
-        let detailRows = dateScopedRows;
-        if (isAdmin && selectedFacultyKey && selectedFacultyKey !== 'ALL') {
+        let detailRows = showExcludedHolidays ? classScopedRows : countedRows;
+        if (isAdmin && roleFilter === 'CLASS_WISE') {
+            detailRows = detailRows.filter(r =>
+                (!selectedFacultyKey || selectedFacultyKey === 'ALL' || r.subKey === selectedFacultyKey)
+            );
+        } else if (isAdmin && selectedFacultyKey && selectedFacultyKey !== 'ALL') {
             detailRows = detailRows.filter(r => {
                 if (roleFilter === 'COVERED_BY') return r.subKey === selectedFacultyKey;
                 if (roleFilter === 'COVERED_FOR') return r.absentKey === selectedFacultyKey;
                 return r.subKey === selectedFacultyKey || r.absentKey === selectedFacultyKey;
             });
         } else if (!isAdmin && myTeacher) {
-            if (roleFilter === 'COVERED_BY') detailRows = detailRows.filter(r => _doesRecordMatchTeacher(r.subName, myTeacher));
+            if (roleFilter === 'COVERED_BY' || roleFilter === 'CLASS_WISE') detailRows = detailRows.filter(r => _doesRecordMatchTeacher(r.subName, myTeacher));
             else if (roleFilter === 'COVERED_FOR') detailRows = detailRows.filter(r => _doesRecordMatchTeacher(r.absentName, myTeacher));
         }
 
@@ -18330,7 +18521,7 @@ async function initSubstitutionModal() {
             );
         }
 
-        return { summaryRows, detailRows, isAdmin };
+        return { summaryRows, classSummaryRows, detailRows, isAdmin, excludedCount, activeAcademicCalendar, useAssignedTimetable, selectedSectionName };
     }
 
     window._computeFacultyCoverageHistoryModel = _computeFacultyCoverageHistoryModel;
@@ -18351,7 +18542,7 @@ async function initSubstitutionModal() {
         let state = window._coverageHistoryCache;
         if (!state) {
             summaryBody.innerHTML = `<tr><td colspan="${currentUserRole === 'ADMIN' ? 8 : 7}" class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm me-2"></span>Loading...</td></tr>`;
-            state = await _loadLeaveSubFormData(todayDateStr());
+            state = await _loadLeaveSubFormData(todayDateStr(), true);
             window._coverageHistoryCache = state;
         }
 
@@ -18390,12 +18581,51 @@ async function initSubstitutionModal() {
             }
         }
 
-        const selectedFacultyKey = facSelect ? facSelect.value : 'ALL';
-        const roleFilter = document.getElementById('covHistRoleFilter')?.value || 'ALL';
-        const dateFilter = document.getElementById('covHistDateFilter')?.value || '';
-        const searchQuery = document.getElementById('covHistSearchInput')?.value || '';
+        const classSelect = document.getElementById('covHistClassFilter');
+        if (classSelect) {
+            const previousSection = classSelect.value || 'ALL';
+            const sectionNames = new Map();
+            const addSection = value => {
+                const name = String(value || '').trim();
+                if (!name) return;
+                const key = typeof normalizeSectionCompare === 'function'
+                    ? normalizeSectionCompare(name)
+                    : name.toUpperCase();
+                if (!sectionNames.has(key)) sectionNames.set(key, name);
+            };
+            (Array.isArray(state.sections) ? state.sections : []).forEach(section => addSection(section.sectionName || section.name));
+            (Array.isArray(state.allEntries) ? state.allEntries : []).forEach(entry => addSection(entry.sectionName || entry.section));
+            (Array.isArray(state.substitutionsList) ? state.substitutionsList : []).forEach(entry => addSection(entry.sectionName || entry.section));
+            (Array.isArray(state.coverageList) ? state.coverageList : []).forEach(entry => addSection(entry.sectionName || entry.section));
 
-        const { summaryRows, detailRows, isAdmin } = _computeFacultyCoverageHistoryModel({
+            const classOptions = Array.from(sectionNames.values()).map(sectionName => ({
+                sectionName,
+                ..._resolveCoverageHistorySectionContext(sectionName, state.sections)
+            })).sort((a, b) =>
+                a.className.localeCompare(b.className) ||
+                a.department.localeCompare(b.department) ||
+                a.sectionIdentifier.localeCompare(b.sectionIdentifier) ||
+                a.sectionName.localeCompare(b.sectionName)
+            );
+            classSelect.innerHTML = ['<option value="ALL">All Classes</option>']
+                .concat(classOptions.map(option =>
+                    `<option value="${escapeHtml(option.sectionName)}">${escapeHtml(`${option.className} - ${option.department} - Section ${option.sectionIdentifier} (${option.sectionName})`)}</option>`
+                )).join('');
+            if (Array.from(classSelect.options).some(option => option.value === previousSection)) {
+                classSelect.value = previousSection;
+            }
+        }
+
+        const selectedFacultyKey = facSelect ? facSelect.value : 'ALL';
+        const selectedSectionName = classSelect ? classSelect.value : 'ALL';
+        const roleFilter = document.getElementById('covHistRoleFilter')?.value || 'ALL';
+        const dateFromFilter = document.getElementById('covHistDateFilter')?.value || '';
+        const dateToFilter = document.getElementById('covHistToDateFilter')?.value || '';
+        const searchQuery = document.getElementById('covHistSearchInput')?.value || '';
+        const showExcludedHolidays = Boolean(document.getElementById('covHistShowExcludedCheck')?.checked);
+
+        const useAssignedTimetable = document.getElementById('covHistUseAssignedTtCheck')?.checked !== false;
+        const { summaryRows, classSummaryRows, detailRows, isAdmin, excludedCount, activeAcademicCalendar } = _computeFacultyCoverageHistoryModel({
             role: currentUserRole,
             myTeacher: state.myTeacher,
             teachers: state.teachers,
@@ -18404,13 +18634,52 @@ async function initSubstitutionModal() {
             sections: state.sections,
             teacherEntries: state.teacherEntries,
             allEntries: state.allEntries,
+            activeAcademicCalendar: state.activeAcademicCalendar || null,
+            showExcludedHolidays,
+            useAssignedTimetable,
             selectedFacultyKey,
+            selectedSectionName,
             roleFilter,
-            dateFilter,
+            dateFromFilter,
+            dateToFilter,
             searchQuery
         });
 
-        window._lastCoverageHistoryModel = { summaryRows, detailRows, isAdmin };
+        const calBanner = document.getElementById('covHistAcademicCalendarBanner');
+        const calBannerText = document.getElementById('covHistAcademicCalendarBannerText');
+        if (calBanner && calBannerText) {
+            if (activeAcademicCalendar) {
+                const rangeLabel = (activeAcademicCalendar.startDate || activeAcademicCalendar.endDate)
+                    ? ` (${activeAcademicCalendar.startDate || '...'} to ${activeAcademicCalendar.endDate || '...'})`
+                    : '';
+                const timetableRule = useAssignedTimetable ? ' and assigned timetable periods' : '';
+                calBannerText.innerHTML = `<i class="fa-solid fa-calendar-check me-2"></i><strong>Active Calendar:</strong> ${escapeHtml(activeAcademicCalendar.title || 'Academic Calendar')}${escapeHtml(rangeLabel)} &bull; Counts working-day${timetableRule} only (<strong>${excludedCount}</strong> calendar or timetable period(s) excluded).`;
+                calBanner.classList.remove('d-none');
+            } else {
+                calBannerText.innerHTML = `<i class="fa-solid fa-circle-info me-2"></i>No active semester Academic Calendar uploaded yet. Admin can upload the semester calendar (PDF/Image) &amp; holidays to filter period counts automatically.`;
+                calBanner.classList.remove('d-none');
+            }
+        }
+
+        const showClassSummary = roleFilter === 'CLASS_WISE';
+        document.getElementById('coverageHistoryFacultySummary')?.classList.toggle('d-none', showClassSummary);
+        document.getElementById('coverageHistoryClassSummary')?.classList.toggle('d-none', !showClassSummary);
+        const classSummaryBody = document.getElementById('coverageHistoryClassSummaryBody');
+        if (classSummaryBody) {
+            classSummaryBody.innerHTML = classSummaryRows.length === 0
+                ? '<tr><td colspan="5" class="text-center text-muted py-3">No covered periods found for the selected faculty, class, and calendar filters.</td></tr>'
+                : classSummaryRows.map(row => `
+                    <tr>
+                        <td class="fw-semibold text-info">${escapeHtml(row.facultyName)}</td>
+                        <td>${escapeHtml(row.className)}</td>
+                        <td><span class="badge bg-secondary">${escapeHtml(row.department)}</span></td>
+                        <td>${escapeHtml(row.sectionIdentifier)}<br><small class="text-muted">${escapeHtml(row.section)}</small></td>
+                        <td class="text-center"><span class="badge bg-success fs-6 px-2">${row.periodsCovered}</span></td>
+                    </tr>
+                `).join('');
+        }
+
+        window._lastCoverageHistoryModel = { summaryRows, classSummaryRows, detailRows, isAdmin };
 
         if (summaryRows.length === 0) {
             summaryBody.innerHTML = `<tr><td colspan="${isAdmin ? 8 : 7}" class="text-center text-muted py-3">No faculty coverage summary found.</td></tr>`;
@@ -18443,8 +18712,15 @@ async function initSubstitutionModal() {
                 const absLabel = r.absentId ? `${r.absentName} (${r.absentId})` : r.absentName;
                 const subMeta = [r.subDesignation, r.subDept].filter(Boolean).join(', ');
                 const subLabel = subMeta ? `${r.subName} (${subMeta})` : r.subName;
+                const excludedReasons = [
+                    !r.isCalendarCounted ? `Calendar: ${r.calendarNote || 'Holiday / non-semester date'}` : '',
+                    useAssignedTimetable && !r.isAssignedTtPeriod ? `Assigned TT: ${r.assignedTtNote}` : ''
+                ].filter(Boolean);
+                const exclBadge = !r.isHistoryCounted
+                    ? `<div><span class="badge bg-secondary mt-1">Excluded: ${escapeHtml(excludedReasons.join('; ') || 'Not counted')}</span></div>`
+                    : '';
                 return `
-                    <tr>
+                    <tr class="${!r.isHistoryCounted ? 'opacity-75' : ''}">
                         <td class="text-nowrap">${escapeHtml(r.date)}${r.weekday ? `<br><small class="text-muted">${escapeHtml(r.weekday)}</small>` : ''}</td>
                         <td class="text-nowrap"><strong>${escapeHtml(r.periodLabel)}</strong><br><small class="text-info">${escapeHtml(r.timing)}</small></td>
                         <td><strong>${escapeHtml(r.className)}</strong><br><small class="text-muted">Dept: ${escapeHtml(r.department)} | Section: ${escapeHtml(r.sectionIdentifier)}</small><br><small class="text-muted">${escapeHtml(r.section)}</small></td>
@@ -18452,7 +18728,7 @@ async function initSubstitutionModal() {
                         <td>${escapeHtml(r.subject)}</td>
                         <td>${escapeHtml(absLabel)}</td>
                         <td class="text-success fw-semibold">${escapeHtml(subLabel)}</td>
-                        <td>${escapeHtml(r.reason)}${roleTag}</td>
+                        <td>${escapeHtml(r.reason)}${roleTag}${exclBadge}</td>
                     </tr>
                 `;
             }).join('');
@@ -18474,7 +18750,7 @@ async function initSubstitutionModal() {
         if (summaryBody) summaryBody.innerHTML = `<tr><td colspan="${currentUserRole === 'ADMIN' ? 8 : 7}" class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm me-2"></span>Loading coverage history...</td></tr>`;
         if (detailBody) detailBody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm me-2"></span>Loading details...</td></tr>';
 
-        const state = await _loadLeaveSubFormData(todayDateStr());
+        const state = await _loadLeaveSubFormData(todayDateStr(), true);
         window._coverageHistoryCache = state;
         await window.renderCoverageHistory();
     };
@@ -18483,12 +18759,23 @@ async function initSubstitutionModal() {
         if (currentUserRole !== 'ADMIN' && currentUserRole !== 'FACULTY') return;
         const modalEl = document.getElementById('facultyCoverageHistoryModal');
         if (modalEl && modalEl.classList.contains('show')) {
-            const state = await _loadLeaveSubFormData(todayDateStr());
+            const state = await _loadLeaveSubFormData(todayDateStr(), true);
             window._coverageHistoryCache = state;
             await window.renderCoverageHistory();
         } else {
             window._coverageHistoryCache = null;
         }
+    };
+
+    const _getCoverageHistoryDateRange = () => {
+        const from = document.getElementById('covHistDateFilter')?.value || '';
+        const to = document.getElementById('covHistToDateFilter')?.value || '';
+        const label = from && to
+            ? `${from} to ${to}`
+            : (from ? `From ${from}` : (to ? `Through ${to}` : 'All dates'));
+        const segment = value => String(value || 'all').replace(/[^0-9a-z_-]/gi, '_');
+        const fileSuffix = from || to ? `${segment(from)}_to_${segment(to)}` : 'all_dates';
+        return { from, to, label, fileSuffix };
     };
 
     window.downloadCoverageHistoryExcel = function () {
@@ -18514,9 +18801,8 @@ async function initSubstitutionModal() {
             'Coverage Role': r.coverageRole || '',
             'Reason': r.reason || ''
         }));
-        const dateFilter = document.getElementById('covHistDateFilter')?.value || 'all_dates';
-        const safeDate = String(dateFilter).replace(/[^0-9a-z_-]/gi, '_');
-        window._exportRowsToExcel(headers, rows, 'Coverage History', `faculty_coverage_history_${safeDate}`, 'coverage history record(s)');
+        const dateRange = _getCoverageHistoryDateRange();
+        window._exportRowsToExcel(headers, rows, 'Coverage History', `faculty_coverage_history_${dateRange.fileSuffix}`, 'coverage history record(s)');
     };
 
     window.downloadCoverageHistoryPDF = async function () {
@@ -18535,7 +18821,7 @@ async function initSubstitutionModal() {
             const margin = 12;
             const pageWidth = pdf.internal.pageSize.getWidth();
             const pageHeight = pdf.internal.pageSize.getHeight();
-            const dateFilter = document.getElementById('covHistDateFilter')?.value || 'All dates';
+            const dateRange = _getCoverageHistoryDateRange();
             const roleFilter = document.getElementById('covHistRoleFilter');
             const roleLabel = roleFilter?.selectedOptions?.[0]?.textContent?.trim() || 'All substitution activity';
             const lineHeight = 3.4;
@@ -18565,7 +18851,7 @@ async function initSubstitutionModal() {
                 y += 7;
                 pdf.setFont('helvetica', 'normal');
                 pdf.setFontSize(9);
-                pdf.text(`Date: ${dateFilter} | Filter: ${roleLabel} | Records: ${model.detailRows.length}`, margin, y);
+                pdf.text(`Date range: ${dateRange.label} | Filter: ${roleLabel} | Records: ${model.detailRows.length}`, margin, y);
                 y += 8;
             };
             const printable = value => String(value || '-').replace(/\r/g, '').replace(/[^\x20-\x7E\n]/g, ' ');
@@ -18670,8 +18956,7 @@ async function initSubstitutionModal() {
                 pdf.text(`Page ${pageNumber} of ${pageCount}`, pageWidth - margin, pageHeight - 5, { align: 'right' });
             }
 
-            const dateSlug = String(dateFilter).replace(/[^0-9a-z_-]/gi, '_');
-            const fileName = `faculty_coverage_history_${dateSlug}.pdf`;
+            const fileName = `faculty_coverage_history_${dateRange.fileSuffix}.pdf`;
             pdf.save(fileName);
             if (typeof showToast === 'function') {
                 showToast('PDF Downloaded', `Saved ${fileName}`, 'success');
@@ -19267,6 +19552,350 @@ async function initSubstitutionModal() {
         } catch (err) {
             console.error('Approval update error:', err);
             alert('Unable to update approval status: ' + (err.message || err));
+        }
+    };
+
+    // =========================================================
+    // ACADEMIC CALENDAR (ADMIN UPLOAD + FACULTY/STUDENT VIEW)
+    // =========================================================
+    let _acadCalDraftHolidays = [];
+    let _acadCalActiveRecord = null;
+    let _acadCalBlobUrl = null;
+
+    function _renderAcademicCalendarDraftHolidays() {
+        const host = document.getElementById('acadCalPendingHolidaysList');
+        if (!host) return;
+        if (!Array.isArray(_acadCalDraftHolidays) || _acadCalDraftHolidays.length === 0) {
+            host.innerHTML = '<div class="text-muted small">No custom festival / pooja / vacation dates added yet. (Sundays &amp; checked Saturday rules still apply automatically.)</div>';
+            return;
+        }
+        host.innerHTML = `<div class="d-flex flex-wrap gap-2">${_acadCalDraftHolidays.map((h, idx) => {
+            const isWorking = String(h.type || 'HOLIDAY').toUpperCase() === 'WORKING';
+            const rangeText = h.endDate && h.endDate !== h.date ? `${h.date} to ${h.endDate}` : h.date;
+            const badgeCls = isWorking ? 'bg-success' : 'bg-danger';
+            return `<span class="badge ${badgeCls} d-inline-flex align-items-center gap-2 py-1 px-2">
+                <span>${isWorking ? 'WORK' : 'HOLIDAY'}: ${escapeHtml(rangeText)} (${escapeHtml(h.label || 'Holiday')})</span>
+                <button type="button" class="btn-close btn-close-white" style="font-size:0.55rem;" onclick="window.removeAcademicCalendarHolidayEntry(${idx})" title="Remove"></button>
+            </span>`;
+        }).join('')}</div>`;
+    }
+
+    window.addAcademicCalendarHolidayEntry = function () {
+        if (currentUserRole !== 'ADMIN') return;
+        const fromVal = document.getElementById('acadCalHolidayFromInput')?.value || '';
+        const toVal = document.getElementById('acadCalHolidayToInput')?.value || fromVal;
+        const labelVal = String(document.getElementById('acadCalHolidayLabelInput')?.value || '').trim();
+        const typeVal = document.getElementById('acadCalHolidayTypeSelect')?.value || 'HOLIDAY';
+        if (!fromVal) {
+            alert('Please select a From Date for the holiday / working day entry.');
+            return;
+        }
+        const endDate = toVal && toVal >= fromVal ? toVal : fromVal;
+        _acadCalDraftHolidays.push({
+            date: fromVal,
+            endDate,
+            label: labelVal || (typeVal === 'WORKING' ? 'Compensated Working Day' : 'Declared Holiday'),
+            type: typeVal
+        });
+        _acadCalDraftHolidays.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+        const lblEl = document.getElementById('acadCalHolidayLabelInput');
+        if (lblEl) lblEl.value = '';
+        _renderAcademicCalendarDraftHolidays();
+    };
+
+    window.removeAcademicCalendarHolidayEntry = function (idx) {
+        if (currentUserRole !== 'ADMIN') return;
+        _acadCalDraftHolidays.splice(idx, 1);
+        _renderAcademicCalendarDraftHolidays();
+    };
+
+    async function _renderAcademicCalendarModalContent() {
+        const metaEl = document.getElementById('academicCalendarMetaSummary');
+        const viewerEl = document.getElementById('academicCalendarViewerContainer');
+        const holidaysEl = document.getElementById('academicCalendarHolidaysSection');
+        const historyEl = document.getElementById('academicCalendarHistorySection');
+        const dlLink = document.getElementById('academicCalendarDownloadLink');
+        if (metaEl) metaEl.innerHTML = '<div class="text-muted small"><span class="spinner-border spinner-border-sm me-2"></span>Loading active Academic Calendar...</div>';
+        if (viewerEl) viewerEl.innerHTML = '';
+        if (holidaysEl) holidaysEl.innerHTML = '';
+
+        let activeCal = null;
+        let allCalendars = [];
+        try {
+            const [actRes, listRes] = await Promise.all([
+                apiFetch('/api/academic-calendar/active'),
+                apiFetch('/api/academic-calendar')
+            ]);
+            if (actRes?.ok) {
+                const raw = await actRes.json().catch(() => null);
+                if (raw && raw.id != null && raw.active !== false) activeCal = raw;
+            }
+            if (listRes?.ok) {
+                const arr = await listRes.json().catch(() => []);
+                if (Array.isArray(arr)) allCalendars = arr;
+            }
+        } catch (err) {
+            console.error('Failed to load Academic Calendar:', err);
+        }
+
+        _acadCalActiveRecord = activeCal;
+        if (_acadCalBlobUrl) {
+            try { URL.revokeObjectURL(_acadCalBlobUrl); } catch (_) { }
+            _acadCalBlobUrl = null;
+        }
+        if (dlLink) dlLink.classList.add('d-none');
+
+        const updateBtnRow = document.getElementById('acadCalUpdateExistingRow');
+        if (currentUserRole === 'ADMIN') {
+            if (activeCal) {
+                const tEl = document.getElementById('acadCalTitleInput'); if (tEl) tEl.value = activeCal.title || '';
+                const yEl = document.getElementById('acadCalYearInput'); if (yEl) yEl.value = activeCal.academicYear || '';
+                const sEl = document.getElementById('acadCalSemSelect'); if (sEl) sEl.value = activeCal.semesterType || 'EVEN';
+                const sdEl = document.getElementById('acadCalStartDateInput'); if (sdEl) sdEl.value = activeCal.startDate || '';
+                const edEl = document.getElementById('acadCalEndDateInput'); if (edEl) edEl.value = activeCal.endDate || '';
+                const ftEl = document.getElementById('acadCalFirstThirdSatCheck'); if (ftEl) ftEl.checked = activeCal.firstThirdSatHoliday !== false;
+                const asEl = document.getElementById('acadCalAllSatCheck'); if (asEl) asEl.checked = Boolean(activeCal.allSaturdaysHoliday);
+                const suEl = document.getElementById('acadCalSundayCheck'); if (suEl) suEl.checked = activeCal.sundayHoliday !== false;
+                _acadCalDraftHolidays = Array.isArray(activeCal.holidays) ? activeCal.holidays.map(h => ({ ...h })) : [];
+                if (updateBtnRow) updateBtnRow.classList.remove('d-none');
+            } else {
+                _acadCalDraftHolidays = [];
+                if (updateBtnRow) updateBtnRow.classList.add('d-none');
+            }
+            _renderAcademicCalendarDraftHolidays();
+        }
+
+        if (!activeCal) {
+            if (metaEl) {
+                metaEl.innerHTML = `<div class="alert alert-warning mb-0 small">
+                    <i class="fa-solid fa-calendar-xmark me-2"></i>No active semester Academic Calendar has been uploaded yet.
+                    ${currentUserRole === 'ADMIN' ? 'Upload a PDF or Image above to publish it to Faculty &amp; Students and filter period coverage counts.' : 'Please ask Admin to upload the current semester Academic Calendar.'}
+                </div>`;
+            }
+        } else {
+            const satRule = activeCal.allSaturdaysHoliday
+                ? 'All Saturdays Holiday'
+                : (activeCal.firstThirdSatHoliday !== false ? '1st & 3rd Saturdays Holiday' : 'Saturdays Working');
+            if (metaEl) {
+                metaEl.innerHTML = `<div class="alert alert-info py-2 px-3 mb-0 d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+                    <div>
+                        <strong class="text-dark"><i class="fa-solid fa-calendar-check me-2"></i>${escapeHtml(activeCal.title || 'Academic Calendar')}</strong>
+                        ${activeCal.academicYear ? `<span class="badge bg-primary ms-2">${escapeHtml(activeCal.academicYear)}</span>` : ''}
+                        ${activeCal.semesterType ? `<span class="badge bg-warning text-dark ms-1">${escapeHtml(activeCal.semesterType)} SEM</span>` : ''}
+                        <div class="text-dark mt-1">
+                            Active Range: <strong>${escapeHtml(activeCal.startDate || 'Open')}</strong> to <strong>${escapeHtml(activeCal.endDate || 'Open')}</strong>
+                            &bull; Rules: <strong>${escapeHtml(satRule)}</strong>${activeCal.sundayHoliday !== false ? ', Sundays Holiday' : ''}
+                        </div>
+                    </div>
+                    <span class="badge bg-success">Active Calendar</span>
+                </div>`;
+            }
+
+            if (activeCal.hasFile && viewerEl) {
+                viewerEl.innerHTML = '<div class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading Academic Calendar preview...</div>';
+                try {
+                    const fileRes = await apiFetch(`/api/academic-calendar/${encodeURIComponent(activeCal.id)}/file`);
+                    if (fileRes?.ok) {
+                        const blob = await fileRes.blob();
+                        _acadCalBlobUrl = URL.createObjectURL(blob);
+                        if (dlLink) {
+                            dlLink.href = _acadCalBlobUrl;
+                            dlLink.download = activeCal.fileName || 'academic-calendar';
+                            dlLink.classList.remove('d-none');
+                        }
+                        if (String(activeCal.contentType || '').toLowerCase().includes('pdf')) {
+                            viewerEl.innerHTML = `<iframe src="${_acadCalBlobUrl}" title="Academic Calendar PDF" style="width:100%;height:540px;border:1px solid #495057;border-radius:6px;background:#fff;"></iframe>`;
+                        } else {
+                            viewerEl.innerHTML = `<div class="text-center bg-black bg-opacity-50 p-2 rounded border border-secondary">
+                                <img src="${_acadCalBlobUrl}" alt="${escapeHtml(activeCal.title || 'Academic Calendar')}" style="max-width:100%;max-height:580px;object-fit:contain;border-radius:4px;" />
+                            </div>`;
+                        }
+                    } else {
+                        viewerEl.innerHTML = '<div class="text-muted small">Uploaded file preview unavailable.</div>';
+                    }
+                } catch (_) {
+                    viewerEl.innerHTML = '<div class="text-muted small">Could not preview uploaded file.</div>';
+                }
+            }
+
+            const holList = Array.isArray(activeCal.holidays) ? activeCal.holidays : [];
+            if (holidaysEl) {
+                holidaysEl.innerHTML = holList.length > 0
+                    ? `<h6 class="text-info fw-bold mb-2"><i class="fa-solid fa-calendar-minus me-1"></i>Declared Holidays &amp; Compensated Working Days</h6>
+                       <div class="table-responsive" style="max-height:220px;overflow-y:auto;">
+                           <table class="table table-dark table-striped table-sm small mb-0">
+                               <thead><tr><th>Date(s)</th><th>Event / Holiday</th><th>Coverage History Rule</th></tr></thead>
+                               <tbody>${holList.map(h => {
+                                   const isW = String(h.type || '').toUpperCase() === 'WORKING';
+                                   const rng = h.endDate && h.endDate !== h.date ? `${h.date} to ${h.endDate}` : h.date;
+                                   return `<tr>
+                                       <td class="text-nowrap">${escapeHtml(rng)}</td>
+                                       <td>${escapeHtml(h.label || '-')}</td>
+                                       <td><span class="badge ${isW ? 'bg-success' : 'bg-danger'}">${isW ? 'Working Day (Counted)' : 'Holiday (Excluded)'}</span></td>
+                                   </tr>`;
+                               }).join('')}</tbody>
+                           </table>
+                       </div>`
+                    : '<div class="text-muted small">No special festival / pooja holiday overrides listed (Sunday &amp; configured Saturday holiday rules still apply).</div>';
+            }
+        }
+
+        if (currentUserRole === 'ADMIN' && historyEl) {
+            if (allCalendars.length === 0) {
+                historyEl.innerHTML = '';
+            } else {
+                historyEl.innerHTML = `<hr class="border-secondary" />
+                    <h6 class="text-warning fw-bold mb-2"><i class="fa-solid fa-layer-group me-1"></i>Semester Calendar History (Admin Sem-to-Sem Switcher)</h6>
+                    <div class="table-responsive">
+                        <table class="table table-dark table-sm align-middle small mb-0">
+                            <thead><tr><th>Title</th><th>Year / Sem</th><th>Dates</th><th>Status</th><th class="text-end">Action</th></tr></thead>
+                            <tbody>${allCalendars.map(c => `<tr>
+                                <td>${escapeHtml(c.title)}</td>
+                                <td>${escapeHtml(c.academicYear || '-')} <span class="badge bg-secondary">${escapeHtml(c.semesterType || '-')}</span></td>
+                                <td>${escapeHtml(c.startDate || '-')} to ${escapeHtml(c.endDate || '-')}</td>
+                                <td>${c.active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Archived</span>'}</td>
+                                <td class="text-end">
+                                    ${!c.active ? `<button type="button" class="btn btn-xs btn-outline-success py-0 px-2 me-1" onclick="window.activateAcademicCalendarById(${c.id})">Activate</button>` : ''}
+                                    <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2" onclick="window.deleteAcademicCalendarById(${c.id})">Delete</button>
+                                </td>
+                            </tr>`).join('')}</tbody>
+                        </table>
+                    </div>`;
+            }
+        }
+    }
+
+    window.openAcademicCalendarModal = async function (options = {}) {
+        if (!options.keepOpen) {
+            const modalEl = document.getElementById('academicCalendarModal');
+            if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+        await _renderAcademicCalendarModalContent();
+    };
+
+    window.handleAcademicCalendarUpload = async function (e) {
+        if (e) e.preventDefault();
+        if (currentUserRole !== 'ADMIN') return;
+        const btn = document.getElementById('acadCalUploadSubmitBtn');
+        const statusEl = document.getElementById('academicCalendarUploadStatus');
+        const originalButtonHtml = btn?.innerHTML;
+        if (statusEl) {
+            statusEl.textContent = '';
+            statusEl.classList.add('d-none');
+        }
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Uploading...';
+        }
+        try {
+            const fd = new FormData();
+            const fileEl = document.getElementById('acadCalFileInput');
+            if (fileEl && fileEl.files && fileEl.files[0]) {
+                fd.append('file', fileEl.files[0]);
+            }
+            const titleVal = document.getElementById('acadCalTitleInput')?.value?.trim() || '';
+            const yearVal = document.getElementById('acadCalYearInput')?.value?.trim() || '';
+            const semVal = document.getElementById('acadCalSemSelect')?.value || 'EVEN';
+            const startVal = document.getElementById('acadCalStartDateInput')?.value || '';
+            const endVal = document.getElementById('acadCalEndDateInput')?.value || '';
+            if (!titleVal && (!fileEl || !fileEl.files || !fileEl.files[0])) {
+                alert('Please choose a PDF or Image file (or enter a Calendar Title) to save.');
+                return;
+            }
+            if (titleVal) fd.append('title', titleVal);
+            if (yearVal) fd.append('academicYear', yearVal);
+            fd.append('semesterType', semVal);
+            if (startVal) fd.append('startDate', startVal);
+            if (endVal) fd.append('endDate', endVal);
+            fd.append('firstThirdSatHoliday', String(Boolean(document.getElementById('acadCalFirstThirdSatCheck')?.checked)));
+            fd.append('allSaturdaysHoliday', String(Boolean(document.getElementById('acadCalAllSatCheck')?.checked)));
+            fd.append('sundayHoliday', String(Boolean(document.getElementById('acadCalSundayCheck')?.checked)));
+            if (_acadCalDraftHolidays.length > 0) {
+                fd.append('holidaysJson', JSON.stringify(_acadCalDraftHolidays));
+            }
+            const res = await apiFetch('/api/academic-calendar', { method: 'POST', body: fd });
+            if (!res || !res.ok) {
+                const err = await res?.json().catch(() => null);
+                throw new Error(err?.error || `Upload failed (HTTP ${res?.status || 'unknown'}).`);
+            }
+            if (fileEl) fileEl.value = '';
+            if (statusEl) {
+                statusEl.textContent = '';
+                statusEl.classList.add('d-none');
+            }
+            window._coverageHistoryCache = null;
+            await _renderAcademicCalendarModalContent();
+            await window.refreshCoverageHistoryIfOpen?.();
+            showToast?.('Academic Calendar Updated', 'Active semester calendar saved and synced with Faculty Coverage History.', 'success');
+        } catch (err) {
+            console.error(err);
+            const reason = String(err?.message || err || 'Unknown error');
+            const isNetworkFailure = /failed to fetch|networkerror|load failed/i.test(reason);
+            const message = isNetworkFailure
+                ? 'Cannot reach the application server. Make sure the backend is running, then retry. Your selected file and calendar details are still available.'
+                : `Failed to upload Academic Calendar: ${reason}`;
+            if (statusEl) {
+                statusEl.textContent = message;
+                statusEl.classList.remove('d-none');
+            } else {
+                alert(message);
+            }
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = originalButtonHtml || '<i class="fa-solid fa-cloud-arrow-up me-1"></i> Upload &amp; Activate';
+            }
+        }
+    };
+
+    window.saveActiveAcademicCalendarChanges = async function () {
+        if (currentUserRole !== 'ADMIN' || !_acadCalActiveRecord?.id) return;
+        try {
+            const payload = {
+                title: document.getElementById('acadCalTitleInput')?.value?.trim() || _acadCalActiveRecord.title,
+                academicYear: document.getElementById('acadCalYearInput')?.value?.trim() || '',
+                semesterType: document.getElementById('acadCalSemSelect')?.value || 'EVEN',
+                startDate: document.getElementById('acadCalStartDateInput')?.value || '',
+                endDate: document.getElementById('acadCalEndDateInput')?.value || '',
+                firstThirdSatHoliday: Boolean(document.getElementById('acadCalFirstThirdSatCheck')?.checked),
+                allSaturdaysHoliday: Boolean(document.getElementById('acadCalAllSatCheck')?.checked),
+                sundayHoliday: Boolean(document.getElementById('acadCalSundayCheck')?.checked),
+                holidays: _acadCalDraftHolidays
+            };
+            const res = await apiFetch(`/api/academic-calendar/${encodeURIComponent(_acadCalActiveRecord.id)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (!res || !res.ok) throw new Error('Failed to save calendar changes.');
+            window._coverageHistoryCache = null;
+            await _renderAcademicCalendarModalContent();
+            await window.refreshCoverageHistoryIfOpen?.();
+            showToast?.('Calendar Saved', 'Academic calendar dates & holidays updated cleanly.', 'success');
+        } catch (err) {
+            alert('Unable to update Academic Calendar: ' + (err.message || err));
+        }
+    };
+
+    window.activateAcademicCalendarById = async function (id) {
+        if (currentUserRole !== 'ADMIN') return;
+        const res = await apiFetch(`/api/academic-calendar/${encodeURIComponent(id)}/activate`, { method: 'POST' });
+        if (res?.ok) {
+            window._coverageHistoryCache = null;
+            await _renderAcademicCalendarModalContent();
+            await window.refreshCoverageHistoryIfOpen?.();
+            showToast?.('Calendar Activated', 'Switched active semester calendar for Coverage History counts.', 'success');
+        }
+    };
+
+    window.deleteAcademicCalendarById = async function (id) {
+        if (currentUserRole !== 'ADMIN') return;
+        const res = await apiFetch(`/api/academic-calendar/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (res?.ok) {
+            window._coverageHistoryCache = null;
+            await _renderAcademicCalendarModalContent();
+            await window.refreshCoverageHistoryIfOpen?.();
+            showToast?.('Calendar Deleted', 'Academic calendar removed.', 'info');
         }
     };
 })();
