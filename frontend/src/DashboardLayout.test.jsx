@@ -168,9 +168,12 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(adminView.container.querySelector('#facultyCoverageHistoryModal')).not.toBeNull();
     expect(adminView.container.querySelector('#covHistFacultyFilter')).not.toBeNull();
     expect(adminView.container.querySelector('#covHistClassFilter option[value="ALL"]').textContent).toBe('All Classes');
+    expect(adminView.container.querySelector('#covHistRoleFilter option[value="OWN_HANDLED"]').textContent).toContain('Own Scheduled Periods');
     expect(adminView.container.querySelector('#covHistRoleFilter option[value="CLASS_WISE"]').textContent).toContain('Year / Dept / Section');
+    expect([...adminView.container.querySelectorAll('#coverageHistorySummaryTable thead th')].map((th) => th.textContent.trim()))
+      .toEqual(['Faculty ID', 'Faculty Name & Handling Subjects', 'Classes / Year / Sem', 'Department', 'Own Periods', 'Sub Covered', 'Total Covered', "Absent (Sub'd)", 'Action']);
     expect([...adminView.container.querySelectorAll('#coverageHistoryClassSummaryTable thead th')].map((th) => th.textContent.trim()))
-      .toEqual(['Faculty', 'Year / Class', 'Department', 'Section', 'Periods Covered']);
+      .toEqual(['Faculty', 'Year / Class & Sem', 'Department', 'Section', 'Subjects Covered', 'Own', 'Sub', 'Total Periods Covered']);
     expect(adminView.container.querySelector('#covHistDownloadPdfBtn')).not.toBeNull();
     expect(adminView.container.querySelector('#covHistDownloadExcelBtn')).not.toBeNull();
     expect(adminView.container.querySelector('#covHistDateFilter')).not.toBeNull();
@@ -178,6 +181,8 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(adminView.container.querySelector('#covHistToDateFilter')).not.toBeNull();
     expect(adminView.container.querySelector('label[for="covHistToDateFilter"]').textContent).toBe('To Date');
     expect(adminView.container.querySelector('#covHistClearDateRangeBtn')).not.toBeNull();
+    expect(adminView.container.querySelector('#covHistYearSummaryStrip')).not.toBeNull();
+    expect(adminView.container.querySelector('#covHistToggleClassBreakdownBtn')).not.toBeNull();
     cleanup();
 
     const facultyView = renderRoute('/faculty');
@@ -185,9 +190,12 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(facultyView.container.querySelector('#facultyCoverageHistoryModal')).not.toBeNull();
     expect(facultyView.container.querySelector('#covHistFacultyFilter')).toBeNull();
     expect(facultyView.container.querySelector('#covHistClassFilter option[value="ALL"]').textContent).toBe('All Classes');
+    expect(facultyView.container.querySelector('#covHistRoleFilter option[value="OWN_HANDLED"]').textContent).toContain('My Own Periods Covered');
     expect(facultyView.container.querySelector('#covHistRoleFilter option[value="CLASS_WISE"]').textContent).toContain('Year / Dept / Section');
+    expect([...facultyView.container.querySelectorAll('#coverageHistorySummaryTable thead th')].map((th) => th.textContent.trim()))
+      .toEqual(['Faculty ID', 'Faculty Name & Handling Subjects', 'Classes / Year / Sem', 'Department', 'Own Periods', 'Sub Covered', 'Total Covered', "Absent (Sub'd)"]);
     expect([...facultyView.container.querySelectorAll('#coverageHistoryClassSummaryTable thead th')].map((th) => th.textContent.trim()))
-      .toEqual(['Faculty', 'Year / Class', 'Department', 'Section', 'Periods Covered']);
+      .toEqual(['Faculty', 'Year / Class & Sem', 'Department', 'Section', 'Subjects Covered', 'Own', 'Sub', 'Total Periods Covered']);
     expect(facultyView.container.querySelector('#covHistDownloadPdfBtn')).not.toBeNull();
     expect(facultyView.container.querySelector('#covHistDownloadExcelBtn')).not.toBeNull();
     expect(facultyView.container.querySelector('#covHistDateFilter')).not.toBeNull();
@@ -195,6 +203,9 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(facultyView.container.querySelector('#covHistToDateFilter')).not.toBeNull();
     expect(facultyView.container.querySelector('label[for="covHistToDateFilter"]').textContent).toBe('To Date');
     expect(facultyView.container.querySelector('#covHistClearDateRangeBtn')).not.toBeNull();
+    expect(facultyView.container.querySelector('#covHistYearSummaryStrip')).not.toBeNull();
+    expect(facultyView.container.querySelector('#covHistYearBadgesContainer')).not.toBeNull();
+    expect(facultyView.container.querySelector('#covHistToggleClassBreakdownBtn')).not.toBeNull();
     cleanup();
 
     const studentView = renderRoute('/student');

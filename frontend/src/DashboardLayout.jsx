@@ -227,106 +227,132 @@ export default function DashboardLayout() {
 
             <section id="loginScreen" style={{ display: isLoginPage ? "flex" : "none" }}>
                 <div className="login-shell">
-                    <div className="login-brand">
-                        <img src="/images/sece-logo.png" alt="SECE Logo" style={{ width: "45px", height: "45px", objectFit: "contain" }} />
-                        <h1 className="h3 fw-bold text-white mb-2">SRI ESHWAR COLLEGE OF ENGINEERING</h1>
-                        <p className="text-muted mb-0">Smart Class & Timetable Scheduler</p>
-                    </div>
-
-
-                    <div id="roleSelection">
-                        <div className="text-center mb-3">
-                            <h2 className="h5 text-white fw-bold">Select Login Type</h2>
-                            <p className="small text-muted">Choose your account before entering your credentials.</p>
-                        </div>
-                        <div className="login-role-grid">
-                            <div className="login-role-card student" onClick={() => window.openLoginForm('STUDENT')} >
-                                <div className="login-role-icon"><i className="fa-solid fa-user-graduate"></i></div>
-                                <h3 className="h5 text-white">Student Login</h3>
-                                <p className="small text-muted">View timetable and student notifications</p>
-                                <button className="btn btn-success w-100">Continue as Student</button>
+                    <div className="login-split-layout">
+                        <div className="login-brand login-brand-panel">
+                            <div className="login-brand-top">
+                                <div className="login-logo-crest">
+                                    <img
+                                        src="/images/sece-logo.png"
+                                        alt="SECE Logo"
+                                        className="login-logo-img"
+                                    />
+                                </div>
+                                <span className="login-eyebrow">Academic Portal &bull; Coimbatore</span>
+                                <h1 className="login-college-title mb-2">SRI ESHWAR COLLEGE OF ENGINEERING</h1>
+                                <p className="login-college-subtitle mb-0">Smart Class &amp; Timetable Scheduler</p>
                             </div>
-                            <div className="login-role-card faculty" onClick={() => window.openLoginForm('FACULTY')} >
-                                <div className="login-role-icon"><i className="fa-solid fa-chalkboard-user"></i></div>
-                                <h3 className="h5 text-white">Faculty Login</h3>
-                                <p className="small text-muted">Manage periods for assigned classes</p>
-                                <button className="btn btn-warning w-100">Continue as Faculty</button>
-                            </div>
-                            <div className="login-role-card admin" onClick={() => window.openLoginForm('ADMIN')} >
-                                <div className="login-role-icon"><i className="fa-solid fa-user-shield"></i></div>
-                                <h3 className="h5 text-white">Admin Login</h3>
-                                <p className="small text-muted">Full timetable, student and section control</p>
-                                <button className="btn btn-danger w-100">Continue as Admin</button>
+
+                            <div className="login-brand-footer">
+                                <button type="button" className="btn btn-outline-info btn-sm rounded-pill px-4 fw-semibold" onClick={() => window.openShareAppModal && window.openShareAppModal()}>
+                                    <i className="fa-solid fa-share-nodes me-2"></i> Share App
+                                </button>
                             </div>
                         </div>
-                        <div className="text-center mt-4">
-                            <button type="button" className="btn btn-outline-info rounded-pill px-4" onClick={() => window.openShareAppModal && window.openShareAppModal()}>
-                                <i className="fa-solid fa-share-nodes me-2"></i> Share App
-                            </button>
-                        </div>
-                    </div>
 
-
-                    <div id="loginFormPanel" className="login-form-card login-hidden">
-                        <div className="d-flex justify-content-between align-items-center mb-3">
-                            <button type="button" className="btn btn-sm btn-outline-light login-back" onClick={() => window.backToRoleSelection()} >
-                                <i className="fa-solid fa-arrow-left me-1"></i> Back
-                            </button>
-                            <span id="loginRoleBadge" className="badge bg-primary">STUDENT</span>
-                        </div>
-
-                        <div className="text-center mb-4">
-                            <div id="loginIcon" className="login-role-icon">
-                                <i className="fa-solid fa-user-graduate"></i>
-                            </div>
-                            <h2 id="loginTitle" className="h4 fw-bold text-white">Student Login</h2>
-                            <p id="loginHint" className="small text-muted mb-0">Username = role letter + first 4 letters of first name + last-name initial + 012345</p>
-                        </div>
-
-                        <form id="roleLoginForm" onSubmit={(event) => {
-                            event.preventDefault();
-                            if (typeof window.handleRoleLogin === "function") {
-                                window.handleRoleLogin(event);
-                            }
-                        }}>
-                            <input type="hidden" id="selectedLoginRole" defaultValue="STUDENT" />
-
-                            <div className="mb-3">
-                                <label className="form-label small text-white fw-semibold">Username</label>
-                                <input type="text" id="loginUsername"
-                                    className="form-control bg-dark text-white border-secondary"
-                                    autoComplete="username" pattern="[a-zA-Z0-9]+"
-                                    onInput={(e) => e.target.value = e.target.value.replace(/[^a-zA-Z0-9]/g, '')} required />
-                                <div id="usernameRule" className="form-text text-muted">
-                                    Example: sarjuk23 — letters and numbers only
+                        <div className="login-right-panel">
+                            <div id="roleSelection">
+                                <div className="login-panel-header mb-4">
+                                    <span className="login-step-badge">Portal Sign In</span>
+                                    <h2 className="h4 fw-bold text-white mt-2 mb-1">Select Login Type</h2>
+                                    <p className="small text-muted mb-0">Choose your account role before entering your credentials.</p>
+                                </div>
+                                <div className="login-role-grid">
+                                    <div className="login-role-card student" onClick={() => window.openLoginForm('STUDENT')} >
+                                        <div className="login-role-icon"><i className="fa-solid fa-user-graduate"></i></div>
+                                        <div className="login-role-body">
+                                            <h3 className="h5 text-white mb-1">Student Login</h3>
+                                            <p className="small text-muted mb-0">View timetable, quizzes &amp; student notifications</p>
+                                        </div>
+                                        <button type="button" className="btn btn-success login-role-cta">
+                                            Continue as Student <i className="fa-solid fa-arrow-right ms-1"></i>
+                                        </button>
+                                    </div>
+                                    <div className="login-role-card faculty" onClick={() => window.openLoginForm('FACULTY')} >
+                                        <div className="login-role-icon"><i className="fa-solid fa-chalkboard-user"></i></div>
+                                        <div className="login-role-body">
+                                            <h3 className="h5 text-white mb-1">Faculty Login</h3>
+                                            <p className="small text-muted mb-0">Manage periods, leaves, substitutions &amp; classes</p>
+                                        </div>
+                                        <button type="button" className="btn btn-warning login-role-cta">
+                                            Continue as Faculty <i className="fa-solid fa-arrow-right ms-1"></i>
+                                        </button>
+                                    </div>
+                                    <div className="login-role-card admin" onClick={() => window.openLoginForm('ADMIN')} >
+                                        <div className="login-role-icon"><i className="fa-solid fa-user-shield"></i></div>
+                                        <div className="login-role-body">
+                                            <h3 className="h5 text-white mb-1">Admin Login</h3>
+                                            <p className="small text-muted mb-0">Full timetable, approvals, calendar &amp; roster control</p>
+                                        </div>
+                                        <button type="button" className="btn btn-danger login-role-cta">
+                                            Continue as Admin <i className="fa-solid fa-arrow-right ms-1"></i>
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
 
-                            <div className="mb-3">
-                                <label className="form-label small text-white fw-semibold">Password</label>
-                                <div className="password-wrap">
-                                    <input type="password" id="loginPassword"
-                                        className="form-control bg-dark text-white border-secondary pe-5"
-                                        autoComplete="current-password" pattern="[a-zA-Z0-9]+"
-                                        onInput={(e) => e.target.value = e.target.value.replace(/[^a-zA-Z0-9]/g, '')} required />
-                                    <button type="button" className="toggle-password" onClick={() => window.toggleLoginPassword()} >
-                                        <i className="fa-solid fa-eye" id="loginPasswordEye"></i>
+
+                            <div id="loginFormPanel" className="login-form-card login-hidden">
+                                <div className="d-flex justify-content-between align-items-center mb-3">
+                                    <button type="button" className="btn btn-sm btn-outline-light login-back" onClick={() => window.backToRoleSelection()} >
+                                        <i className="fa-solid fa-arrow-left me-1"></i> Back
                                     </button>
+                                    <span id="loginRoleBadge" className="badge bg-primary">STUDENT</span>
                                 </div>
-                                <div id="loginPasswordHint" className="form-text text-muted">Enter your password. Initial password for Faculty/Admin is <code>password123</code>.</div>
+
+                                <div className="text-center mb-4">
+                                    <div id="loginIcon" className="login-role-icon mx-auto mb-3">
+                                        <i className="fa-solid fa-user-graduate"></i>
+                                    </div>
+                                    <h2 id="loginTitle" className="h4 fw-bold text-white">Student Login</h2>
+                                    <p id="loginHint" className="small text-muted mb-0">Username = role letter + first 4 letters of first name + last-name initial + 012345</p>
+                                </div>
+
+                                <form id="roleLoginForm" onSubmit={(event) => {
+                                    event.preventDefault();
+                                    if (typeof window.handleRoleLogin === "function") {
+                                        window.handleRoleLogin(event);
+                                    }
+                                }}>
+                                    <input type="hidden" id="selectedLoginRole" defaultValue="STUDENT" />
+
+                                    <div className="mb-3">
+                                        <label className="form-label small text-white fw-semibold">Username</label>
+                                        <input type="text" id="loginUsername"
+                                            className="form-control bg-dark text-white border-secondary"
+                                            autoComplete="username" pattern="[a-zA-Z0-9]+"
+                                            onInput={(e) => e.target.value = e.target.value.replace(/[^a-zA-Z0-9]/g, '')} required />
+                                        <div id="usernameRule" className="form-text text-muted">
+                                            Example: sarjuk23 — letters and numbers only
+                                        </div>
+                                    </div>
+
+                                    <div className="mb-3">
+                                        <label className="form-label small text-white fw-semibold">Password</label>
+                                        <div className="password-wrap">
+                                            <input type="password" id="loginPassword"
+                                                className="form-control bg-dark text-white border-secondary pe-5"
+                                                autoComplete="current-password" pattern="[a-zA-Z0-9]+"
+                                                onInput={(e) => e.target.value = e.target.value.replace(/[^a-zA-Z0-9]/g, '')} required />
+                                            <button type="button" className="toggle-password" onClick={() => window.toggleLoginPassword()} >
+                                                <i className="fa-solid fa-eye" id="loginPasswordEye"></i>
+                                            </button>
+                                        </div>
+                                        <div id="loginPasswordHint" className="form-text text-muted">Enter your password. Initial password for Faculty/Admin is <code>password123</code>.</div>
+                                    </div>
+
+                                    <div id="loginErrorBanner" className="alert alert-danger py-2 px-3 small mb-3 d-none" role="alert"></div>
+
+                                    <button type="submit" id="roleLoginBtn" className="btn btn-primary w-100 fw-bold py-2">
+                                        <i className="fa-solid fa-right-to-bracket me-1"></i> Login
+                                    </button>
+
+                                    <button type="button" className="btn btn-link text-warning w-100 mt-2"
+                                        onClick={() => window.openForgotPasswordForLogin()} >
+                                        <i className="fa-solid fa-key me-1"></i> Forgot Password?
+                                    </button>
+                                </form>
                             </div>
-
-                            <div id="loginErrorBanner" className="alert alert-danger py-2 px-3 small mb-3 d-none" role="alert"></div>
-
-                            <button type="submit" id="roleLoginBtn" className="btn btn-primary w-100 fw-bold">
-                                <i className="fa-solid fa-right-to-bracket me-1"></i> Login
-                            </button>
-
-                            <button type="button" className="btn btn-link text-warning w-100 mt-2"
-                                onClick={() => window.openForgotPasswordForLogin()} >
-                                <i className="fa-solid fa-key me-1"></i> Forgot Password?
-                            </button>
-                        </form>
+                        </div>
                     </div>
                 </div>
             </section>
@@ -342,7 +368,7 @@ export default function DashboardLayout() {
                                     <i className="fa-solid fa-bars"></i>
                                 </button>
                                 <div className="d-flex align-items-center gap-2">
-                                    <img src="/images/sece-logo.png" alt="SECE Logo" style={{ width: "32px", height: "32px", objectFit: "contain" }} className="d-none d-sm-block" />
+                                    <img src="/images/sece-logo.png" alt="SECE Logo" style={{ width: "40px", height: "40px", objectFit: "contain" }} className="d-none d-sm-block" />
                                     <h1 className="h6 mb-0 fw-bold text-white tracking-tight d-none d-sm-block">Smart Class and Timetable Scheduler</h1>
                                     <h1 className="h6 mb-0 fw-bold text-white tracking-tight d-block d-sm-none">Timetable Scheduler</h1>
                                 </div>
@@ -2073,7 +2099,7 @@ export default function DashboardLayout() {
                                                         </div>
 
                                                         {isFaculty && (
-                                                            <div className="card bg-black bg-opacity-25 border-secondary mb-3" id="leavePeriodsPlannerCard">
+                                                            <div className="card bg-dark border-secondary mb-3" id="leavePeriodsPlannerCard">
                                                                 <div className="card-header border-secondary py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
                                                                     <span className="fw-bold text-info small">
                                                                         <i className="fa-solid fa-calendar-week me-1"></i> Scheduled Periods for Selected Leave Date(s)
@@ -2204,7 +2230,7 @@ export default function DashboardLayout() {
                                                 </div>
                                                 <div className="modal-body">
                                                     {isAdmin && (
-                                                        <div id="adminResetCoverageHistoryPanel" className="card border-danger bg-black bg-opacity-50 mb-3 d-none">
+                                                        <div id="adminResetCoverageHistoryPanel" className="card border-danger bg-dark mb-3 d-none">
                                                             <div className="card-header border-danger py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
                                                                 <span className="fw-bold text-danger small">
                                                                     <i className="fa-solid fa-broom me-2"></i>Admin DB Reset — Clear Substitution &amp; Period Coverage History
@@ -2283,9 +2309,10 @@ export default function DashboardLayout() {
                                                         <div className="col-lg-2 col-md-4">
                                                             <label className="form-label small text-muted mb-1">Filter Type</label>
                                                             <select id="covHistRoleFilter" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()}>
-                                                                <option value="ALL">All Substitution Activity</option>
-                                                                <option value="COVERED_BY">{isAdmin ? 'Periods Covered By Faculty' : 'Periods Covered By Me'}</option>
-                                                                <option value="COVERED_FOR">{isAdmin ? 'Periods Substituted (Absent)' : 'My Periods Covered By Others'}</option>
+                                                                <option value="ALL">All Period &amp; Substitution Activity</option>
+                                                                <option value="OWN_HANDLED">{isAdmin ? 'Own Scheduled Periods Covered' : 'My Own Periods Covered'}</option>
+                                                                <option value="COVERED_BY">{isAdmin ? 'Substituted Periods Covered' : 'Substitutions Covered By Me'}</option>
+                                                                <option value="COVERED_FOR">{isAdmin ? 'Absent Periods Substituted' : 'My Absent Periods Covered By Others'}</option>
                                                                 <option value="CLASS_WISE">Periods Covered by Year / Dept / Section</option>
                                                             </select>
                                                         </div>
@@ -2312,44 +2339,60 @@ export default function DashboardLayout() {
                                                         </div>
                                                     </div>
 
+                                                    <div id="covHistYearSummaryStrip" className="d-flex flex-wrap align-items-center justify-content-between gap-2 p-2 px-3 rounded border border-secondary bg-dark mb-3">
+                                                        <div className="d-flex flex-wrap align-items-center gap-2">
+                                                            <span className="small fw-semibold text-warning me-1">
+                                                                <i className="fa-solid fa-graduation-cap me-1"></i>Periods Covered by Year:
+                                                            </span>
+                                                            <div id="covHistYearBadgesContainer" className="d-flex flex-wrap gap-2"></div>
+                                                        </div>
+                                                        <button type="button" id="covHistToggleClassBreakdownBtn" className="btn btn-xs btn-outline-primary py-1 px-2 fw-semibold" onClick={() => window.toggleCoverageHistoryClassSummary?.()}>
+                                                            <i className="fa-solid fa-layer-group me-1"></i> Year / Dept / Section Breakdown
+                                                        </button>
+                                                    </div>
+
                                                     <div id="coverageHistoryFacultySummary" className="mb-4">
-                                                        <h6 className="fw-bold text-warning mb-2"><i className="fa-solid fa-chart-simple me-1"></i> Total Periods Covered by Faculty</h6>
-                                                        <div className="table-responsive" style={{ maxHeight: '220px', overflowY: 'auto' }}>
+                                                        <h6 className="fw-bold text-warning mb-2"><i className="fa-solid fa-chart-simple me-1"></i> Total Periods Covered by Faculty (Own TT + Substitutions)</h6>
+                                                        <div className="table-responsive" style={{ maxHeight: '240px', overflowY: 'auto' }}>
                                                             <table id="coverageHistorySummaryTable" className="table table-dark table-striped table-hover table-sm align-middle small mb-0">
                                                                 <thead className="table-secondary sticky-top">
                                                                     <tr>
                                                                         <th>Faculty ID</th>
-                                                                        <th>Faculty Name</th>
-                                                                        <th>Designation</th>
+                                                                        <th>Faculty Name &amp; Handling Subjects</th>
+                                                                        <th>Classes / Year / Sem</th>
                                                                         <th>Department</th>
-                                                                        <th className="text-center">Total Periods Covered</th>
-                                                                        <th className="text-center">Periods Substituted (Absent)</th>
-                                                                        <th className="text-center">Total Records</th>
+                                                                        <th className="text-center">Own Periods</th>
+                                                                        <th className="text-center">Sub Covered</th>
+                                                                        <th className="text-center">Total Covered</th>
+                                                                        <th className="text-center">Absent (Sub'd)</th>
                                                                         {isAdmin && <th className="text-center">Action</th>}
                                                                     </tr>
                                                                 </thead>
                                                                 <tbody id="coverageHistorySummaryBody">
-                                                                    <tr><td colSpan={isAdmin ? 8 : 7} className="text-center text-muted py-3">Loading summary...</td></tr>
+                                                                    <tr><td colSpan={isAdmin ? 9 : 8} className="text-center text-muted py-3">Loading summary...</td></tr>
                                                                 </tbody>
                                                             </table>
                                                         </div>
                                                     </div>
 
                                                     <div id="coverageHistoryClassSummary" className="mb-4 d-none">
-                                                        <h6 className="fw-bold text-warning mb-2"><i className="fa-solid fa-chart-column me-1"></i> Periods Covered by Year / Department / Section</h6>
-                                                        <div className="table-responsive" style={{ maxHeight: '220px', overflowY: 'auto' }}>
+                                                        <h6 className="fw-bold text-warning mb-2"><i className="fa-solid fa-chart-column me-1"></i> Periods Covered by Year / Semester / Department / Section / Subject</h6>
+                                                        <div className="table-responsive" style={{ maxHeight: '240px', overflowY: 'auto' }}>
                                                             <table id="coverageHistoryClassSummaryTable" className="table table-dark table-striped table-hover table-sm align-middle small mb-0">
                                                                 <thead className="table-secondary sticky-top">
                                                                     <tr>
                                                                         <th>Faculty</th>
-                                                                        <th>Year / Class</th>
+                                                                        <th>Year / Class &amp; Sem</th>
                                                                         <th>Department</th>
                                                                         <th>Section</th>
-                                                                        <th className="text-center">Periods Covered</th>
+                                                                        <th>Subjects Covered</th>
+                                                                        <th className="text-center">Own</th>
+                                                                        <th className="text-center">Sub</th>
+                                                                        <th className="text-center">Total Periods Covered</th>
                                                                     </tr>
                                                                 </thead>
                                                                 <tbody id="coverageHistoryClassSummaryBody">
-                                                                    <tr><td colSpan="5" className="text-center text-muted py-3">Select the class-wise coverage filter to view the breakdown.</td></tr>
+                                                                    <tr><td colSpan="8" className="text-center text-muted py-3">Select a Year, Class, or breakdown toggle to view periods covered by Year / Dept / Section.</td></tr>
                                                                 </tbody>
                                                             </table>
                                                         </div>
@@ -2414,7 +2457,7 @@ export default function DashboardLayout() {
                                             </div>
                                             <div className="modal-body">
                                                 {isAdmin && (
-                                                    <div id="adminAcademicCalendarUploadPanel" className="card bg-black bg-opacity-50 border-info mb-3">
+                                                    <div id="adminAcademicCalendarUploadPanel" className="card bg-dark border-info mb-3">
                                                         <div className="card-header border-info py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
                                                             <span className="fw-bold text-info small">
                                                                 <i className="fa-solid fa-file-arrow-up me-2"></i>Upload / Update Semester Academic Calendar (Admin Only)
@@ -2615,7 +2658,7 @@ export default function DashboardLayout() {
                                             </div>
                                             <div className="modal-body">
                                                 {isAdmin && (
-                                                    <div id="adminAcademicCalendarUploadPanel" className="card bg-black bg-opacity-50 border-info mb-3">
+                                                    <div id="adminAcademicCalendarUploadPanel" className="card bg-dark border-info mb-3">
                                                         <div className="card-header border-info py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
                                                             <span className="fw-bold text-info small">
                                                                 <i className="fa-solid fa-file-arrow-up me-2"></i>Upload / Update Semester Academic Calendar (Admin Only)
