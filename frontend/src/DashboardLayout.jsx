@@ -2352,7 +2352,7 @@ export default function DashboardLayout() {
                                                     </div>
 
                                                     <div id="coverageHistoryFacultySummary" className="mb-4">
-                                                        <h6 className="fw-bold text-warning mb-2"><i className="fa-solid fa-chart-simple me-1"></i> Total Periods Covered by Faculty (Own TT + Substitutions)</h6>
+                                                        <h6 id="covHistSummaryHeading" className="fw-bold text-warning mb-2"><i className="fa-solid fa-chart-simple me-1"></i> Total Periods Covered by Faculty (Own TT + Substitutions)</h6>
                                                         <div className="table-responsive" style={{ maxHeight: '240px', overflowY: 'auto' }}>
                                                             <table id="coverageHistorySummaryTable" className="table table-dark table-striped table-hover table-sm align-middle small mb-0">
                                                                 <thead className="table-secondary sticky-top">
@@ -2400,7 +2400,7 @@ export default function DashboardLayout() {
 
                                                     <div>
                                                         <div className="d-flex justify-content-between align-items-center mb-2">
-                                                            <h6 className="fw-bold text-info mb-0"><i className="fa-solid fa-list-check me-1"></i> Detailed Substitution &amp; Coverage History</h6>
+                                                            <h6 id="covHistDetailHeading" className="fw-bold text-info mb-0"><i className="fa-solid fa-list-check me-1"></i> Detailed Substitution &amp; Coverage History</h6>
                                                             <span id="covHistDetailCountBadge" className="badge bg-info text-dark">0 records</span>
                                                         </div>
                                                         <div className="table-responsive" style={{ maxHeight: '320px', overflowY: 'auto' }}>

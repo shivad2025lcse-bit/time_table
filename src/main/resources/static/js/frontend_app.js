@@ -17160,8 +17160,85 @@ async function initSubstitutionModal() {
         return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()] || '';
     }
 
+    function _toPhoneticToken(str) {
+        return String(str || '')
+            .toLowerCase()
+            .replace(/ph/g, 'f')
+            .replace(/ck/g, 'k')
+            .replace(/ee/g, 'i')
+            .replace(/oo/g, 'u')
+            .replace(/(.)\1+/g, '$1');
+    }
+
+    function _parseStaffTokens(rawName) {
+        let s = String(rawName || '').trim();
+        let prev;
+        do {
+            prev = s;
+            s = s.replace(/^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\.?\s*/i, '').trim();
+        } while (s !== prev);
+        s = s.replace(/,.*$/, '').replace(/\./g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+        const tokens = s.match(/[a-z0-9]+/g) || [];
+        const longTokens = tokens.filter(tok => tok.length >= 3);
+        const initials = tokens.filter(tok => tok.length <= 2);
+        const longCondensed = longTokens.join('');
+        return {
+            normalized: s,
+            tokens,
+            longTokens,
+            initials,
+            longCondensed,
+            phoneticCondensed: _toPhoneticToken(longCondensed),
+            allCondensed: tokens.join('')
+        };
+    }
+
+    function _scoreTeacherNameMatch(candidateStr, teacher) {
+        const c = _parseStaffTokens(candidateStr);
+        if (!c.normalized) return 0;
+        const candNames = [_getFacultyDisplayName(teacher), teacher?.displayName, teacher?.name].filter(Boolean);
+        let best = 0;
+        for (const tRaw of candNames) {
+            const t = _parseStaffTokens(tRaw);
+            if (!t.normalized) continue;
+            if (c.normalized === t.normalized) return 1000;
+            if (c.allCondensed && c.allCondensed === t.allCondensed) return 950;
+
+            let score = 0;
+            if (c.longCondensed && t.longCondensed) {
+                if (c.longCondensed === t.longCondensed) {
+                    score += 500;
+                } else if (c.phoneticCondensed && c.phoneticCondensed === t.phoneticCondensed) {
+                    score += 480;
+                } else if (c.longCondensed.length >= 4 && t.longCondensed.length >= 4 &&
+                    (c.longCondensed.includes(t.longCondensed) || t.longCondensed.includes(c.longCondensed))) {
+                    const overlapLen = Math.min(c.longCondensed.length, t.longCondensed.length);
+                    const maxLen = Math.max(c.longCondensed.length, t.longCondensed.length);
+                    score += Math.round(280 * (overlapLen / maxLen));
+                }
+            }
+            c.longTokens.forEach(ct => {
+                if (t.longTokens.some(tt => tt === ct)) score += 150;
+                else if (ct.length >= 5 && t.longTokens.some(tt => tt.length >= 5 && (tt.startsWith(ct) || ct.startsWith(tt)))) score += 90;
+            });
+
+            if (score > 0 && c.initials.length > 0 && t.initials.length > 0) {
+                const overlap = c.initials.filter(ci => t.initials.includes(ci)).length;
+                if (overlap > 0) score += overlap * 100;
+                else score -= 120;
+            }
+            if (score > best) best = score;
+        }
+        return best;
+    }
+
     function _findTeacherForForm(nameOrTeacher, teachers) {
-        if (!nameOrTeacher || !Array.isArray(teachers)) return null;
+        if ((nameOrTeacher == null || nameOrTeacher === '') || !Array.isArray(teachers)) return null;
+        if (typeof nameOrTeacher === 'number' || (typeof nameOrTeacher === 'string' && /^\d+$/.test(nameOrTeacher.trim()))) {
+            const numId = String(nameOrTeacher).trim();
+            const byDirectId = teachers.find(t => t && t.id != null && String(t.id) === numId);
+            if (byDirectId) return byDirectId;
+        }
         if (typeof nameOrTeacher === 'object' && nameOrTeacher.id) {
             const byId = teachers.find(t => String(t.id) === String(nameOrTeacher.id));
             if (byId) return byId;
@@ -17173,6 +17250,24 @@ async function initSubstitutionModal() {
         }
         const candidate = typeof nameOrTeacher === 'object' ? _getFacultyDisplayName(nameOrTeacher) : String(nameOrTeacher || '').trim();
         if (!candidate || candidate === '-') return null;
+        const cLow = candidate.toLowerCase();
+        const byCred = teachers.find(t =>
+            (t.employeeId && String(t.employeeId).trim().toLowerCase() === cLow) ||
+            (t.user?.username && String(t.user.username).trim().toLowerCase() === cLow)
+        );
+        if (byCred) return byCred;
+
+        let bestTeacher = null;
+        let bestScore = 0;
+        for (const t of teachers) {
+            const s = _scoreTeacherNameMatch(candidate, t);
+            if (s > bestScore) {
+                bestScore = s;
+                bestTeacher = t;
+            }
+        }
+        if (bestTeacher && bestScore >= 180) return bestTeacher;
+
         const normTarget = typeof normalizeStaffCompare === 'function'
             ? normalizeStaffCompare(candidate)
             : candidate.toLowerCase();
@@ -17736,23 +17831,9 @@ async function initSubstitutionModal() {
             } catch (_) { }
         }
 
-        if (includeHistorySectionTimetables && currentUserRole === 'FACULTY' && Array.isArray(sections)) {
-            const historySectionNames = new Set([
-                ...(Array.isArray(substitutionsList) ? substitutionsList : [])
-                    .filter(sub => String(sub?.approvalStatus || 'APPROVED').trim().toUpperCase() === 'APPROVED')
-                    .map(sub => sub.sectionName || sub.section),
-                ...(Array.isArray(coverageList) ? coverageList : [])
-                    .filter(cov => String(cov?.status || '').trim().toUpperCase() === 'ACCEPTED')
-                    .map(cov => cov.sectionName || cov.section),
-                ...(Array.isArray(teacherEntries) ? teacherEntries : [])
-                    .map(entry => entry.sectionName || entry.section),
-                ...(Array.isArray(allEntries) ? allEntries : [])
-                    .map(entry => entry.sectionName || entry.section)
-            ].filter(Boolean).map(normalizeSectionCompare));
-            const historySections = sections.filter(section =>
-                historySectionNames.has(normalizeSectionCompare(section.sectionName || section.name))
-            );
-            const sectionResults = await Promise.allSettled(historySections.map(async section => {
+        if (includeHistorySectionTimetables && Array.isArray(sections) && currentUserRole === 'FACULTY') {
+            // Load all Student Section Timetables so faculty classes (even where raw DB teacherId differed) are always available
+            const sectionResults = await Promise.allSettled(sections.map(async section => {
                 const sectionId = section.id || section.sectionId;
                 if (!sectionId) return [];
                 const semesterQuery = section.semester != null
@@ -17769,7 +17850,7 @@ async function initSubstitutionModal() {
                 if (result.status === 'fulfilled') {
                     sectionEntries.push(...result.value);
                 } else {
-                    console.warn(`Could not load section timetable for ${historySections[index].sectionName || historySections[index].name}:`, result.reason);
+                    console.warn(`Could not load section timetable for ${sections[index].sectionName || sections[index].name}:`, result.reason);
                 }
             });
             const dedupedEntries = [];
@@ -17785,6 +17866,65 @@ async function initSubstitutionModal() {
                 }
             });
             allEntries = dedupedEntries;
+        }
+
+        // Also pull persisted synced personal FacultyTimetable entries for Coverage History cross-verification
+        const personalTtEntries = [];
+        if (includeHistorySectionTimetables) {
+            const parsePersonalGrid = (rawJson, teacherObj) => {
+                if (!rawJson) return;
+                try {
+                    const grid = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+                    if (!grid || typeof grid !== 'object') return;
+                    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                    const ownerDisp = teacherObj ? _getFacultyDisplayName(teacherObj) : '';
+                    days.forEach(dayName => {
+                        const dayObj = grid[dayName];
+                        if (!dayObj || typeof dayObj !== 'object') return;
+                        Object.entries(dayObj).forEach(([slotKey, cellVal]) => {
+                            const m = String(slotKey || '').match(/^P(\d+)$/i);
+                            if (!m) return;
+                            const slotNumber = Number(m[1]);
+                            const rawText = typeof cellVal === 'string'
+                                ? cellVal
+                                : [cellVal?.sub, cellVal?.section || cellVal?.sectionName, cellVal?.venue].filter(Boolean).join(', ');
+                            const parts = String(rawText || '').split(',').map(p => p.trim()).filter(Boolean);
+                            if (parts.length < 2) return;
+                            const secPart = parts[1];
+                            if (!secPart || secPart.toUpperCase() === 'FREE') return;
+                            personalTtEntries.push({
+                                sectionName: secPart,
+                                day: dayName,
+                                slotNumber,
+                                subjectName: parts[0],
+                                roomNumber: parts[2] || '',
+                                teacher: teacherObj,
+                                teacherId: teacherObj?.id ?? null,
+                                teacherName: ownerDisp
+                            });
+                        });
+                    });
+                } catch (_) { }
+            };
+            const targetTeachers = currentUserRole === 'ADMIN'
+                ? (Array.isArray(teachers) ? teachers : [])
+                : (resolvedMe ? [resolvedMe] : []);
+            const fttTargets = targetTeachers.filter(t => t && (t.user?.username || t.employeeId));
+            await Promise.allSettled(fttTargets.map(async t => {
+                const uname = t.user?.username || t.employeeId;
+                try {
+                    const res = await apiFetch(`/api/operations/faculty-timetables/${encodeURIComponent(uname)}`);
+                    if (res?.ok) {
+                        const dto = await res.json().catch(() => null);
+                        if (dto?.dataJson) parsePersonalGrid(dto.dataJson, t);
+                    }
+                } catch (_) { }
+            }));
+            if (personalTtEntries.length > 0 && currentUserRole === 'FACULTY') {
+                teacherEntries = [...teacherEntries, ...personalTtEntries];
+            } else if (personalTtEntries.length > 0 && currentUserRole === 'ADMIN') {
+                teacherEntries = [...teacherEntries, ...personalTtEntries];
+            }
         }
 
         return {
@@ -18150,6 +18290,7 @@ async function initSubstitutionModal() {
             const tName = _getFacultyDisplayName(teacher);
             const rec = { name: tName, displayName: teacher.displayName || tName };
             if (typeof isMatchingFaculty === 'function' && isMatchingFaculty(candidateName, rec)) return true;
+            if (_scoreTeacherNameMatch(candidateName, teacher) >= 180) return true;
             const cLower = String(candidateName).trim().toLowerCase();
             if (teacher.employeeId && String(teacher.employeeId).trim().toLowerCase() === cLower) return true;
             if (teacher.user?.username && String(teacher.user.username).trim().toLowerCase() === cLower) return true;
@@ -18314,14 +18455,21 @@ async function initSubstitutionModal() {
         // Cross-verify Student Section Timetables + Faculty Timetables into canonical active-semester scheduled slots
         const scheduledSlotMap = new Map();
         const studentSlotIdentitySet = new Set();
+        const uploadedSectionSet = new Set();
         const addStudentSlotId = (entry) => {
             if (!entry || entry.isBreak || Number(entry.slotNumber) < 1) return;
             const secNorm = normSecSafe(entry.sectionName || entry.section);
             const dayLow = String(entry.day || '').trim().toLowerCase();
             if (!secNorm || !dayLow) return;
             studentSlotIdentitySet.add(`${secNorm}__${dayLow}__${Number(entry.slotNumber)}`);
+            uploadedSectionSet.add(secNorm);
         };
         studentEntriesArr.forEach(addStudentSlotId);
+        facultyEntriesArr.forEach(entry => {
+            if (!entry || entry.isBreak || Number(entry.slotNumber) < 1) return;
+            const secNorm = normSecSafe(entry.sectionName || entry.section);
+            if (secNorm) uploadedSectionSet.add(secNorm);
+        });
 
         [...studentEntriesArr, ...facultyEntriesArr].forEach(entry => {
             if (!entry || entry.isBreak) return;
@@ -18338,15 +18486,24 @@ async function initSubstitutionModal() {
             if (secRec?.semester != null && entry.semester != null && Number(entry.semester) !== Number(secRec.semester)) {
                 return;
             }
-            const resolvedTeacher = _findTeacherForForm(
-                entry.teacher || entry.teacherName || entry.teacherId,
-                teacherList
-            ) || (entry.teacherId && myTeacher && String(entry.teacherId) === String(myTeacher.id) ? myTeacher : null);
-            const ownerName = resolvedTeacher ? _getFacultyDisplayName(resolvedTeacher) : String(entry.teacherName || '').trim();
+            const entryTeacherName = String(entry.teacherName || '').trim();
+            let resolvedTeacher = null;
+            const entryTeacherId = entry.teacherId ?? entry.teacher?.id;
+            if (entryTeacherId != null) {
+                resolvedTeacher = teacherList.find(t => t && t.id != null && String(t.id) === String(entryTeacherId))
+                    || (myTeacher && myTeacher.id != null && String(myTeacher.id) === String(entryTeacherId) ? myTeacher : null);
+            }
+            if (!resolvedTeacher && entryTeacherName) {
+                resolvedTeacher = _findTeacherForForm(entryTeacherName, teacherList);
+            }
+            if (!resolvedTeacher) {
+                resolvedTeacher = _findTeacherForForm(entry.teacher, teacherList);
+            }
+            const ownerName = resolvedTeacher ? _getFacultyDisplayName(resolvedTeacher) : entryTeacherName;
             const ownerKey = resolvedTeacher ? _teacherKey(resolvedTeacher) : (ownerName ? `NAME:${normalizeStaffCompare(ownerName)}` : '');
             if (!ownerKey) return;
 
-            const slotUniqueKey = `${secNorm}__${dayLow}__${slotNum}__${ownerKey}__${String(entry.subjectCode || entry.subjectName || '').trim().toUpperCase()}`;
+            const slotUniqueKey = `${secNorm}__${dayLow}__${slotNum}__${ownerKey}`;
             if (!scheduledSlotMap.has(slotUniqueKey)) {
                 const secCtx = _resolveCoverageHistorySectionContext(secName, sectionList);
                 const subjDisplay = entry.subjectCode && entry.subjectName && !String(entry.subjectName).includes(entry.subjectCode)
@@ -18458,21 +18615,28 @@ async function initSubstitutionModal() {
         });
         const subsList = Array.from(subSlotMap.values());
 
-        // Track full-day Faculty Leaves so absent faculty NEVER get credited Own Periods on leave dates
+        // Track full-day Faculty Leaves (for Own Period exclusion + enriching substitution leave reason)
         const absentDateGuardByTeacher = new Map();
+        const leaveReasonByTeacherDate = new Map();
         (Array.isArray(leavesList) ? leavesList : []).forEach(lv => {
             if (!lv) return;
-            const st = String(lv.status || 'APPROVED').trim().toUpperCase();
-            if (st === 'REJECTED' || st === 'CANCELLED') return;
-            const lvTeacher = _findTeacherForForm(lv.teacher || lv.facultyName || lv.username || lv.teacherId, teacherList);
+            const st = String(lv.approvalStatus || lv.status || 'APPROVED').trim().toUpperCase();
+            if (st === 'PENDING' || st === 'REJECTED' || st === 'CANCELLED') return;
+            const lvTeacher = _findTeacherForForm(lv.teacher || lv.teacherId || lv.facultyName || lv.username, teacherList);
             const lvKey = lvTeacher ? _teacherKey(lvTeacher) : (lv.facultyName ? `NAME:${normalizeStaffCompare(lv.facultyName)}` : '');
             if (!lvKey) return;
             const dFrom = String(lv.startDate || lv.date || '').trim();
             const dTo = String(lv.endDate || dFrom).trim();
             if (!dFrom) return;
+            const lvReason = String(lv.reason || '').trim();
             if (!absentDateGuardByTeacher.has(lvKey)) absentDateGuardByTeacher.set(lvKey, new Set());
             const dateSet = absentDateGuardByTeacher.get(lvKey);
-            _enumerateCalendarDateStrings(dFrom, dTo >= dFrom ? dTo : dFrom, 60).forEach(d => dateSet.add(d));
+            _enumerateCalendarDateStrings(dFrom, dTo >= dFrom ? dTo : dFrom, 60).forEach(d => {
+                dateSet.add(d);
+                if (lvReason && !leaveReasonByTeacherDate.has(`${lvKey}__${d}`)) {
+                    leaveReasonByTeacherDate.set(`${lvKey}__${d}`, lvReason);
+                }
+            });
         });
 
         const queryLower = String(searchQuery || '').trim().toLowerCase();
@@ -18483,18 +18647,25 @@ async function initSubstitutionModal() {
             const absentTeacher = _findTeacherForForm(sub.originalFaculty, teacherList);
             const subTeacher = _findTeacherForForm(sub.substituteFaculty, teacherList);
             const meta = _getTimetableSlotMeta(sub, absentTeacher, coverageList, teacherEntries, allEntries, sections);
+            const sec = sub.sectionName || sub.section || '-';
+            const secNormForCheck = normSecSafe(sec);
+            const sectionHasTimetable = uploadedSectionSet.has(secNormForCheck);
             const hasScheduledTeacher = meta.scheduledTeacherId != null || Boolean(meta.scheduledTeacherName);
             const scheduledTeacherMatches = (teacher, fallbackName) => {
-                if (meta.scheduledTeacherId != null && teacher?.id != null) {
-                    return String(meta.scheduledTeacherId) === String(teacher.id);
+                if (meta.scheduledTeacherName) {
+                    const resolvedByName = _findTeacherForForm(meta.scheduledTeacherName, teacherList);
+                    if (resolvedByName && teacher?.id != null) {
+                        return String(resolvedByName.id) === String(teacher.id);
+                    }
+                    return Boolean(_doesRecordMatchTeacher(
+                        meta.scheduledTeacherName,
+                        teacher,
+                        fallbackName
+                    ));
                 }
-                return Boolean(meta.scheduledTeacherName && _doesRecordMatchTeacher(
-                    meta.scheduledTeacherName,
-                    teacher,
-                    fallbackName
-                ));
+                return Boolean(meta.scheduledTeacherId != null && teacher?.id != null && String(meta.scheduledTeacherId) === String(teacher.id));
             };
-            const isAssignedTtPeriod = !hasTimetableContext
+            const isAssignedTtPeriod = !hasTimetableContext || !sectionHasTimetable
                 ? true
                 : (hasScheduledTeacher && (
                     scheduledTeacherMatches(absentTeacher, sub.originalFaculty) ||
@@ -18504,7 +18675,6 @@ async function initSubstitutionModal() {
                 ? 'No assigned timetable period found'
                 : `Assigned to ${meta.scheduledTeacherName || 'another faculty'}`;
 
-            const sec = sub.sectionName || sub.section || '-';
             const sectionContext = _resolveCoverageHistorySectionContext(sec, sections);
             const weekday = sub.day || _formatWeekday(sub.date);
             const absentName = absentTeacher ? _getFacultyDisplayName(absentTeacher) : (sub.originalFaculty || '-');
@@ -18515,6 +18685,10 @@ async function initSubstitutionModal() {
 
             const absentKey = absentTeacher ? _teacherKey(absentTeacher) : `NAME:${normalizeStaffCompare(absentName)}`;
             const subKey = subTeacher ? _teacherKey(subTeacher) : `NAME:${normalizeStaffCompare(subName)}`;
+            const leaveReason = leaveReasonByTeacherDate.get(`${absentKey}__${String(sub.date || '').trim()}`) || '';
+            const rawSubReason = String(sub.reason || '').trim();
+            const isGenericReason = !rawSubReason || /^(substitution arranged|period coverage approved)$/i.test(rawSubReason);
+            const displayReason = isGenericReason ? (leaveReason || rawSubReason || 'Substitution Arranged') : (leaveReason && leaveReason.toLowerCase() !== rawSubReason.toLowerCase() ? `${rawSubReason} (${leaveReason})` : rawSubReason);
 
             return {
                 id: sub.id || `${sub.date}_${sec}_${pIdx}`,
@@ -18538,6 +18712,7 @@ async function initSubstitutionModal() {
                 absentKey,
                 absentName,
                 absentId: absentTeacher?.employeeId || '',
+                absentLeaveReason: leaveReason || displayReason,
                 subTeacher,
                 subKey,
                 subName,
@@ -18557,7 +18732,7 @@ async function initSubstitutionModal() {
                     : (coveredByMe && coveredForMe
                         ? 'Covered By Me and Covered For Me'
                         : (coveredByMe ? 'Covered By Me' : 'Covered For Me')),
-                reason: sub.reason || 'Substitution Arranged',
+                reason: displayReason,
                 assignedAt: sub.assignedAt || ''
             };
         });
@@ -18566,7 +18741,25 @@ async function initSubstitutionModal() {
         const ownPeriodRows = [];
         const userFrom = dateFromFilter || dateFilter || '';
         const calStart = activeAcademicCalendar?.startDate || '';
-        const synthStart = (calStart && userFrom) ? (calStart > userFrom ? calStart : userFrom) : (calStart || (dateToFilter ? userFrom : ''));
+        let defaultStart = '';
+        if (hasTimetableContext && scheduledSlots.length > 0 && !calStart && !userFrom && /^\d{4}-\d{2}-\d{2}$/.test(effectiveToday)) {
+            const todayMs = Date.parse(`${effectiveToday}T00:00:00Z`);
+            const maxWindowMs = 180 * 86400000;
+            const candidateDates = [
+                ...subsList.map(s => String(s?.date || '').trim()),
+                ...(Array.isArray(leavesList) ? leavesList : []).map(l => String(l?.startDate || l?.date || '').trim()),
+                ...(Array.isArray(coverageList) ? coverageList : []).map(c => String(c?.date || '').trim()),
+                activeAcademicCalendar?.createdAt ? String(activeAcademicCalendar.createdAt).slice(0, 10) : ''
+            ].filter(d => {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > effectiveToday) return false;
+                const ms = Date.parse(`${d}T00:00:00Z`);
+                return !Number.isNaN(ms) && (todayMs - ms) <= maxWindowMs;
+            }).sort();
+            defaultStart = candidateDates[0] || `${effectiveToday.slice(0, 8)}01`;
+        }
+        const synthStart = (calStart && userFrom)
+            ? (calStart > userFrom ? calStart : userFrom)
+            : (calStart || userFrom || defaultStart);
         const synthEndCandidates = [activeAcademicCalendar?.endDate, dateToFilter, effectiveToday].filter(Boolean);
         const synthEnd = synthEndCandidates.length > 0 ? synthEndCandidates.sort()[0] : '';
 
@@ -18643,15 +18836,23 @@ async function initSubstitutionModal() {
         });
 
         // Scope rows by role: FACULTY sees strictly their own records; ADMIN sees all (or selected faculty)
+        const myKey = myTeacher ? _teacherKey(myTeacher) : '';
         const baseScopedRows = isAdmin
             ? normalizedRows
-            : normalizedRows.filter(r =>
-                _doesRecordMatchTeacher(r.handledByName, myTeacher, loggedInName) ||
-                (r.rowType === 'SUBSTITUTION' && (
-                    _doesRecordMatchTeacher(r.subName, myTeacher, loggedInName) ||
-                    _doesRecordMatchTeacher(r.absentName, myTeacher, loggedInName)
-                ))
-            );
+            : normalizedRows.filter(r => {
+                if (myKey && (
+                    r.handledByKey === myKey ||
+                    r.subKey === myKey ||
+                    r.absentKey === myKey
+                )) return true;
+                return Boolean(myTeacher && (
+                    _doesRecordMatchTeacher(r.handledByName, myTeacher, loggedInName) ||
+                    (r.rowType === 'SUBSTITUTION' && (
+                        _doesRecordMatchTeacher(r.subName, myTeacher, loggedInName) ||
+                        _doesRecordMatchTeacher(r.absentName, myTeacher, loggedInName)
+                    ))
+                ));
+            });
 
         const fromDate = dateFromFilter || dateFilter;
         const dateScopedRows = fromDate || dateToFilter
@@ -18672,9 +18873,24 @@ async function initSubstitutionModal() {
         const excludedCount = classScopedRows.length - countedRows.length;
 
         const isCoveredRowForScope = (r) => {
-            if (roleFilter === 'OWN_HANDLED' && r.rowType !== 'OWN_PERIOD') return false;
-            if (roleFilter === 'COVERED_BY' && r.rowType !== 'SUBSTITUTION') return false;
-            if (roleFilter === 'COVERED_FOR') return false;
+            if (roleFilter === 'OWN_HANDLED') {
+                if (r.rowType !== 'OWN_PERIOD') return false;
+                if (isAdmin) return !selectedFacultyKey || selectedFacultyKey === 'ALL' || r.handledByKey === selectedFacultyKey;
+                return Boolean((myKey && r.handledByKey === myKey) ||
+                    (myTeacher && _doesRecordMatchTeacher(r.handledByName, myTeacher, loggedInName)));
+            }
+            if (roleFilter === 'COVERED_BY') {
+                if (r.rowType !== 'SUBSTITUTION') return false;
+                if (isAdmin) return !selectedFacultyKey || selectedFacultyKey === 'ALL' || r.subKey === selectedFacultyKey;
+                return Boolean((myKey && r.subKey === myKey) ||
+                    (myTeacher && _doesRecordMatchTeacher(r.subName, myTeacher, loggedInName)));
+            }
+            if (roleFilter === 'COVERED_FOR') {
+                if (r.rowType !== 'SUBSTITUTION') return false;
+                if (isAdmin) return !selectedFacultyKey || selectedFacultyKey === 'ALL' || r.absentKey === selectedFacultyKey;
+                return Boolean((myKey && r.absentKey === myKey) ||
+                    (myTeacher && _doesRecordMatchTeacher(r.absentName, myTeacher, loggedInName)));
+            }
             if (isAdmin) {
                 return !selectedFacultyKey || selectedFacultyKey === 'ALL' || r.handledByKey === selectedFacultyKey;
             }
@@ -18717,13 +18933,15 @@ async function initSubstitutionModal() {
                 r.reason
             ].some(value => String(value || '').toLowerCase().includes(queryLower)))
             .forEach(r => {
-                const groupKey = [r.handledByKey, r.classSemLabel, r.department, r.sectionIdentifier, r.section]
+                const scopeFacKey = roleFilter === 'COVERED_FOR' ? r.absentKey : r.handledByKey;
+                const scopeFacName = roleFilter === 'COVERED_FOR' ? r.absentName : r.handledByName;
+                const groupKey = [scopeFacKey, r.classSemLabel, r.department, r.sectionIdentifier, r.section]
                     .map(value => String(value || '').trim().toLowerCase())
                     .join('|');
                 if (!classSummaryMap.has(groupKey)) {
                     classSummaryMap.set(groupKey, {
-                        facultyKey: r.handledByKey,
-                        facultyName: r.handledByName,
+                        facultyKey: scopeFacKey,
+                        facultyName: scopeFacName,
                         className: r.className,
                         classSemLabel: r.classSemLabel,
                         department: r.department,
@@ -18784,9 +19002,12 @@ async function initSubstitutionModal() {
         };
 
         if (isAdmin) {
-            teacherList.forEach(t => ensureSummaryEntry(_teacherKey(t), t, _getFacultyDisplayName(t)));
+            if (roleFilter === 'ALL' || roleFilter === 'CLASS_WISE') {
+                teacherList.forEach(t => ensureSummaryEntry(_teacherKey(t), t, _getFacultyDisplayName(t)));
+            }
             countedRows.forEach(r => {
                 if (r.rowType === 'OWN_PERIOD') {
+                    if (roleFilter === 'COVERED_BY' || roleFilter === 'COVERED_FOR') return;
                     const ownEntry = ensureSummaryEntry(r.handledByKey, r.handledByTeacher, r.handledByName);
                     if (ownEntry) {
                         ownEntry.ownCoveredCount++;
@@ -18794,16 +19015,22 @@ async function initSubstitutionModal() {
                         ownEntry.totalCount++;
                     }
                 } else {
-                    const subEntry = ensureSummaryEntry(r.subKey, r.subTeacher, r.subName);
-                    if (subEntry) {
-                        subEntry.coveredByCount++;
-                        subEntry.totalCoveredCount++;
-                        subEntry.totalCount++;
+                    if (roleFilter === 'OWN_HANDLED') return;
+                    let subEntry = null;
+                    if (roleFilter !== 'COVERED_FOR') {
+                        subEntry = ensureSummaryEntry(r.subKey, r.subTeacher, r.subName);
+                        if (subEntry) {
+                            subEntry.coveredByCount++;
+                            subEntry.totalCoveredCount++;
+                            subEntry.totalCount++;
+                        }
                     }
-                    const absEntry = ensureSummaryEntry(r.absentKey, r.absentTeacher, r.absentName);
-                    if (absEntry) {
-                        absEntry.coveredForCount++;
-                        if (!subEntry || subEntry.key !== absEntry.key) absEntry.totalCount++;
+                    if (roleFilter !== 'COVERED_BY') {
+                        const absEntry = ensureSummaryEntry(r.absentKey, r.absentTeacher, r.absentName);
+                        if (absEntry) {
+                            absEntry.coveredForCount++;
+                            if (!subEntry || subEntry.key !== absEntry.key) absEntry.totalCount++;
+                        }
                     }
                 }
             });
@@ -18812,19 +19039,32 @@ async function initSubstitutionModal() {
             const myEntry = ensureSummaryEntry(myKey, myTeacher, _getFacultyDisplayName(myTeacher));
             countedRows.forEach(r => {
                 if (r.rowType === 'OWN_PERIOD') {
+                    if (roleFilter === 'COVERED_BY' || roleFilter === 'COVERED_FOR') return;
                     if (_doesRecordMatchTeacher(r.handledByName, myTeacher, loggedInName)) myEntry.ownCoveredCount++;
                 } else {
-                    if (_doesRecordMatchTeacher(r.subName, myTeacher, loggedInName)) myEntry.coveredByCount++;
-                    if (_doesRecordMatchTeacher(r.absentName, myTeacher, loggedInName)) myEntry.coveredForCount++;
+                    if (roleFilter === 'OWN_HANDLED') return;
+                    if (roleFilter !== 'COVERED_FOR' && _doesRecordMatchTeacher(r.subName, myTeacher, loggedInName)) myEntry.coveredByCount++;
+                    if (roleFilter !== 'COVERED_BY' && _doesRecordMatchTeacher(r.absentName, myTeacher, loggedInName)) myEntry.coveredForCount++;
                 }
             });
             myEntry.totalCoveredCount = myEntry.ownCoveredCount + myEntry.coveredByCount;
-            myEntry.totalCount = countedRows.length;
+            myEntry.totalCount = roleFilter === 'COVERED_BY'
+                ? myEntry.coveredByCount
+                : (roleFilter === 'COVERED_FOR'
+                    ? myEntry.coveredForCount
+                    : (roleFilter === 'OWN_HANDLED' ? myEntry.ownCoveredCount : countedRows.length));
         }
 
         let summaryRows = Array.from(summaryMap.values());
         if (isAdmin && selectedFacultyKey && selectedFacultyKey !== 'ALL') {
             summaryRows = summaryRows.filter(s => s.key === selectedFacultyKey);
+        } else if (isAdmin && (roleFilter === 'OWN_HANDLED' || roleFilter === 'COVERED_BY' || roleFilter === 'COVERED_FOR')) {
+            summaryRows = summaryRows.filter(s => {
+                if (roleFilter === 'OWN_HANDLED') return s.ownCoveredCount > 0;
+                if (roleFilter === 'COVERED_BY') return s.coveredByCount > 0;
+                if (roleFilter === 'COVERED_FOR') return s.coveredForCount > 0;
+                return true;
+            });
         }
         if (queryLower && isAdmin) {
             summaryRows = summaryRows.filter(s =>
@@ -18895,7 +19135,19 @@ async function initSubstitutionModal() {
             );
         }
 
-        return { summaryRows, classSummaryRows, yearSummaryRows, detailRows, isAdmin, excludedCount, activeAcademicCalendar, useAssignedTimetable, selectedSectionName };
+        return {
+            summaryRows,
+            classSummaryRows,
+            yearSummaryRows,
+            detailRows,
+            isAdmin,
+            excludedCount,
+            activeAcademicCalendar,
+            useAssignedTimetable,
+            selectedSectionName,
+            synthStart,
+            synthEnd
+        };
     }
 
     window._computeFacultyCoverageHistoryModel = _computeFacultyCoverageHistoryModel;
@@ -19020,7 +19272,7 @@ async function initSubstitutionModal() {
         const showExcludedHolidays = Boolean(document.getElementById('covHistShowExcludedCheck')?.checked);
 
         const useAssignedTimetable = document.getElementById('covHistUseAssignedTtCheck')?.checked !== false;
-        const { summaryRows, classSummaryRows, yearSummaryRows, detailRows, isAdmin, excludedCount, activeAcademicCalendar } = _computeFacultyCoverageHistoryModel({
+        const { summaryRows, classSummaryRows, yearSummaryRows, detailRows, isAdmin, excludedCount, activeAcademicCalendar, synthStart, synthEnd } = _computeFacultyCoverageHistoryModel({
             role: currentUserRole,
             myTeacher: state.myTeacher,
             teachers: state.teachers,
@@ -19045,8 +19297,10 @@ async function initSubstitutionModal() {
         const calBannerText = document.getElementById('covHistAcademicCalendarBannerText');
         if (calBanner && calBannerText) {
             if (activeAcademicCalendar) {
-                const rangeLabel = (activeAcademicCalendar.startDate || activeAcademicCalendar.endDate)
-                    ? ` (${activeAcademicCalendar.startDate || '...'} to ${activeAcademicCalendar.endDate || '...'})`
+                const effStart = activeAcademicCalendar.startDate || synthStart || '...';
+                const effEnd = activeAcademicCalendar.endDate || synthEnd || '...';
+                const rangeLabel = (effStart !== '...' || effEnd !== '...')
+                    ? ` (${effStart} to ${effEnd})`
                     : '';
                 const timetableRule = useAssignedTimetable ? ' and assigned timetable periods' : '';
                 calBannerText.innerHTML = `<i class="fa-solid fa-calendar-check me-2"></i><strong>Active Calendar:</strong> ${escapeHtml(activeAcademicCalendar.title || 'Academic Calendar')}${escapeHtml(rangeLabel)} &bull; Counts working-day${timetableRule} only (<strong>${excludedCount}</strong> calendar or timetable period(s) excluded).`;
@@ -19070,7 +19324,29 @@ async function initSubstitutionModal() {
             }).join('');
         }
 
-        const showClassSummary = roleFilter === 'CLASS_WISE' || (selectedSectionName && selectedSectionName !== 'ALL');
+        const showClassSummary = roleFilter === 'CLASS_WISE' || roleFilter === 'COVERED_BY' || roleFilter === 'OWN_HANDLED' || (selectedSectionName && selectedSectionName !== 'ALL');
+        const summaryHeadingEl = document.getElementById('covHistSummaryHeading');
+        const detailHeadingEl = document.getElementById('covHistDetailHeading');
+        if (summaryHeadingEl) {
+            const sumTitleMap = {
+                ALL: 'Total Periods Covered by Faculty (Own TT + Substitutions)',
+                OWN_HANDLED: 'Own Scheduled Periods Covered by Faculty',
+                COVERED_BY: 'Substituted Periods Covered by Faculty (Substitutions Only)',
+                COVERED_FOR: 'Absent Periods Substituted by Other Faculty',
+                CLASS_WISE: 'Periods Covered by Faculty'
+            };
+            summaryHeadingEl.innerHTML = `<i class="fa-solid fa-chart-simple me-1"></i> ${escapeHtml(sumTitleMap[roleFilter] || sumTitleMap.ALL)}`;
+        }
+        if (detailHeadingEl) {
+            const detTitleMap = {
+                ALL: 'Detailed Substitution &amp; Coverage History',
+                OWN_HANDLED: 'Detailed Own Scheduled Periods History',
+                COVERED_BY: 'Detailed Substitution History (Periods Covered &amp; Absent Details)',
+                COVERED_FOR: 'Detailed Absent Periods Covered By Substitute Faculty',
+                CLASS_WISE: 'Detailed Class-Wise Coverage History'
+            };
+            detailHeadingEl.innerHTML = `<i class="fa-solid fa-list-check me-1"></i> ${detTitleMap[roleFilter] || detTitleMap.ALL}`;
+        }
         document.getElementById('coverageHistoryFacultySummary')?.classList.toggle('d-none', roleFilter === 'CLASS_WISE');
         document.getElementById('coverageHistoryClassSummary')?.classList.toggle('d-none', !showClassSummary);
         const toggleClassBtn = document.getElementById('covHistToggleClassBreakdownBtn');
@@ -19136,9 +19412,15 @@ async function initSubstitutionModal() {
                 const absLabel = r.rowType === 'OWN_PERIOD'
                     ? '— (Scheduled Class)'
                     : (r.absentId ? `${r.absentName} (${r.absentId})` : r.absentName);
+                const absWhyHtml = r.rowType === 'SUBSTITUTION'
+                    ? `<br><small class="text-warning fw-semibold">Absent Reason: ${escapeHtml(r.absentLeaveReason || r.reason || 'On Leave')}</small>`
+                    : '';
                 const subMeta = [r.subDesignation, r.subDept].filter(Boolean).join(', ');
                 const subDisplayName = r.rowType === 'OWN_PERIOD' ? r.handledByName : r.subName;
                 const subLabel = subMeta ? `${subDisplayName} (${subMeta})` : subDisplayName;
+                const subForHtml = r.rowType === 'SUBSTITUTION'
+                    ? `<br><small class="text-muted">Substituted for ${escapeHtml(r.absentName)}</small>`
+                    : '';
                 const excludedReasons = [
                     !r.isCalendarCounted ? `Calendar: ${r.calendarNote || 'Holiday / non-semester date'}` : '',
                     useAssignedTimetable && !r.isAssignedTtPeriod ? `Assigned TT: ${r.assignedTtNote}` : ''
@@ -19153,8 +19435,8 @@ async function initSubstitutionModal() {
                         <td><strong>${escapeHtml(r.classSemLabel || r.className)}</strong><br><small class="text-muted">Dept: ${escapeHtml(r.department)} | Section: ${escapeHtml(r.sectionIdentifier)}</small><br><small class="text-muted">${escapeHtml(r.section)}</small></td>
                         <td>${escapeHtml(r.venue)}</td>
                         <td>${escapeHtml(r.subject)}</td>
-                        <td class="${r.rowType === 'OWN_PERIOD' ? 'text-muted' : ''}">${escapeHtml(absLabel)}</td>
-                        <td class="${r.rowType === 'OWN_PERIOD' ? 'text-primary fw-semibold' : 'text-success fw-semibold'}">${escapeHtml(subLabel)}</td>
+                        <td class="${r.rowType === 'OWN_PERIOD' ? 'text-muted' : ''}"><strong>${escapeHtml(absLabel)}</strong>${absWhyHtml}</td>
+                        <td class="${r.rowType === 'OWN_PERIOD' ? 'text-primary fw-semibold' : 'text-success fw-semibold'}">${escapeHtml(subLabel)}${subForHtml}</td>
                         <td>${escapeHtml(r.reason)}${roleTag}${exclBadge}</td>
                     </tr>
                 `;
