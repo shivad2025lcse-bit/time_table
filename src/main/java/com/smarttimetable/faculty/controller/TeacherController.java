@@ -129,7 +129,7 @@ public class TeacherController {
         for (Teacher teacher : teacherRepository.findAll()) {
             if (!id.equals(teacher.getId())
                     && teacher.getClassAdvisorFor() != null
-                    && assignedSection.equalsIgnoreCase(teacher.getClassAdvisorFor())) {
+                    && assignedSection.equalsIgnoreCase(teacher.getClassAdvisorFor().trim())) {
                 teacher.setClassAdvisorFor("");
                 teacherRepository.save(teacher);
             }
@@ -281,20 +281,24 @@ public class TeacherController {
 
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
-    public ResponseEntity<Teacher> updateTeacher(@PathVariable Long id, @RequestBody Teacher teacherDetails) {
+    public ResponseEntity<?> updateTeacher(@PathVariable Long id, @RequestBody Teacher teacherDetails) {
         return teacherService.getTeacherById(id)
                 .map(existing -> {
                     org.springframework.security.core.Authentication authentication = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-                    boolean isFaculty = authentication != null && authentication.getAuthorities().stream()
+                    boolean isAdmin = authentication != null && authentication.getAuthorities().stream()
+                            .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
+                    boolean isFaculty = !isAdmin && authentication != null && authentication.getAuthorities().stream()
                             .anyMatch(a -> a.getAuthority().equals("ROLE_FACULTY"));
-                    if (isFaculty && (existing.getUser() == null || !existing.getUser().getUsername().equals(authentication.getName()))) {
-                        throw new RuntimeException("Faculty can only update their own profile");
+                    if (isFaculty && (existing.getUser() == null
+                            || !existing.getUser().getUsername().equalsIgnoreCase(authentication.getName()))) {
+                        return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN)
+                                .<Object>body(Map.of("error", "Faculty can only update their own profile."));
                     }
                     Teacher saved = teacherService.updateTeacherDetails(existing, teacherDetails);
                     if (facultyTimetableSyncService != null) {
                         facultyTimetableSyncService.syncAllFacultyTimetablesFromStudentTimetables();
                     }
-                    return ResponseEntity.ok(saved);
+                    return ResponseEntity.ok((Object) saved);
                 })
                 .orElse(ResponseEntity.notFound().build());
     }

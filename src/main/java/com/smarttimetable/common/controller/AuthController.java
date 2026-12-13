@@ -36,12 +36,15 @@ public class AuthController {
     private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
     @org.springframework.web.bind.annotation.GetMapping("/restore-tests")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('ROLE_ADMIN')")
     public String restoreTests() {
-        String[] tests = {"studenta", "studentb", "studentc", "studentd", "25CS315", "25cs315", "25cs316"};
+        String[] tests = {"studenta", "studentb", "studentc", "studentd", "25cs315", "25cs316"};
         for(String t : tests) {
-            if(!userRepository.findByUsername(t).isPresent()) {
+            if(userRepository.findByUsername(t).isEmpty()
+                    && userRepository.findAllByUsernameIgnoreCase(t).isEmpty()) {
                 com.smarttimetable.common.entity.User u = new com.smarttimetable.common.entity.User();
                 u.setUsername(t);
+                u.setEmail(t + "@example.com");
                 u.setPassword(passwordEncoder.encode("password123"));
                 u.setRawPassword("password123");
                 u.setRole(com.smarttimetable.common.entity.Role.ROLE_STUDENT);
@@ -113,8 +116,16 @@ public class AuthController {
             @RequestParam String currentPassword,
             @RequestParam String newPassword
     ) {
-        String username = authentication.getName();
-        return ResponseEntity.ok(authService.changePassword(username, currentPassword, newPassword));
+        if (authentication == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("message", "Authentication required."));
+        }
+        try {
+            String username = authentication.getName();
+            return ResponseEntity.ok(authService.changePassword(username, currentPassword, newPassword));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
     }
 
     @org.springframework.web.bind.annotation.DeleteMapping("/user/{username}")

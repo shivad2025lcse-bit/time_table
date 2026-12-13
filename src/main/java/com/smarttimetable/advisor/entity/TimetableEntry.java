@@ -46,7 +46,7 @@ public class TimetableEntry {
     private Integer semester;
 
     @Column(name = "academic_year")
-    private String academicYear = "2025-2026";
+    private String academicYear = com.smarttimetable.common.util.AcademicYearUtils.DEFAULT_ACADEMIC_YEAR;
 
     @Column(name = "assigned_faculty", length = 120)
     private String assignedFaculty;

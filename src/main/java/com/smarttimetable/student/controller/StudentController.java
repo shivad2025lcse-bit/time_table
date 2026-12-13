@@ -28,7 +28,18 @@ public class StudentController {
     private StudentService studentService;
 
     @GetMapping
-    public ResponseEntity<List<Student>> getAllStudents() {
+    public ResponseEntity<List<Student>> getAllStudents(Authentication authentication) {
+        if (authentication != null) {
+            boolean isPrivileged = authentication.getAuthorities().stream()
+                    .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_FACULTY".equals(a.getAuthority()));
+            boolean isStudent = authentication.getAuthorities().stream()
+                    .anyMatch(a -> "ROLE_STUDENT".equals(a.getAuthority()));
+            if (isStudent && !isPrivileged) {
+                return ResponseEntity.ok(studentService.getStudentByUsername(authentication.getName())
+                        .map(List::of)
+                        .orElse(List.of()));
+            }
+        }
         return ResponseEntity.ok(studentService.getAllStudents());
     }
 
@@ -44,9 +55,20 @@ public class StudentController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Student> getStudentById(@PathVariable Long id) {
+    public ResponseEntity<Student> getStudentById(@PathVariable Long id, Authentication authentication) {
         return studentService.getStudentById(id)
-                .map(ResponseEntity::ok)
+                .map(s -> {
+                    if (authentication != null) {
+                        boolean isPrivileged = authentication.getAuthorities().stream()
+                                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_FACULTY".equals(a.getAuthority()));
+                        boolean isStudent = authentication.getAuthorities().stream()
+                                .anyMatch(a -> "ROLE_STUDENT".equals(a.getAuthority()));
+                        if (isStudent && !isPrivileged && (s.getUser() == null || !s.getUser().getUsername().equalsIgnoreCase(authentication.getName()))) {
+                            return ResponseEntity.status(403).<Student>build();
+                        }
+                    }
+                    return ResponseEntity.ok(s);
+                })
                 .orElse(ResponseEntity.notFound().build());
     }
 

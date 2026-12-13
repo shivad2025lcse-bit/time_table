@@ -88,11 +88,24 @@ public class ClassDocumentController {
                 return ResponseEntity.badRequest().body(Map.of("error", "Only PDF and image files (.pdf, .png, .jpg, .webp) are supported."));
             }
 
-            String effectiveContentType = isPdf
-                    ? "application/pdf"
-                    : (contentType.startsWith("image/") ? contentType : "image/png");
+            String effectiveContentType;
+            if (isPdf) {
+                effectiveContentType = "application/pdf";
+            } else if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) {
+                effectiveContentType = "image/jpeg";
+            } else if (lowerName.endsWith(".webp")) {
+                effectiveContentType = "image/webp";
+            } else if (lowerName.endsWith(".gif")) {
+                effectiveContentType = "image/gif";
+            } else if (contentType.equals("image/jpeg") || contentType.equals("image/png")
+                    || contentType.equals("image/webp") || contentType.equals("image/gif")) {
+                effectiveContentType = contentType;
+            } else {
+                effectiveContentType = "image/png";
+            }
 
-            String resolvedSender = publishedBy != null ? publishedBy.trim() : "";
+            boolean isAdminActor = hasAuthority(authentication, "ROLE_ADMIN");
+            String resolvedSender = isAdminActor && publishedBy != null ? publishedBy.trim() : "";
             if (resolvedSender.isEmpty() && authentication != null) {
                 User actorUser = userRepository.findByUsernameIgnoreCase(authentication.getName()).orElse(null);
                 Teacher teacher = actorUser != null ? teacherRepository.findByUserId(actorUser.getId()).orElse(null) : null;
@@ -107,10 +120,17 @@ public class ClassDocumentController {
             }
             if (resolvedSender.isEmpty()) resolvedSender = "Faculty";
 
+            String cleanTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : originalName;
+            String cleanNote = note != null ? note.trim() : "";
+            if (cleanTitle.length() > 180) cleanTitle = cleanTitle.substring(0, 180);
+            if (cleanNote.length() > 400) cleanNote = cleanNote.substring(0, 400);
+            if (originalName.length() > 255) originalName = originalName.substring(0, 255);
+            if (resolvedSender.length() > 120) resolvedSender = resolvedSender.substring(0, 120);
+
             ClassDocument doc = new ClassDocument();
             doc.setSectionName(cleanSection);
-            doc.setTitle(title != null && !title.trim().isEmpty() ? title.trim() : originalName);
-            doc.setNote(note != null ? note.trim() : "");
+            doc.setTitle(cleanTitle);
+            doc.setNote(cleanNote);
             doc.setFileName(originalName);
             doc.setContentType(effectiveContentType);
             doc.setFileData(file.getBytes());
@@ -177,7 +197,13 @@ public class ClassDocumentController {
         }
 
         HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.parseMediaType(doc.getContentType()));
+        MediaType parsedType = MediaType.APPLICATION_OCTET_STREAM;
+        try {
+            if (doc.getContentType() != null && !doc.getContentType().isBlank()) {
+                parsedType = MediaType.parseMediaType(doc.getContentType());
+            }
+        } catch (Exception ignored) {}
+        headers.setContentType(parsedType);
         headers.setContentDisposition(ContentDisposition.inline().filename(doc.getFileName()).build());
         return ResponseEntity.ok().headers(headers).body(doc.getFileData());
     }
@@ -202,6 +228,9 @@ public class ClassDocumentController {
             @RequestParam("sectionName") String sectionName,
             Authentication authentication) {
         String clean = sectionName != null ? sectionName.trim().replaceAll("\\s+", " ") : "";
+        if ("ALL".equalsIgnoreCase(clean)) {
+            clean = ALL_CLASSES_SECTION;
+        }
         if (clean.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "sectionName is required."));
         }

@@ -51,17 +51,24 @@ public class TemporaryTimetableController {
                     return ResponseEntity.badRequest().body(Map.of("error", "Student has no assigned section."));
                 }
                 Integer stSem = st.getSemester() != null ? st.getSemester() : st.getSection().getSemester();
-                return ResponseEntity.ok(tempService.getEffectiveSectionTimetable(studentSecId, date, stSem));
+                return ResponseEntity.ok(tempService.getEffectiveSectionTimetable(studentSecId, date, stSem, st.getAcademicYear()));
             }
             if (sectionId == null) {
                 return ResponseEntity.badRequest().body(Map.of("error", "sectionId is required."));
             }
             return ResponseEntity.ok(tempService.getEffectiveSectionTimetable(sectionId, date, semester));
         } catch (IllegalArgumentException ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.badRequest().body(errorBody(ex));
         } catch (IllegalStateException ex) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(errorBody(ex));
         }
+    }
+
+    private Map<String, Object> errorBody(Exception ex) {
+        String msg = (ex != null && ex.getMessage() != null && !ex.getMessage().isBlank())
+                ? ex.getMessage()
+                : "Operation failed.";
+        return Map.of("error", msg);
     }
 
     @GetMapping("/faculty/effective")
@@ -84,7 +91,7 @@ public class TemporaryTimetableController {
             }
             return ResponseEntity.ok(tempService.getEffectiveFacultyTimetable(target, date));
         } catch (Exception ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.badRequest().body(errorBody(ex));
         }
     }
 
@@ -114,7 +121,7 @@ public class TemporaryTimetableController {
         try {
             return ResponseEntity.ok(tempService.previewAffectedSlot(sectionId, date, periodNumber));
         } catch (Exception ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.badRequest().body(errorBody(ex));
         }
     }
 
@@ -129,9 +136,9 @@ public class TemporaryTimetableController {
                     "changes", created
             ));
         } catch (TemporaryTimetableService.ConflictException ex) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(errorBody(ex));
         } catch (Exception ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.badRequest().body(errorBody(ex));
         }
     }
 
@@ -146,8 +153,10 @@ public class TemporaryTimetableController {
                     "changes", created,
                     "message", "Substitution/change request submitted for Admin approval."
             ));
+        } catch (TemporaryTimetableService.ConflictException ex) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(errorBody(ex));
         } catch (Exception ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.badRequest().body(errorBody(ex));
         }
     }
 
@@ -158,9 +167,9 @@ public class TemporaryTimetableController {
             User actor = requireUser(authentication);
             return ResponseEntity.ok(tempService.updateChange(id, request, actor));
         } catch (TemporaryTimetableService.ConflictException ex) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(errorBody(ex));
         } catch (Exception ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.badRequest().body(errorBody(ex));
         }
     }
 
@@ -171,9 +180,9 @@ public class TemporaryTimetableController {
             User actor = requireUser(authentication);
             return ResponseEntity.ok(tempService.publishChange(id, actor));
         } catch (TemporaryTimetableService.ConflictException ex) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(errorBody(ex));
         } catch (Exception ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.badRequest().body(errorBody(ex));
         }
     }
 
@@ -189,7 +198,7 @@ public class TemporaryTimetableController {
             String reason = body != null && body.get("reason") != null ? body.get("reason").toString() : "";
             return ResponseEntity.ok(tempService.cancelChange(id, actor, reason));
         } catch (Exception ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.badRequest().body(errorBody(ex));
         }
     }
 
@@ -205,7 +214,7 @@ public class TemporaryTimetableController {
             String reason = body != null && body.get("reason") != null ? body.get("reason").toString() : "";
             return ResponseEntity.ok(tempService.rejectFacultyRequest(id, actor, reason));
         } catch (Exception ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.badRequest().body(errorBody(ex));
         }
     }
 
@@ -217,9 +226,9 @@ public class TemporaryTimetableController {
             tempService.deleteChange(id, actor);
             return ResponseEntity.ok(Map.of("deletedId", id));
         } catch (IllegalStateException ex) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(errorBody(ex));
         } catch (Exception ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.badRequest().body(errorBody(ex));
         }
     }
 

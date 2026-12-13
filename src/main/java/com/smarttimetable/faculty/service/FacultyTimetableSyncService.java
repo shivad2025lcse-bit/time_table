@@ -546,10 +546,13 @@ public class FacultyTimetableSyncService {
             List<Teacher> owners = resolveTeachersForEntry(existing, allTeachers);
             boolean actorAlreadyOwns = owners.stream().anyMatch(t -> Objects.equals(t.getId(), actorTeacher.getId()))
                     || (existing.getTeacher() != null && Objects.equals(existing.getTeacher().getId(), actorTeacher.getId()));
-            if (!actorAlreadyOwns && !owners.isEmpty()) {
+            boolean isPlaceholderFac = existing.getAssignedFaculty() != null
+                    && ("-".equals(existing.getAssignedFaculty().trim()) || "TBA".equalsIgnoreCase(existing.getAssignedFaculty().trim()));
+            Teacher conflictOwner = !owners.isEmpty() ? owners.get(0) : (!isPlaceholderFac ? existing.getTeacher() : null);
+            if (!actorAlreadyOwns && conflictOwner != null) {
                 DesiredFacultySlot want = dEntry.getValue();
                 if (dedupeConflicts.add(dEntry.getKey())) {
-                    Teacher other = owners.get(0);
+                    Teacher other = conflictOwner;
                     String otherName = (other.getDisplayName() != null && !other.getDisplayName().isBlank())
                             ? other.getDisplayName().trim() : other.getName();
                     String existingSub = existing.getSubject() != null
@@ -602,9 +605,24 @@ public class FacultyTimetableSyncService {
             String key = secName.toUpperCase(Locale.ROOT) + "|" + day + "|" + slotNum;
 
             DesiredFacultySlot desired = desiredByKey.get(key);
+            List<Teacher> slotOwners = resolveTeachersForEntry(existing, allTeachers);
+            List<Teacher> remainingCoTeachers = slotOwners.stream()
+                    .filter(t -> !Objects.equals(t.getId(), actorTeacher.getId()))
+                    .toList();
             if (desired == null) {
-                timetableRepository.delete(existing);
-                entriesRemoved++;
+                if (!remainingCoTeachers.isEmpty()) {
+                    String remLabels = remainingCoTeachers.stream()
+                            .map(t -> (t.getDisplayName() != null && !t.getDisplayName().isBlank()) ? t.getDisplayName().trim() : t.getName())
+                            .distinct()
+                            .collect(java.util.stream.Collectors.joining(" / "));
+                    existing.setTeacher(remainingCoTeachers.get(0));
+                    existing.setAssignedFaculty(remLabels);
+                    timetableRepository.save(existing);
+                    entriesUpdated++;
+                } else {
+                    timetableRepository.delete(existing);
+                    entriesRemoved++;
+                }
                 affectedSections.add(secName);
                 continue;
             }
@@ -620,6 +638,12 @@ public class FacultyTimetableSyncService {
             Classroom nextRoom = matchClassroomForReverseSync(desired.venueText(), allRooms);
             Laboratory nextLab = (nextRoom == null) ? matchLabForReverseSync(desired.venueText(), allLabs) : null;
 
+            String desiredFacultyLabel = remainingCoTeachers.isEmpty()
+                    ? actorLabel
+                    : (actorLabel + " / " + remainingCoTeachers.stream()
+                            .map(t -> (t.getDisplayName() != null && !t.getDisplayName().isBlank()) ? t.getDisplayName().trim() : t.getName())
+                            .distinct().collect(java.util.stream.Collectors.joining(" / ")));
+
             String prevSub = existing.getSubject() != null
                     ? firstNonBlank(existing.getSubject().getSubjectName(), existing.getSubject().getSubjectCode(), "") : "";
             String prevVen = resolveVenueText(existing);
@@ -628,12 +652,12 @@ public class FacultyTimetableSyncService {
             boolean dirty = !prevSub.equalsIgnoreCase(desired.subjectText())
                     || !prevVen.equalsIgnoreCase(desired.venueText())
                     || (existing.getTeacher() == null || !Objects.equals(existing.getTeacher().getId(), actorTeacher.getId()))
-                    || !prevFac.equalsIgnoreCase(actorLabel);
+                    || !prevFac.equalsIgnoreCase(desiredFacultyLabel);
 
             if (dirty && nextSub != null) {
                 existing.setSubject(nextSub);
                 existing.setTeacher(actorTeacher);
-                existing.setAssignedFaculty(actorLabel);
+                existing.setAssignedFaculty(desiredFacultyLabel);
                 existing.setClassroom(nextRoom);
                 existing.setLaboratory(nextLab);
                 existing.setAssignedVenue(desired.venueText());
@@ -651,7 +675,9 @@ public class FacultyTimetableSyncService {
             Section section = resolveOrCreateSectionForReverseSync(want.sectionName(), sectionByLowerName, actorTeacher.getDepartment());
             if (section == null) continue;
 
-            int semester = section.getSemester() != null ? section.getSemester() : inferSemesterFromSectionName(section.getSectionName());
+            AcademicYearUtils.ResolvedSectionTarget latestSec = AcademicYearUtils.resolveLatestForSection(section, sectionSemesterTimetableRepository);
+            int semester = latestSec.semester() != null ? latestSec.semester()
+                    : (section.getSemester() != null ? section.getSemester() : inferSemesterFromSectionName(section.getSectionName()));
             Department dept = (section.getCourse() != null && section.getCourse().getDepartment() != null)
                     ? section.getCourse().getDepartment()
                     : actorTeacher.getDepartment();
@@ -674,7 +700,9 @@ public class FacultyTimetableSyncService {
             entry.setLaboratory(lab);
             entry.setAssignedVenue(want.venueText());
             entry.setSemester(semester);
-            String activeAy = AcademicYearUtils.normalizeAcademicYear(section.getActiveAcademicYear());
+            String activeAy = !latestSec.academicYear().isEmpty()
+                    ? latestSec.academicYear()
+                    : AcademicYearUtils.normalizeAcademicYear(section.getActiveAcademicYear());
             entry.setAcademicYear(!activeAy.isEmpty() ? activeAy : AcademicYearUtils.DEFAULT_ACADEMIC_YEAR);
             timetableRepository.save(entry);
             entriesUpdated++;
@@ -790,16 +818,13 @@ public class FacultyTimetableSyncService {
         if (!rawCell.contains("|")) return List.of(rawCell);
         String[] pieces = rawCell.split("\\s*\\|\\s*");
         if (pieces.length <= 1) return List.of(rawCell);
-        int validSegments = 0;
+        List<String> validPieces = new ArrayList<>();
         for (String p : pieces) {
             if (parseFacultyCellSegment(p, sectionByLowerName, knownVenuesLower, knownAcademicSubjectsLower) != null) {
-                validSegments++;
+                validPieces.add(p);
             }
         }
-        if (validSegments >= 2) {
-            return Arrays.asList(pieces);
-        }
-        return List.of(rawCell);
+        return !validPieces.isEmpty() ? validPieces : List.of(rawCell);
     }
 
     private ParsedFacultyCell parseFacultyCellSegment(
@@ -909,6 +934,10 @@ public class FacultyTimetableSyncService {
             dept = departmentRepository.findByCode(deptStr)
                     .or(() -> departmentRepository.findByCode(deptStr.toUpperCase(Locale.ROOT)))
                     .or(() -> departmentRepository.findByName(deptStr))
+                    .or(() -> departmentRepository.findAll().stream()
+                            .filter(d -> (d.getCode() != null && d.getCode().trim().equalsIgnoreCase(deptStr))
+                                    || (d.getName() != null && d.getName().trim().equalsIgnoreCase(deptStr)))
+                            .findFirst())
                     .orElseGet(() -> {
                         Department d = new Department();
                         d.setCode(deptStr.toUpperCase(Locale.ROOT));
@@ -930,6 +959,9 @@ public class FacultyTimetableSyncService {
                         c.setDepartment(resolvedDept);
                         return courseRepository.save(c);
                     });
+        }
+        if (course == null) {
+            return null;
         }
 
         Section created = new Section();
@@ -967,11 +999,28 @@ public class FacultyTimetableSyncService {
             }
         }
         String code = clean.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
-        if (code.isEmpty()) code = "SUB" + System.currentTimeMillis();
+        if (code.isEmpty()) code = "SUB" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
         if (code.length() > 16) code = code.substring(0, 16);
-        for (Subject s : allSubjects) {
-            if (s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(code)) {
-                return s;
+        final String baseCode = code;
+        boolean codeTaken = allSubjects.stream().anyMatch(s -> s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(baseCode));
+        if (codeTaken) {
+            if (clean.length() <= 16) {
+                for (Subject s : allSubjects) {
+                    if (s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(baseCode)) {
+                        return s;
+                    }
+                }
+            } else {
+                int suffix = 2;
+                while (true) {
+                    String cand = baseCode.substring(0, Math.min(13, baseCode.length())) + "_" + suffix;
+                    final String targetCand = cand;
+                    if (allSubjects.stream().noneMatch(s -> s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(targetCand))) {
+                        code = cand;
+                        break;
+                    }
+                    suffix++;
+                }
             }
         }
         Department targetDept = dept;
@@ -1006,8 +1055,11 @@ public class FacultyTimetableSyncService {
         if (venueText == null || venueText.trim().isEmpty()) return null;
         String q = venueText.trim().toLowerCase(Locale.ROOT);
         return allLabs.stream()
-                .filter(l -> l.getLabName() != null && l.getLabName().trim().toLowerCase(Locale.ROOT).contains(q))
-                .findFirst().orElse(null);
+                .filter(l -> l.getLabName() != null && l.getLabName().trim().equalsIgnoreCase(q))
+                .findFirst()
+                .orElseGet(() -> q.length() >= 4 ? allLabs.stream()
+                        .filter(l -> l.getLabName() != null && l.getLabName().trim().toLowerCase(Locale.ROOT).contains(q))
+                        .findFirst().orElse(null) : null);
     }
 
     public static class FacultyConflictException extends RuntimeException {
@@ -1229,8 +1281,7 @@ public class FacultyTimetableSyncService {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("^P(\\d+)(?:_.*)?$").matcher(k);
         if (m.matches()) {
             int n = Integer.parseInt(m.group(1));
-            if (n >= 1 && n <= 7) return n;
-            return n == 8 ? 9 : n;
+            return n >= 1 ? n : null;
         }
         return null;
     }
@@ -1365,7 +1416,8 @@ public class FacultyTimetableSyncService {
                 continue;
             }
 
-            if (qPhonetic.length() >= 5 && (cPhonetic.contains(qPhonetic) || qPhonetic.contains(cPhonetic)) && initialsCompatible) {
+            if (qPhonetic.length() >= 5 && cPhonetic.length() >= 5
+                    && (cPhonetic.contains(qPhonetic) || qPhonetic.contains(cPhonetic)) && initialsCompatible) {
                 best = Math.max(best, 400);
             }
         }
@@ -1424,7 +1476,7 @@ public class FacultyTimetableSyncService {
         return out;
     }
 
-    private List<TimetableEntry> filterActiveSemesterEntries(List<TimetableEntry> allEntries) {
+    public List<TimetableEntry> filterActiveSemesterEntries(List<TimetableEntry> allEntries) {
         Map<Long, List<TimetableEntry>> bySection = new LinkedHashMap<>();
         List<TimetableEntry> noSection = new ArrayList<>();
         for (TimetableEntry e : allEntries) {

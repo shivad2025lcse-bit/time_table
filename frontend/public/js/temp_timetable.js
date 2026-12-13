@@ -266,7 +266,7 @@
                 method: 'POST',
                 body: JSON.stringify({ email })
             });
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || 'Failed to send OTP.');
             if (alertBox) {
                 alertBox.className = data.simulatedOtp ? 'alert alert-warning small py-2 mb-3' : 'alert alert-info small py-2 mb-3';
@@ -292,7 +292,7 @@
                 method: 'POST',
                 body: JSON.stringify({ otp })
             });
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || 'OTP verification failed.');
             if (alertBox) {
                 alertBox.className = 'alert alert-success small py-2 mb-3';
@@ -316,7 +316,7 @@
                 method: 'PUT',
                 body: JSON.stringify({ enabled: Boolean(enabled) })
             });
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || 'Could not update toggle.');
             if (alertBox) {
                 alertBox.className = 'alert alert-success small py-2 mb-3';
@@ -371,7 +371,7 @@
                 method: 'POST',
                 body: JSON.stringify(payload)
             });
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || 'Could not save email settings.');
             if (document.getElementById('cfgBrevoKey')) document.getElementById('cfgBrevoKey').value = '';
             if (document.getElementById('cfgSmtpPass')) document.getElementById('cfgSmtpPass').value = '';
@@ -397,7 +397,7 @@
                 method: 'POST',
                 body: JSON.stringify({ toEmail })
             });
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || 'Test email failed.');
             if (alertEl) {
                 const ok = data.status === 'SENT';
@@ -661,8 +661,18 @@
     window.rejectAdminTempChangeRow = async function (id) {
         const note = prompt('Optional reason for rejecting request #' + id + ':', 'Conflict / not approved');
         if (note === null) return;
-        await _apiCall(`/api/temp-timetable/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason: note }) });
-        await window.loadAdminTempTimetableOverview(false);
+        const alertEl = document.getElementById('ttcGlobalAlert');
+        try {
+            const res = await _apiCall(`/api/temp-timetable/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason: note }) });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Reject failed.');
+            await window.loadAdminTempTimetableOverview(false);
+        } catch (err) {
+            if (alertEl) {
+                alertEl.className = 'alert alert-danger small py-2 mb-2';
+                alertEl.innerText = err.message || 'Reject failed.';
+            }
+        }
     };
 
     window.deleteAdminTempChangeRow = async function (id) {
@@ -670,7 +680,7 @@
         const alertEl = document.getElementById('ttcGlobalAlert');
         try {
             const res = await _apiCall(`/api/temp-timetable/${id}`, { method: 'DELETE' });
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || 'Delete failed.');
             if (alertEl) {
                 alertEl.className = 'alert alert-success small py-2 mb-2';
@@ -834,7 +844,7 @@
         const metaEl = document.getElementById('facEffDateMeta');
         try {
             const res = await _apiCall(`/api/temp-timetable/faculty/effective?date=${encodeURIComponent(dateStr)}`);
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || 'Could not load faculty schedule.');
 
             if (metaEl) metaEl.innerText = `${data.facultyName || 'Faculty'} • ${data.dayOfWeek || ''} (${data.date})`;
@@ -891,7 +901,7 @@
                 method: 'POST',
                 body: JSON.stringify(payload)
             });
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || 'Request failed.');
             if (alertEl) {
                 alertEl.className = 'alert alert-success small py-2 mb-2';

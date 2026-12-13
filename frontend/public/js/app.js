@@ -10,12 +10,6 @@ setTimeout(() => {
             showLoginPage();
         }
     }
-
-    document.getElementById('loginForm')?.addEventListener('submit', handleLogin);
-    document.getElementById('resetPasswordForm')?.addEventListener('submit', handleResetPassword);
-    document.getElementById('notificationRegForm')?.addEventListener('submit', handleNotificationRegistration);
-    document.getElementById('addSectionForm')?.addEventListener('submit', handleAddSection);
-    document.getElementById('addStudentForm')?.addEventListener('submit', handleAddStudent);
 });
 
 async function apiFetch(url, options = {}) {
@@ -121,12 +115,18 @@ async function handleResetPassword(e) {
 }
 
 function logout() {
+    if (typeof window.logoutUser === 'function') {
+        window.logoutUser();
+        return;
+    }
     authToken = null;
     currentUser = null;
     localStorage.removeItem('jwt_token');
     localStorage.removeItem('user_info');
     localStorage.removeItem('sece_logged_in_user');
     localStorage.removeItem('sece_logged_in_role');
+    localStorage.removeItem('sece_last_viewed_section');
+    localStorage.removeItem('sece_last_viewed_dept');
     if (document.getElementById('loginView')) {
         showLoginPage();
     } else if (window.location.pathname !== '/login' && window.location.pathname !== '/') {

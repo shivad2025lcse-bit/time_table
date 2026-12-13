@@ -63,6 +63,22 @@ public class FacultyLeaveController {
     @Autowired(required = false)
     private com.smarttimetable.admin.service.AcademicCalendarService academicCalendarService;
 
+    @Autowired(required = false)
+    private com.smarttimetable.faculty.service.FacultyTimetableSyncService facultyTimetableSyncService;
+
+    @org.springframework.beans.factory.annotation.Value("${app.timezone:Asia/Kolkata}")
+    private String configuredTimezone = "Asia/Kolkata";
+
+    private java.time.ZoneId resolveZone() {
+        try {
+            return (configuredTimezone != null && !configuredTimezone.isBlank())
+                    ? java.time.ZoneId.of(configuredTimezone.trim())
+                    : java.time.ZoneId.of("Asia/Kolkata");
+        } catch (Exception e) {
+            return java.time.ZoneId.of("Asia/Kolkata");
+        }
+    }
+
     public FacultyLeaveController(
             FacultyLeaveRepository leaveRepository,
             TeacherRepository teacherRepository,
@@ -128,7 +144,8 @@ public class FacultyLeaveController {
                     .body(Map.of("error", "Faculty can only submit leave for their own account."));
         }
 
-        if (actor.getRole() == Role.ROLE_FACULTY && date.isBefore(LocalDate.now())) {
+        LocalDate today = LocalDate.now(resolveZone());
+        if (actor.getRole() == Role.ROLE_FACULTY && date.isBefore(today)) {
             return ResponseEntity.badRequest()
                     .body(Map.of("error", "Past finished dates cannot be selected for leave. Faculty can only apply for leave on today or future working dates."));
         }
@@ -167,7 +184,7 @@ public class FacultyLeaveController {
                     .body(Map.of("error", "Faculty can only submit leave for their own account."));
         }
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(resolveZone());
         java.util.Set<LocalDate> targetDates = new java.util.LinkedHashSet<>();
         java.util.List<String> skippedHolidayReasons = new java.util.ArrayList<>();
         Object datesObj = payload.get("dates");
@@ -289,6 +306,7 @@ public class FacultyLeaveController {
         return handleApprovalDecision(payload, authentication, "REJECTED");
     }
 
+    @org.springframework.transaction.annotation.Transactional
     private ResponseEntity<?> handleApprovalDecision(
             Map<String, Object> payload,
             Authentication authentication,
@@ -345,10 +363,16 @@ public class FacultyLeaveController {
         int updatedSubsCount = 0;
         if (substitutionRepository != null) {
             List<Substitution> allSubs = substitutionRepository.findAll();
+            java.util.Set<String> processedApprovedSlots = new java.util.HashSet<>();
             for (Substitution sub : allSubs) {
+                if (sub.getId() != null && !substitutionRepository.existsById(sub.getId())) {
+                    continue;
+                }
                 boolean explicitMatch = subIdSet.contains(sub.getId());
                 boolean implicitMatch = false;
-                if (!explicitMatch && sub.getDate() != null) {
+                String curStatus = sub.getApprovalStatus() != null ? sub.getApprovalStatus().trim().toUpperCase(Locale.ROOT) : "PENDING";
+                boolean isPendingLike = curStatus.isEmpty() || "PENDING".equals(curStatus);
+                if (!explicitMatch && isPendingLike && sub.getDate() != null) {
                     for (Map.Entry<Teacher, List<LocalDate>> entry : datesByTeacher.entrySet()) {
                         if (entry.getValue().contains(sub.getDate()) && matchesTeacherName(entry.getKey(), sub.getOriginalFaculty())) {
                             implicitMatch = true;
@@ -357,12 +381,21 @@ public class FacultyLeaveController {
                     }
                 }
                 if (explicitMatch || implicitMatch) {
+                    String slotKey = (sub.getDate() != null ? sub.getDate().toString() : "")
+                            + "|" + (sub.getSectionName() != null ? sub.getSectionName().trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ") : "")
+                            + "|" + String.valueOf(sub.getPeriodIndex());
+                    if ("APPROVED".equals(targetStatus) && !explicitMatch && processedApprovedSlots.contains(slotKey)) {
+                        continue;
+                    }
                     sub.setApprovalStatus(targetStatus);
                     sub.setApprovedBy(adminUsername);
                     sub.setApprovedAt(now);
                     sub.setApprovalRemarks(remarks);
                     Substitution savedSub = substitutionRepository.save(sub);
                     updatedSubsCount++;
+                    if ("APPROVED".equals(targetStatus)) {
+                        processedApprovedSlots.add(slotKey);
+                    }
                     if (timetableOperationsService != null && "APPROVED".equals(targetStatus)) {
                         timetableOperationsService.dismissCompetingCoverageAndSubstitutions(
                                 savedSub.getDate(),
@@ -480,17 +513,39 @@ public class FacultyLeaveController {
         return set;
     }
 
+    private boolean exactOrTokenMatchName(String a, String b) {
+        String na = (a == null ? "" : a).trim().toLowerCase(Locale.ROOT)
+                .replaceAll("^(dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s+", "")
+                .replace(".", " ")
+                .replaceAll("\\s+", " ").trim();
+        String nb = (b == null ? "" : b).trim().toLowerCase(Locale.ROOT)
+                .replaceAll("^(dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s+", "")
+                .replace(".", " ")
+                .replaceAll("\\s+", " ").trim();
+        if (na.isEmpty() || nb.isEmpty()) return false;
+        if (na.equals(nb)) return true;
+        String[] ta = na.split(" ");
+        String[] tb = nb.split(" ");
+        if (ta.length == tb.length && ta.length >= 2) {
+            java.util.Arrays.sort(ta);
+            java.util.Arrays.sort(tb);
+            return java.util.Arrays.equals(ta, tb);
+        }
+        return false;
+    }
+
     private boolean matchesTeacherName(Teacher teacher, String candidate) {
         if (teacher == null || candidate == null || candidate.isBlank()) return false;
-        String cNorm = candidate.trim().toLowerCase().replaceAll("^(dr|mr|mrs|ms|prof)\\.?\\s+", "").replaceAll("\\s+", " ");
+        String cRaw = candidate.trim();
+        String cNorm = cRaw.toLowerCase(Locale.ROOT).replaceAll("^(dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s+", "").replaceAll("\\s+", " ");
         String full = (((teacher.getFirstName() != null ? teacher.getFirstName() : "") + " "
-                + (teacher.getLastName() != null ? teacher.getLastName() : "")).trim()).toLowerCase()
-                .replaceAll("^(dr|mr|mrs|ms|prof)\\.?\\s+", "").replaceAll("\\s+", " ");
-        String disp = (teacher.getDisplayName() != null ? teacher.getDisplayName() : "").trim().toLowerCase()
-                .replaceAll("^(dr|mr|mrs|ms|prof)\\.?\\s+", "").replaceAll("\\s+", " ");
-        if (!full.isEmpty() && (cNorm.equals(full) || cNorm.contains(full) || full.contains(cNorm))) return true;
-        if (!disp.isEmpty() && (cNorm.equals(disp) || cNorm.contains(disp) || disp.contains(cNorm))) return true;
-        return teacher.getEmployeeId() != null && candidate.trim().equalsIgnoreCase(teacher.getEmployeeId().trim());
+                + (teacher.getLastName() != null && !".".equals(teacher.getLastName().trim()) ? teacher.getLastName() : "")).trim()).toLowerCase(Locale.ROOT)
+                .replaceAll("^(dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s+", "").replaceAll("\\s+", " ");
+        String disp = (teacher.getDisplayName() != null ? teacher.getDisplayName() : "").trim().toLowerCase(Locale.ROOT)
+                .replaceAll("^(dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s+", "").replaceAll("\\s+", " ");
+        if (!full.isEmpty() && (cNorm.equals(full) || exactOrTokenMatchName(cRaw, full))) return true;
+        if (!disp.isEmpty() && (cNorm.equals(disp) || exactOrTokenMatchName(cRaw, disp))) return true;
+        return teacher.getEmployeeId() != null && cRaw.equalsIgnoreCase(teacher.getEmployeeId().trim());
     }
 
     @DeleteMapping("/{id}")
@@ -549,7 +604,8 @@ public class FacultyLeaveController {
     }
 
     boolean isLeaveCancellationExpired(FacultyLeave leave) {
-        return isLeaveCancellationExpiredAt(leave, LocalDate.now(), LocalTime.now());
+        java.time.ZoneId zone = resolveZone();
+        return isLeaveCancellationExpiredAt(leave, LocalDate.now(zone), LocalTime.now(zone));
     }
 
     boolean isLeaveCancellationExpiredAt(FacultyLeave leave, LocalDate currentDate, LocalTime currentTime) {
@@ -559,15 +615,16 @@ public class FacultyLeaveController {
 
         List<LocalTime> periodEndTimes = new java.util.ArrayList<>();
         String dayName = currentDate.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH);
-        if (timetableRepository != null) {
-            timetableRepository.findByTeacherId(leave.getTeacher().getId()).stream()
-                    .filter(entry -> dayName.equalsIgnoreCase(entry.getDay()))
-                    .map(TimetableEntry::getTimeSlot)
-                    .filter(Objects::nonNull)
-                    .map(slot -> parsePeriodEndTime(slot.getEndTime()))
-                    .filter(Objects::nonNull)
-                    .forEach(periodEndTimes::add);
-        }
+        List<TimetableEntry> teacherEntries = facultyTimetableSyncService != null
+                ? facultyTimetableSyncService.findActiveEntriesForTeacher(leave.getTeacher())
+                : (timetableRepository != null ? timetableRepository.findByTeacherId(leave.getTeacher().getId()) : List.of());
+        teacherEntries.stream()
+                .filter(entry -> entry.getDay() != null && dayName.equalsIgnoreCase(entry.getDay().trim()))
+                .map(TimetableEntry::getTimeSlot)
+                .filter(Objects::nonNull)
+                .map(slot -> parsePeriodEndTime(slot.getEndTime()))
+                .filter(Objects::nonNull)
+                .forEach(periodEndTimes::add);
         LocalTime[] fallbackEndTimes = new LocalTime[] {
                 LocalTime.of(9, 40),
                 LocalTime.of(10, 40),

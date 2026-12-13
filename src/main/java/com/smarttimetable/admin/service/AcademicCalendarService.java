@@ -55,7 +55,7 @@ public class AcademicCalendarService {
         return calendarRepository.findById(id);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public AcademicCalendar createOrUploadCalendar(
             MultipartFile file,
             String title,
@@ -138,6 +138,9 @@ public class AcademicCalendarService {
 
         LocalDate resolvedStart = startDate != null ? startDate : (LocalDate) extractedMeta.get("startDate");
         LocalDate resolvedEnd = endDate != null ? endDate : (LocalDate) extractedMeta.get("endDate");
+        if (resolvedStart != null && resolvedEnd != null && resolvedEnd.isBefore(resolvedStart)) {
+            throw new IllegalArgumentException("Academic calendar endDate cannot be before startDate.");
+        }
 
         String resolvedTitle = title != null && !title.isBlank()
                 ? title.trim()
@@ -166,7 +169,7 @@ public class AcademicCalendarService {
         return calendarRepository.save(cal);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Optional<AcademicCalendar> updateCalendar(Long id, Map<String, Object> body) throws Exception {
         AcademicCalendar cal = calendarRepository.findById(id).orElse(null);
         if (cal == null) return Optional.empty();
@@ -182,10 +185,25 @@ public class AcademicCalendarService {
             cal.setSemesterType(body.get("semesterType").toString().trim().toUpperCase(Locale.ENGLISH));
         }
         if (body.containsKey("startDate")) {
-            cal.setStartDate(parseFlexibleIsoDate(body.get("startDate") != null ? body.get("startDate").toString() : null));
+            Object rawStart = body.get("startDate");
+            String startStr = rawStart != null ? rawStart.toString().trim() : "";
+            LocalDate parsedStart = parseFlexibleIsoDate(startStr);
+            if (!startStr.isEmpty() && !"null".equalsIgnoreCase(startStr) && parsedStart == null) {
+                throw new IllegalArgumentException("Invalid startDate format: " + startStr);
+            }
+            cal.setStartDate(parsedStart);
         }
         if (body.containsKey("endDate")) {
-            cal.setEndDate(parseFlexibleIsoDate(body.get("endDate") != null ? body.get("endDate").toString() : null));
+            Object rawEnd = body.get("endDate");
+            String endStr = rawEnd != null ? rawEnd.toString().trim() : "";
+            LocalDate parsedEnd = parseFlexibleIsoDate(endStr);
+            if (!endStr.isEmpty() && !"null".equalsIgnoreCase(endStr) && parsedEnd == null) {
+                throw new IllegalArgumentException("Invalid endDate format: " + endStr);
+            }
+            cal.setEndDate(parsedEnd);
+        }
+        if (cal.getStartDate() != null && cal.getEndDate() != null && cal.getEndDate().isBefore(cal.getStartDate())) {
+            throw new IllegalArgumentException("Academic calendar endDate cannot be before startDate.");
         }
         if (body.containsKey("firstThirdSatHoliday")) {
             cal.setFirstThirdSatHoliday(Boolean.parseBoolean(String.valueOf(body.get("firstThirdSatHoliday"))));
@@ -239,6 +257,15 @@ public class AcademicCalendarService {
             });
         }
         return true;
+    }
+
+    public boolean isHolidayDate(LocalDate date) {
+        if (date == null) return false;
+        Optional<AcademicCalendar> active = getActiveCalendar();
+        if (active.isEmpty()) {
+            return date.getDayOfWeek() == java.time.DayOfWeek.SUNDAY;
+        }
+        return !Boolean.TRUE.equals(evaluateWorkingDay(active.get(), date).get("workingDay"));
     }
 
     public Map<String, Object> evaluateWorkingDay(AcademicCalendar cal, LocalDate date) {
@@ -446,14 +473,15 @@ public class AcademicCalendarService {
             if (trimmedLine.isEmpty()) continue;
             if (holidayKeywords.matcher(trimmedLine).find()) {
                 Matcher sm = singleDmyPat.matcher(trimmedLine);
-                if (sm.find()) {
+                String baseLabel = trimmedLine.replaceAll(singleDmyPat.pattern(), "").replaceAll("^[-–:\\s]+|[-–:\\s]+$", "").trim();
+                if (baseLabel.isEmpty()) baseLabel = "Declared Holiday";
+                while (sm.find()) {
                     LocalDate d = parseDmyDate(sm.group(1));
                     if (d != null) {
                         Map<String, Object> entry = new LinkedHashMap<>();
                         entry.put("date", d.toString());
                         entry.put("endDate", d.toString());
-                        entry.put("label", trimmedLine.replaceAll(singleDmyPat.pattern(), "").replaceAll("^[-–:\\s]+|[-–:\\s]+$", "").trim());
-                        if (String.valueOf(entry.get("label")).isEmpty()) entry.put("label", "Declared Holiday");
+                        entry.put("label", baseLabel);
                         entry.put("type", "HOLIDAY");
                         holidays.add(entry);
                     }
@@ -470,7 +498,7 @@ public class AcademicCalendarService {
         Map<String, Object> fallback = new LinkedHashMap<>();
         try {
             RestTemplate rt = new RestTemplate();
-            String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" + geminiApiKey.trim();
+            String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent";
             String prompt = "Extract this college Academic Calendar JSON ONLY (no markdown). Fields: "
                     + "academicYear (e.g. '2026-2027'), semesterType ('EVEN' or 'ODD'), "
                     + "startDate ('YYYY-MM-DD'), endDate ('YYYY-MM-DD'), "
@@ -488,18 +516,21 @@ public class AcademicCalendarService {
             );
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("x-goog-api-key", geminiApiKey.trim());
             ResponseEntity<Map> resp = rt.postForEntity(url, new HttpEntity<>(body, headers), Map.class);
             if (!resp.getStatusCode().is2xxSuccessful() || resp.getBody() == null) return fallback;
             List<Map<String, Object>> candidates = (List<Map<String, Object>>) resp.getBody().get("candidates");
             if (candidates == null || candidates.isEmpty()) return fallback;
             Map<String, Object> content = (Map<String, Object>) candidates.get(0).get("content");
             List<Map<String, Object>> parts = content != null ? (List<Map<String, Object>>) content.get("parts") : null;
-            if (parts == null || parts.isEmpty()) return fallback;
+            if (parts == null || parts.isEmpty() || parts.get(0).get("text") == null) return fallback;
             String rawText = String.valueOf(parts.get(0).get("text")).trim();
+            if (rawText.isEmpty() || "null".equalsIgnoreCase(rawText)) return fallback;
             if (rawText.startsWith("```")) {
                 rawText = rawText.replaceAll("^```[a-zA-Z]*\\s*", "").replaceAll("```\\s*$", "").trim();
             }
-            return objectMapper.readValue(rawText, new TypeReference<Map<String, Object>>() {});
+            Map<String, Object> parsed = objectMapper.readValue(rawText, new TypeReference<Map<String, Object>>() {});
+            return parsed != null ? parsed : fallback;
         } catch (Exception ignored) {
             return fallback;
         }

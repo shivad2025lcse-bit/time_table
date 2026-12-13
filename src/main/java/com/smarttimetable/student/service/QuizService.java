@@ -63,7 +63,8 @@ public class QuizService {
         quiz.setTeacher(teacher);
         quiz = quizRepository.save(quiz);
         
-        for (com.smarttimetable.student.dto.QuizCreateRequest.QuestionDto dto : request.questions) {
+        if (request.questions != null) {
+            for (com.smarttimetable.student.dto.QuizCreateRequest.QuestionDto dto : request.questions) {
             QuizQuestion q = new QuizQuestion();
             q.setQuestionText(dto.questionText);
             q.setType(dto.type);
@@ -75,6 +76,7 @@ public class QuizService {
             q.setDifficulty(dto.difficulty);
             q.setQuiz(quiz);
             questionRepository.save(q);
+            }
         }
         return quiz;
     }
@@ -91,25 +93,44 @@ public class QuizService {
     public QuizSubmission submitQuiz(Long quizId, Long studentId, List<StudentAnswer> answers) {
         Quiz quiz = quizRepository.findById(quizId).orElseThrow(() -> new RuntimeException("Quiz not found"));
         Student student = studentRepository.findById(studentId).orElseThrow(() -> new RuntimeException("Student not found"));
-        
+        if (submissionRepository.findByQuizIdAndStudentId(quizId, studentId).isPresent()) {
+            throw new IllegalStateException("You have already submitted this quiz.");
+        }
+
         QuizSubmission submission = new QuizSubmission();
         submission.setQuiz(quiz);
         submission.setStudent(student);
         submission = submissionRepository.save(submission);
-        
-        int totalMaxMarks = 0;
+
+        int totalMaxMarks = (quiz.getQuestions() != null && !quiz.getQuestions().isEmpty())
+                ? quiz.getQuestions().stream().mapToInt(q -> q.getMarks() != null ? q.getMarks() : 0).sum()
+                : 0;
         int totalAwardedMarks = 0;
-        
+        java.util.Set<Long> seenQuestionIds = new java.util.HashSet<>();
+
         for (StudentAnswer answer : answers) {
-            QuizQuestion question = questionRepository.findById(answer.getQuestion().getId()).orElseThrow(() -> new RuntimeException("Question not found"));
+            if (answer.getQuestion() == null || answer.getQuestion().getId() == null) {
+                throw new IllegalArgumentException("Question ID is required.");
+            }
+            Long qId = answer.getQuestion().getId();
+            if (!seenQuestionIds.add(qId)) {
+                continue;
+            }
+            QuizQuestion question = questionRepository.findById(qId).orElseThrow(() -> new RuntimeException("Question not found"));
+            if (question.getQuiz() == null || !question.getQuiz().getId().equals(quizId)) {
+                throw new IllegalArgumentException("Question does not belong to this quiz.");
+            }
             answer.setSubmission(submission);
             answer.setQuestion(question);
-            
-            totalMaxMarks += question.getMarks();
-            
-            // Auto-grade MCQ
+
+            if (totalMaxMarks <= 0 && question.getMarks() != null) {
+                totalMaxMarks += question.getMarks();
+            }
+
             if ("MCQ".equalsIgnoreCase(question.getType())) {
-                if (question.getCorrectAnswer() != null && question.getCorrectAnswer().equalsIgnoreCase(answer.getAnswerText())) {
+                String expected = question.getCorrectAnswer() != null ? question.getCorrectAnswer().trim() : "";
+                String actual = answer.getAnswerText() != null ? answer.getAnswerText().trim() : "";
+                if (!expected.isEmpty() && expected.equalsIgnoreCase(actual)) {
                     answer.setMarksAwarded(question.getMarks());
                     answer.setIsCorrect(true);
                 } else {
@@ -117,11 +138,10 @@ public class QuizService {
                     answer.setIsCorrect(false);
                 }
             } else {
-                // Descriptive: basic text match or 0
-                answer.setMarksAwarded(0); 
+                answer.setMarksAwarded(0);
                 answer.setIsCorrect(false);
             }
-            
+
             totalAwardedMarks += answer.getMarksAwarded();
             answerRepository.save(answer);
         }
@@ -143,6 +163,7 @@ public class QuizService {
         }
 
         List<TopicPerformance> existingPerformances = topicPerformanceRepository.findByStudentId(studentId);
+        String quizSubject = (quiz.getSubjectName() != null && !quiz.getSubjectName().isBlank()) ? quiz.getSubjectName().trim() : "General";
         for (java.util.Map.Entry<String, int[]> entry : topicStats.entrySet()) {
             String topic = entry.getKey();
             int correct = entry.getValue()[0];
@@ -150,17 +171,18 @@ public class QuizService {
             double currentScore = ((double) correct / total) * 100;
 
             TopicPerformance tp = existingPerformances.stream()
-                .filter(p -> p.getTopicName().equalsIgnoreCase(topic))
+                .filter(p -> p.getTopicName() != null && p.getTopicName().equalsIgnoreCase(topic)
+                        && (p.getSubjectName() == null || p.getSubjectName().equalsIgnoreCase(quizSubject)))
                 .findFirst()
                 .orElse(new TopicPerformance());
-            
+
             if (tp.getId() == null) {
                 tp.setStudent(student);
                 tp.setTopicName(topic);
-                tp.setSubjectName(quiz.getSubjectName() != null ? quiz.getSubjectName() : "General");
+                tp.setSubjectName(quizSubject);
                 tp.setPercentage(currentScore);
             } else {
-                // Moving average or simple average with new attempt
+                tp.setSubjectName(quizSubject);
                 tp.setPercentage((tp.getPercentage() + currentScore) / 2);
             }
 
@@ -177,6 +199,9 @@ public class QuizService {
                 .stream().filter(a -> a.getIsCorrect() == null || !a.getIsCorrect())
                 .collect(Collectors.toList());
             String analysis = aiEvaluationService.analyzeWeakness(incorrect);
+            if (analysis != null && analysis.length() > 1950) {
+                analysis = analysis.substring(0, 1950);
+            }
             submission.setAiWeaknessAnalysis(analysis);
         }
         
@@ -217,19 +242,19 @@ public class QuizService {
     public void deleteQuiz(Long quizId) {
         Quiz quiz = quizRepository.findById(quizId)
             .orElseThrow(() -> new RuntimeException("Quiz not found with id: " + quizId));
-        
+
         List<QuizSubmission> submissions = submissionRepository.findByQuizId(quizId);
         for (QuizSubmission sub : submissions) {
-            // Explicitly delete answers for each submission
-            answerRepository.deleteAll(sub.getAnswers());
+            if (sub.getAnswers() != null && !sub.getAnswers().isEmpty()) {
+                answerRepository.deleteAll(sub.getAnswers());
+                sub.getAnswers().clear();
+            }
         }
-        answerRepository.flush(); // Force execution of DELETE FROM student_answers
+        answerRepository.flush();
 
-        // Explicitly delete submissions
         submissionRepository.deleteAll(submissions);
-        submissionRepository.flush(); // Force execution of DELETE FROM quiz_submissions
+        submissionRepository.flush();
 
-        // Now safe to delete quiz and its questions
         quizRepository.delete(quiz);
     }
 }

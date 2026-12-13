@@ -14,12 +14,14 @@ import com.smarttimetable.student.repository.StudentRepository;
 import com.smarttimetable.admin.repository.SubjectRepository;
 import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.advisor.repository.TimetableRepository;
+import com.smarttimetable.faculty.service.FacultyTimetableSyncService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 public class DashboardService {
@@ -51,6 +53,9 @@ public class DashboardService {
     @Autowired
     private ConflictService conflictService;
 
+    @Autowired(required = false)
+    private FacultyTimetableSyncService facultyTimetableSyncService;
+
     public DashboardStatsDto getDashboardStats() {
         DashboardStatsDto dto = new DashboardStatsDto();
 
@@ -61,7 +66,10 @@ public class DashboardService {
         dto.setTotalLabs(laboratoryRepository.count());
         dto.setTotalSections(sectionRepository.count());
 
-        List<TimetableEntry> entries = timetableRepository.findAll();
+        List<TimetableEntry> allEntries = timetableRepository.findAll();
+        List<TimetableEntry> entries = facultyTimetableSyncService != null
+                ? facultyTimetableSyncService.filterActiveSemesterEntries(allEntries)
+                : allEntries;
         dto.setTimetableGenerated(!entries.isEmpty());
 
         var conflicts = conflictService.checkConflicts(entries);
@@ -75,19 +83,29 @@ public class DashboardService {
         }
         dto.setStudentsByDepartment(studentDeptMap);
 
-        // Faculty Workload (assigned timetable periods)
+        // Faculty Workload (active-semester assigned timetable periods)
         Map<String, Long> workloadMap = new HashMap<>();
         List<Teacher> teachers = teacherRepository.findAll();
         for (Teacher t : teachers) {
-            workloadMap.put(t.getName(), (long) timetableRepository.findByTeacherId(t.getId()).size());
+            long count = facultyTimetableSyncService != null
+                    ? facultyTimetableSyncService.findActiveEntriesForTeacher(t).size()
+                    : entries.stream().filter(e -> e.getTeacher() != null && Objects.equals(e.getTeacher().getId(), t.getId())).count();
+            String label = t.getDisplayName() != null && !t.getDisplayName().isBlank() ? t.getDisplayName() : t.getName();
+            if (workloadMap.containsKey(label) && t.getEmployeeId() != null) {
+                label = label + " (" + t.getEmployeeId() + ")";
+            }
+            workloadMap.put(label, count);
         }
         dto.setFacultyWorkload(workloadMap);
 
-        // Classroom Utilization (assigned timetable periods)
+        // Classroom Utilization (active-semester assigned timetable periods)
         Map<String, Long> roomUtilMap = new HashMap<>();
         List<Classroom> classrooms = classroomRepository.findAll();
         for (Classroom c : classrooms) {
-            roomUtilMap.put(c.getRoomNumber(), (long) timetableRepository.findByClassroomId(c.getId()).size());
+            long count = entries.stream()
+                    .filter(e -> e.getClassroom() != null && Objects.equals(e.getClassroom().getId(), c.getId()))
+                    .count();
+            roomUtilMap.put(c.getRoomNumber(), count);
         }
         dto.setClassroomUtilization(roomUtilMap);
 

@@ -41,11 +41,30 @@ public class SubjectController {
     public ResponseEntity<Subject> updateSubject(@PathVariable Long id, @RequestBody Subject subjectDetails) {
         return subjectService.getSubjectById(id)
                 .map(existing -> {
-                    existing.setSubjectName(subjectDetails.getSubjectName());
-                    existing.setSubjectCode(subjectDetails.getSubjectCode());
-                    existing.setCredits(subjectDetails.getCredits());
-                    existing.setWeeklyHours(subjectDetails.getWeeklyHours());
-                    existing.setType(subjectDetails.getType());
+                    if (subjectDetails.getSubjectName() != null && !subjectDetails.getSubjectName().isBlank()) {
+                        existing.setSubjectName(subjectDetails.getSubjectName().trim());
+                    }
+                    if (subjectDetails.getSubjectCode() != null && !subjectDetails.getSubjectCode().isBlank()) {
+                        existing.setSubjectCode(subjectDetails.getSubjectCode().trim());
+                    }
+                    if (subjectDetails.getCredits() != null) {
+                        existing.setCredits(subjectDetails.getCredits());
+                    }
+                    if (subjectDetails.getWeeklyHours() != null) {
+                        existing.setWeeklyHours(subjectDetails.getWeeklyHours());
+                    }
+                    if (subjectDetails.getType() != null) {
+                        existing.setType(subjectDetails.getType());
+                    }
+                    if (subjectDetails.getSemester() != null) {
+                        existing.setSemester(subjectDetails.getSemester());
+                    }
+                    if (subjectDetails.getDepartment() != null) {
+                        existing.setDepartment(subjectDetails.getDepartment());
+                    }
+                    if (subjectDetails.getAssignedTeacher() != null) {
+                        existing.setAssignedTeacher(subjectDetails.getAssignedTeacher());
+                    }
                     return ResponseEntity.ok(subjectService.saveSubject(existing));
                 })
                 .orElse(ResponseEntity.notFound().build());

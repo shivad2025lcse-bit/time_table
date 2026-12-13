@@ -49,10 +49,11 @@ public final class AcademicYearUtils {
     public static Integer parseYearToInt(String y) {
         if (y == null || y.isBlank()) return null;
         String u = y.trim().toUpperCase(Locale.ROOT);
-        if (u.equals("I") || u.startsWith("1")) return 1;
-        if (u.equals("II") || u.startsWith("2")) return 2;
-        if (u.equals("III") || u.startsWith("3")) return 3;
-        if (u.equals("IV") || u.startsWith("4")) return 4;
+        if (u.matches("^\\d{4}.*")) return null;
+        if (u.matches("^(?:IV|4)(?:\\b|\\s|$).*")) return 4;
+        if (u.matches("^(?:III|3)(?:\\b|\\s|$).*")) return 3;
+        if (u.matches("^(?:II|2)(?:\\b|\\s|$).*")) return 2;
+        if (u.matches("^(?:I|1)(?:\\b|\\s|$).*")) return 1;
         return null;
     }
 
@@ -102,7 +103,8 @@ public final class AcademicYearUtils {
         String fallbackAy = !prefAy.isEmpty()
                 ? prefAy
                 : normalizeAcademicYear(section.getActiveAcademicYear());
-        String fallbackLayout = (sem == null || Objects.equals(section.getSemester(), sem))
+        boolean sameAy = prefAy.isEmpty() || academicYearMatches(section.getActiveAcademicYear(), prefAy);
+        String fallbackLayout = ((sem == null || Objects.equals(section.getSemester(), sem)) && sameAy)
                 ? section.getTimetableLayoutJson()
                 : null;
         return new ResolvedSectionTarget(sem, fallbackAy, fallbackLayout);

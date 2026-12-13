@@ -202,7 +202,10 @@ public class AiTimetableParserService {
             try {
                 String jsonText = callGeminiVision(imageBytes, imageMime);
                 Map<String, Object> parsed = objectMapper.readValue(jsonText, new TypeReference<Map<String, Object>>() {});
-                if (parsed.get("error") == null && countValidGridEntries(parsed.get("data")) >= 2) {
+                if (parsed != null && parsed.get("error") != null) {
+                    throw new IllegalArgumentException(INVALID_TIMETABLE_MSG);
+                }
+                if (parsed != null && countValidGridEntries(parsed.get("data")) >= 2) {
                     parsed.putIfAbsent("previewImage", previewImageDataUrl);
                     if (pdfParsed != null && !pdfParsed.metadata.isEmpty()) {
                         parsed.put("metadata", pdfParsed.metadata);
@@ -212,6 +215,8 @@ public class AiTimetableParserService {
                     return parsed;
                 }
                 System.err.println("[AiTimetableParser] Gemini vision returned an incomplete timetable, falling back to client OCR.");
+            } catch (IllegalArgumentException ex) {
+                throw ex;
             } catch (Exception ex) {
                 System.err.println("[AiTimetableParser] Gemini vision failed, falling back to client OCR: " + ex.getMessage());
             }
@@ -284,9 +289,9 @@ public class AiTimetableParserService {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> content = (Map<String, Object>) candidates.get(0).get("content");
                 @SuppressWarnings("unchecked")
-                List<Map<String, Object>> resParts = (List<Map<String, Object>>) content.get("parts");
-                if (resParts != null && !resParts.isEmpty()) {
-                    String jsonText = ((String) resParts.get(0).get("text")).trim();
+                List<Map<String, Object>> resParts = content != null ? (List<Map<String, Object>>) content.get("parts") : null;
+                if (resParts != null && !resParts.isEmpty() && resParts.get(0).get("text") != null) {
+                    String jsonText = String.valueOf(resParts.get(0).get("text")).trim();
                     if (jsonText.startsWith("```json")) jsonText = jsonText.substring(7);
                     if (jsonText.startsWith("```")) jsonText = jsonText.substring(3);
                     if (jsonText.endsWith("```")) jsonText = jsonText.substring(0, jsonText.length() - 3);
@@ -1293,7 +1298,7 @@ public class AiTimetableParserService {
             if (!names.contains(cleaned)) names.add(cleaned);
         }
         if (names.isEmpty()) return "";
-        return names.get(0);
+        return String.join(" / ", names);
     }
 
     private List<List<WordToken>> groupIntoYRows(List<WordToken> tokens, float tolerance) {

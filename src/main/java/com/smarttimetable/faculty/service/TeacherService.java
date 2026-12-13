@@ -184,22 +184,10 @@ public class TeacherService {
         String initialPassword = "password123";
 
         String chosenUsername = null;
-        User chosenUser = null;
-        for (int attempt = 0; attempt < 100; attempt++) {
+        for (int attempt = 0; attempt < 200; attempt++) {
             String candidate = attempt == 0 ? (prefix + "012345") : (prefix + (attempt + 1) + "012345");
-            Optional<User> existingUserOpt = userRepository.findByUsernameIgnoreCase(candidate);
-            if (existingUserOpt.isEmpty()) {
+            if (userRepository.findByUsernameIgnoreCase(candidate).isEmpty()) {
                 chosenUsername = candidate;
-                break;
-            }
-            User existingUser = existingUserOpt.get();
-            boolean belongsToOtherRole = existingUser.getRole() != null && existingUser.getRole() != Role.ROLE_FACULTY;
-            boolean linkedToOtherTeacher = teacherRepository.findByUserId(existingUser.getId())
-                    .filter(t -> !Objects.equals(t.getId(), teacher.getId()))
-                    .isPresent();
-            if (!belongsToOtherRole && !linkedToOtherTeacher) {
-                chosenUsername = existingUser.getUsername();
-                chosenUser = existingUser;
                 break;
             }
         }
@@ -211,22 +199,14 @@ public class TeacherService {
                 ? teacher.getCollegeEmail().trim()
                 : (chosenUsername + "@sece.ac.in");
 
-        if (chosenUser == null) {
-            chosenUser = new User(
-                    chosenUsername,
-                    passwordEncoder.encode(initialPassword),
-                    initialPassword,
-                    Role.ROLE_FACULTY,
-                    userEmail,
-                    true
-            );
-        } else {
-            chosenUser.setPassword(passwordEncoder.encode(initialPassword));
-            chosenUser.setRawPassword(initialPassword);
-            chosenUser.setEmail(userEmail);
-            chosenUser.setRole(Role.ROLE_FACULTY);
-            chosenUser.setActive(true);
-        }
+        User chosenUser = new User(
+                chosenUsername,
+                passwordEncoder.encode(initialPassword),
+                initialPassword,
+                Role.ROLE_FACULTY,
+                userEmail,
+                true
+        );
 
         chosenUser = userRepository.save(chosenUser);
         teacher.setUser(chosenUser);
@@ -241,16 +221,28 @@ public class TeacherService {
         if (dept.getId() != null) return dept;
         Department existingDept = null;
         if (dept.getCode() != null && !dept.getCode().isBlank()) {
-            existingDept = departmentRepository.findByCode(dept.getCode().trim()).orElse(null);
-        } else if (dept.getName() != null && !dept.getName().isBlank()) {
-            existingDept = departmentRepository.findByName(dept.getName().trim()).orElse(null);
+            String codeClean = dept.getCode().trim();
+            existingDept = departmentRepository.findByCode(codeClean)
+                    .or(() -> departmentRepository.findAll().stream()
+                            .filter(d -> d.getCode() != null && d.getCode().trim().equalsIgnoreCase(codeClean))
+                            .findFirst())
+                    .orElse(null);
+        }
+        if (existingDept == null && dept.getName() != null && !dept.getName().isBlank()) {
+            String nameClean = dept.getName().trim();
+            existingDept = departmentRepository.findByName(nameClean)
+                    .or(() -> departmentRepository.findAll().stream()
+                            .filter(d -> d.getName() != null && d.getName().trim().equalsIgnoreCase(nameClean))
+                            .findFirst())
+                    .orElse(null);
         }
         if (existingDept != null) return existingDept;
 
-        if (dept.getName() == null && dept.getCode() != null) {
+        if ((dept.getName() == null || dept.getName().isBlank()) && dept.getCode() != null && !dept.getCode().isBlank()) {
             dept.setName(dept.getCode().trim());
-        } else if (dept.getCode() == null && dept.getName() != null) {
-            dept.setCode(dept.getName().substring(0, Math.min(4, dept.getName().length())).toUpperCase());
+        } else if ((dept.getCode() == null || dept.getCode().isBlank()) && dept.getName() != null && !dept.getName().isBlank()) {
+            String n = dept.getName().trim();
+            dept.setCode(n.substring(0, Math.min(4, n.length())).toUpperCase(Locale.ROOT));
         }
         return departmentRepository.save(dept);
     }
@@ -349,9 +341,9 @@ public class TeacherService {
         if (jdbcTemplate == null) return;
         try { jdbcTemplate.execute("ALTER TABLE teachers ALTER COLUMN personal_email SET NULL"); } catch (Exception ignored) {}
         try { jdbcTemplate.execute("ALTER TABLE teachers ALTER COLUMN last_name SET NULL"); } catch (Exception ignored) {}
-        try { jdbcTemplate.execute("UPDATE teachers SET personal_email = NULL WHERE personal_email IS NOT NULL"); } catch (Exception ignored) {}
     }
 
+    @Transactional
     public Teacher saveTeacher(Teacher teacher) {
         if (teacher.getFirstName() != null) teacher.setFirstName(teacher.getFirstName().trim());
         if (teacher.getLastName() == null) teacher.setLastName("");
@@ -454,7 +446,9 @@ public class TeacherService {
                     || full.startsWith("[")
                     || (t.getDisplayName() != null && t.getDisplayName().trim().startsWith("["))
                     || full.matches("^(?:activity\\s*hour|placement\\s*team|domain\\s*experts|class\\s*advisor|respective\\s*coe.*|tba|free|nil|none)$")
-                    || full.replaceAll("[^a-z]", "").length() < 3;
+                    || (full.replaceAll("[^a-z]", "").length() < 3
+                            && (t.getDisplayName() == null || t.getDisplayName().replaceAll("[^a-zA-Z]", "").length() < 3)
+                            && timetableRepository.findByTeacherId(t.getId()).isEmpty());
 
             if (userMatch || regMatch || emailMatch || syntheticStudentImportMatch || ocrOrPlaceholderJunk) {
                 if (t.getUser() != null && t.getUser().getUsername() != null) {
@@ -635,6 +629,38 @@ public class TeacherService {
                     s.setAssignedTeacher(primary);
                     subjectRepository.save(s);
                 }
+            }
+        }
+        if (facultyLeaveRepository != null) {
+            var existingPrimaryDates = facultyLeaveRepository.findByTeacherIdOrderByDateAsc(primary.getId()).stream()
+                    .map(com.smarttimetable.faculty.entity.FacultyLeave::getDate)
+                    .filter(Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
+            for (var lv : facultyLeaveRepository.findByTeacherIdOrderByDateAsc(dup.getId())) {
+                if (lv.getDate() != null && existingPrimaryDates.add(lv.getDate())) {
+                    lv.setTeacher(primary);
+                    facultyLeaveRepository.save(lv);
+                }
+            }
+        }
+        if (temporaryTimetableChangeRepository != null) {
+            for (var ch : temporaryTimetableChangeRepository.findAll()) {
+                boolean dirty = false;
+                if (ch.getOriginalFaculty() != null && Objects.equals(ch.getOriginalFaculty().getId(), dup.getId())) {
+                    ch.setOriginalFaculty(primary);
+                    dirty = true;
+                }
+                if (ch.getReplacementFaculty() != null && Objects.equals(ch.getReplacementFaculty().getId(), dup.getId())) {
+                    ch.setReplacementFaculty(primary);
+                    dirty = true;
+                }
+                if (dirty) temporaryTimetableChangeRepository.save(ch);
+            }
+        }
+        if (quizRepository != null) {
+            for (var q : quizRepository.findByTeacherId(dup.getId())) {
+                q.setTeacher(primary);
+                quizRepository.save(q);
             }
         }
         deleteTeacher(dup.getId());

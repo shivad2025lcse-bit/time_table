@@ -39,7 +39,10 @@ public class EmailSubscriptionService {
         return toResponseMap(user, sub);
     }
 
-    @Transactional
+    @org.springframework.beans.factory.annotation.Value("${app.email.expose-dev-otp:true}")
+    private boolean exposeDevOtp = true;
+
+    @Transactional(noRollbackFor = IllegalArgumentException.class)
     public Map<String, Object> registerOrSendOtp(User user, String rawEmail) {
         String email = rawEmail != null ? rawEmail.trim().toLowerCase() : "";
         if (email.isEmpty() || !EMAIL_PATTERN.matcher(email).matches()) {
@@ -91,16 +94,19 @@ public class EmailSubscriptionService {
         Map<String, Object> res = toResponseMap(user, sub);
         res.put("deliveryStatus", deliveryStatus);
         if ("SIMULATED".equalsIgnoreCase(deliveryStatus)) {
-            // In local/dev environments without Brevo/SMTP credentials, surface dev OTP so verification can be completed immediately
-            res.put("simulatedOtp", otp);
-            res.put("message", "No live email provider (Brevo/SMTP) is configured yet, so no external inbox email was sent. Local Dev OTP: " + otp);
+            if (exposeDevOtp) {
+                res.put("simulatedOtp", otp);
+                res.put("message", "No live email provider (Brevo/SMTP) is configured yet, so no external inbox email was sent. Local Dev OTP: " + otp);
+            } else {
+                res.put("message", "Email provider is not configured on this server.");
+            }
         } else {
             res.put("message", "A 6-digit OTP has been sent to " + email + ". Please check your inbox (and spam folder).");
         }
         return res;
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = {IllegalArgumentException.class, IllegalStateException.class})
     public Map<String, Object> verifyOtp(User user, String rawOtp) {
         String otp = rawOtp != null ? rawOtp.trim() : "";
         if (!otp.matches("^\\d{6}$")) {

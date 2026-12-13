@@ -189,9 +189,26 @@ public class EmailNotificationService {
         return res;
     }
 
+    public void dispatchTemporaryChangeEmailsAsync(Long changeId, String eventType, Integer revision) {
+        if (changeId == null) return;
+        Runnable task = () -> executeAsyncDispatch(changeId, eventType, revision);
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            task.run();
+                        }
+                    }
+            );
+        } else {
+            task.run();
+        }
+    }
+
     @Async
     @Transactional
-    public void dispatchTemporaryChangeEmailsAsync(Long changeId, String eventType, Integer revision) {
+    public void executeAsyncDispatch(Long changeId, String eventType, Integer revision) {
         try {
             TemporaryTimetableChange change = changeRepository.findById(changeId).orElse(null);
             if (change == null) return;
@@ -262,9 +279,11 @@ public class EmailNotificationService {
                 EmailSubscription sub = subByUserId.get(st.getUser().getId());
                 if (sub != null) {
                     String email = sub.getEmail().trim().toLowerCase();
+                    String fullStName = ((st.getFirstName() != null ? st.getFirstName() : "") + " "
+                            + (st.getLastName() != null ? st.getLastName() : "")).trim();
                     uniqueByEmail.putIfAbsent(email, new RecipientTarget(
                             st.getUser(),
-                            (st.getFirstName() + " " + st.getLastName()).trim(),
+                            fullStName.isEmpty() ? st.getUser().getUsername() : fullStName,
                             email,
                             "STUDENT"
                     ));
@@ -405,6 +424,9 @@ public class EmailNotificationService {
         if ("TEMP_CHANGE_MODIFIED".equals(eventType)) {
             return "Updated Temporary Timetable Change - " + sec;
         }
+        if (change.getChangeType() == null) {
+            return "Temporary Timetable Change - " + sec;
+        }
         return switch (change.getChangeType()) {
             case PERIOD_CANCELLATION -> "Period Cancelled Notification - " + sec;
             case FACULTY_SUBSTITUTION -> "Faculty Substitution Alert - " + sec;
@@ -434,7 +456,9 @@ public class EmailNotificationService {
             headline = "An active temporary timetable change has been <strong>MODIFIED</strong>. Please review the latest details below.";
             accent = "#f59e0b";
         } else {
-            headline = switch (c.getChangeType()) {
+            headline = c.getChangeType() == null
+                    ? "An important <strong>TEMPORARY TIMETABLE CHANGE</strong> has been published."
+                    : switch (c.getChangeType()) {
                 case PERIOD_CANCELLATION -> "A scheduled period has been temporarily <strong>CANCELLED</strong> for the date below.";
                 case FACULTY_SUBSTITUTION -> "A <strong>FACULTY SUBSTITUTION</strong> has been arranged for your schedule.";
                 case CLASSROOM_CHANGE -> "There is a temporary <strong>CLASSROOM / VENUE CHANGE</strong> for the period below.";
@@ -466,7 +490,7 @@ public class EmailNotificationService {
                 row("Academic Year / Batch", esc(yearStr + (c.getBatch() != null && !c.getBatch().isBlank() ? " (" + c.getBatch() + ")" : ""))) +
                 row("Section", esc(c.getSectionName())) +
                 row("Period", "Period " + (c.getPeriodNumber() != null ? c.getPeriodNumber() : "-")) +
-                row("Change Type", esc(c.getChangeType().name().replace('_', ' '))) +
+                row("Change Type", esc(c.getChangeType() != null ? c.getChangeType().name().replace('_', ' ') : "SCHEDULE CHANGE")) +
                 row("Original Subject", esc(orDash(c.getOriginalSubjectName()))) +
                 row("Updated Subject", esc(orDash(c.getUpdatedSubjectName()))) +
                 row("Original Faculty", esc(orDash(c.getOriginalFacultyName()))) +

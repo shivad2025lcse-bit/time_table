@@ -21,24 +21,48 @@ public class NotificationService {
     private SectionRepository sectionRepository;
 
     public StudentNotificationRegistration registerEmailOrPhone(String name, String email, String phone, String role, Long sectionId) {
-        Section section = null;
-        if (sectionId != null) {
-            section = sectionRepository.findById(sectionId).orElse(null);
+        String cleanEmail = email != null ? email.trim() : "";
+        String cleanPhone = phone != null ? phone.trim() : "";
+        Section section = sectionId != null ? sectionRepository.findById(sectionId).orElse(null) : null;
+
+        List<StudentNotificationRegistration> existing = sectionId != null
+                ? notificationRepository.findBySectionId(sectionId)
+                : notificationRepository.findAll();
+        for (StudentNotificationRegistration reg : existing) {
+            boolean emailMatch = !cleanEmail.isEmpty() && reg.getEmail() != null && cleanEmail.equalsIgnoreCase(reg.getEmail().trim());
+            boolean phoneMatch = !cleanPhone.isEmpty() && reg.getPhone() != null && cleanPhone.equalsIgnoreCase(reg.getPhone().trim());
+            if (emailMatch || phoneMatch) {
+                reg.setStudentName(name != null ? name.trim() : reg.getStudentName());
+                if (!cleanEmail.isEmpty()) reg.setEmail(cleanEmail);
+                if (!cleanPhone.isEmpty()) reg.setPhone(cleanPhone);
+                if (role != null && !role.isBlank()) reg.setUserRole(role.trim());
+                reg.setActive(true);
+                return notificationRepository.save(reg);
+            }
         }
 
-        StudentNotificationRegistration registration = new StudentNotificationRegistration(name, email, phone, role, section, true);
+        StudentNotificationRegistration registration = new StudentNotificationRegistration(
+                name != null ? name.trim() : "Member", cleanEmail, cleanPhone, role, section, true);
         return notificationRepository.save(registration);
     }
 
     public List<StudentNotificationRegistration> getRegistrationsBySection(Long sectionId) {
-        return notificationRepository.findBySectionId(sectionId);
+        return notificationRepository.findBySectionId(sectionId).stream()
+                .filter(StudentNotificationRegistration::isActive)
+                .toList();
     }
 
     public Map<String, Object> sendSmsNotification(Long sectionId, String subjectName, String day, String timeSlotLabel, String message) {
-        List<StudentNotificationRegistration> subscribers = notificationRepository.findAll();
-        if (sectionId != null) {
-            subscribers = notificationRepository.findBySectionId(sectionId);
-        }
+        List<StudentNotificationRegistration> rawSubs = sectionId != null
+                ? notificationRepository.findBySectionId(sectionId)
+                : notificationRepository.findAll();
+        List<StudentNotificationRegistration> subscribers = rawSubs.stream()
+                .filter(StudentNotificationRegistration::isActive)
+                .toList();
+
+        long phoneCount = subscribers.stream()
+                .filter(s -> s.getPhone() != null && !s.getPhone().isBlank())
+                .count();
 
         Section section = sectionId != null ? sectionRepository.findById(sectionId).orElse(null) : null;
 
@@ -47,7 +71,8 @@ public class NotificationService {
         result.put("subjectName", subjectName);
         result.put("day", day);
         result.put("timeSlot", timeSlotLabel);
-        result.put("totalSmsRecipients", subscribers.size());
+        result.put("totalSmsRecipients", phoneCount);
+        result.put("totalActiveSubscribers", subscribers.size());
         result.put("message", message);
         result.put("status", "SUCCESS");
 

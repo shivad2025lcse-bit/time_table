@@ -121,7 +121,7 @@ public class StudentDashboardController {
         response.put("date", today.toString());
         response.put("day", dayFormatted);
 
-        Map<String, Object> effectiveToday = temporaryTimetableService.getEffectiveSectionTimetable(section.getId(), today, targetSem);
+        Map<String, Object> effectiveToday = temporaryTimetableService.getEffectiveSectionTimetable(section.getId(), today, targetSem, targetAy);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> effectiveSlots = (List<Map<String, Object>>) effectiveToday.getOrDefault("slots", List.of());
         Map<Integer, Map<String, Object>> effByPeriod = new HashMap<>();
@@ -190,7 +190,7 @@ public class StudentDashboardController {
                         nextPeriod = extractPeriodDetails(allSlots.get(i + 1), todayEntries, effByPeriod);
                     }
                     break;
-                } else if (currentTime.isAfter(end) && i + 1 < allSlots.size()) {
+                } else if (!currentTime.isBefore(end) && i + 1 < allSlots.size()) {
                     TimeSlot nextSlot = allSlots.get(i + 1);
                     LocalTime nextStart = parseTime(nextSlot.getStartTime());
                     if (currentTime.isBefore(nextStart)) {
@@ -333,7 +333,9 @@ public class StudentDashboardController {
         period.put("endTime", formatDisplayTime(slot.getEndTime()));
         
         TimetableEntry entry = entries.stream()
-            .filter(e -> e.getTimeSlot().getId().equals(slot.getId()))
+            .filter(e -> e.getTimeSlot() != null
+                    && (Objects.equals(e.getTimeSlot().getId(), slot.getId())
+                            || (slot.getSlotNumber() != null && Objects.equals(e.getTimeSlot().getSlotNumber(), slot.getSlotNumber()))))
             .findFirst()
             .orElse(null);
             
@@ -355,8 +357,9 @@ public class StudentDashboardController {
     }
 
     private String resolveYearLabel(Student student, Section section) {
-        Integer sem = student.getSemester() != null ? student.getSemester() : section.getSemester();
+        if (student.getSemester() != null) return String.valueOf((student.getSemester() + 1) / 2);
         if (section.getYear() != null) return String.valueOf(section.getYear());
+        Integer sem = section.getSemester();
         if (sem != null) return String.valueOf((sem + 1) / 2);
         if (section.getSectionName() != null) {
             String first = section.getSectionName().trim().split("\\s+")[0].toUpperCase();
@@ -552,7 +555,7 @@ public class StudentDashboardController {
                         nextPeriod = buildWindowPeriodMap(windows.get(i + 1), todayEntries, effByPeriod);
                     }
                     break;
-                } else if (currentTime.isAfter(w.end()) && i + 1 < windows.size() && currentTime.isBefore(windows.get(i + 1).start())) {
+                } else if (!currentTime.isBefore(w.end()) && i + 1 < windows.size() && currentTime.isBefore(windows.get(i + 1).start())) {
                     LayoutSlotWindow nextW = windows.get(i + 1);
                     status = determineBreakName(w.end(), nextW.start());
                     currentPeriod = new HashMap<>();

@@ -59,13 +59,14 @@ public class EmailSubscriptionController {
 
     @PutMapping("/toggle")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<?> toggle(@RequestBody Map<String, Object> request, Authentication authentication) {
+    public ResponseEntity<?> toggle(@RequestBody(required = false) Map<String, Object> request, Authentication authentication) {
         try {
             User user = requireUser(authentication);
-            boolean enabled = Boolean.TRUE.equals(request.get("enabled"));
+            Object rawEnabled = request != null ? request.get("enabled") : null;
+            boolean enabled = rawEnabled instanceof Boolean b ? b : Boolean.parseBoolean(String.valueOf(rawEnabled));
             return ResponseEntity.ok(subscriptionService.toggleNotifications(user, enabled));
         } catch (Exception ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Toggle failed."));
         }
     }
 

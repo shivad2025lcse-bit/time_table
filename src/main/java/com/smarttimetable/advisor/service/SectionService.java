@@ -2,8 +2,11 @@ package com.smarttimetable.advisor.service;
 
 import com.smarttimetable.advisor.entity.Section;
 import com.smarttimetable.advisor.repository.SectionRepository;
+import com.smarttimetable.advisor.repository.SectionSemesterTimetableRepository;
+import com.smarttimetable.advisor.repository.TimetableRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -13,6 +16,12 @@ public class SectionService {
 
     @Autowired
     private SectionRepository sectionRepository;
+
+    @Autowired(required = false)
+    private SectionSemesterTimetableRepository sectionSemesterTimetableRepository;
+
+    @Autowired(required = false)
+    private TimetableRepository timetableRepository;
 
     public List<Section> getAllSections() {
         return sectionRepository.findAll();
@@ -26,7 +35,8 @@ public class SectionService {
         if (section != null && section.getSectionName() != null) {
             String normalized = normalizeSectionName(section.getSectionName());
             section.setSectionName(normalized);
-            Optional<Section> existing = sectionRepository.findBySectionName(normalized);
+            Optional<Section> existing = sectionRepository.findBySectionName(normalized)
+                    .or(() -> sectionRepository.findBySectionNameIgnoreCase(normalized));
             if (existing.isPresent() && (section.getId() == null || !existing.get().getId().equals(section.getId()))) {
                 return existing.get();
             }
@@ -46,7 +56,14 @@ public class SectionService {
         return clean;
     }
 
+    @Transactional
     public void deleteSection(Long id) {
+        if (timetableRepository != null) {
+            timetableRepository.deleteBySectionId(id);
+        }
+        if (sectionSemesterTimetableRepository != null) {
+            sectionSemesterTimetableRepository.deleteBySectionId(id);
+        }
         sectionRepository.deleteById(id);
     }
 }

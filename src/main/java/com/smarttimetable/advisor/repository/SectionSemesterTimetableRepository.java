@@ -17,4 +17,6 @@ public interface SectionSemesterTimetableRepository extends JpaRepository<Sectio
     List<SectionSemesterTimetable> findBySectionIdAndSemesterOrderByLastUploadedAtDesc(Long sectionId, Integer semester);
 
     List<SectionSemesterTimetable> findAllByOrderByLastUploadedAtDesc();
+
+    void deleteBySectionId(Long sectionId);
 }

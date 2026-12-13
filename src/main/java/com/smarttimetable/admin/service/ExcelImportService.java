@@ -389,6 +389,9 @@ public class ExcelImportService {
             return parseCsvRows(file.getInputStream());
         }
         try (Workbook workbook = WorkbookFactory.create(file.getInputStream())) {
+            if (workbook.getNumberOfSheets() == 0) {
+                return Collections.emptyList();
+            }
             Sheet sheet = workbook.getSheetAt(0);
             DataFormatter formatter = new DataFormatter(Locale.ENGLISH);
             FormulaEvaluator evaluator = workbook.getCreationHelper().createFormulaEvaluator();
@@ -492,10 +495,11 @@ public class ExcelImportService {
                 continue;
             }
             java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("(?:period|hour|slot|p)?\\s*([1-7])\\b")
+                    .compile("^(?:period|hour|slot|p)\\s*[-.:#]?\\s*([1-7])\\b.*|^([1-7])$")
                     .matcher(norm);
             if (m.find()) {
-                int period = Integer.parseInt(m.group(1));
+                String g = m.group(1) != null ? m.group(1) : m.group(2);
+                int period = Integer.parseInt(g);
                 if (!map.containsValue(period)) {
                     map.put(c, period);
                 }
@@ -875,9 +879,9 @@ public class ExcelImportService {
         int savedCount = 0;
         if (gridData != null && !slots.isEmpty()) {
             for (Map.Entry<String, Map<String, String>> dayEntry : gridData.entrySet()) {
-                String day = dayEntry.getKey();
+                String day = normalizeDayName(dayEntry.getKey());
                 Map<String, String> periods = dayEntry.getValue();
-                if (periods == null) continue;
+                if (day == null || periods == null) continue;
 
                 Set<Integer> savedSlotsForDay = new HashSet<>();
                 for (Map.Entry<String, String> cellEntry : periods.entrySet()) {
@@ -892,8 +896,17 @@ public class ExcelImportService {
 
                     String[] parts = cellVal.split(",");
                     String subText = parts.length > 0 ? parts[0].trim() : "";
-                    String facText = parts.length > 1 ? parts[1].trim() : "";
-                    String venueText = parts.length > 2 ? parts[2].trim() : "";
+                    String facText = "";
+                    String venueText = "";
+                    if (parts.length == 2) {
+                        facText = parts[1].trim();
+                    } else if (parts.length == 3) {
+                        facText = parts[1].trim();
+                        venueText = parts[2].trim();
+                    } else if (parts.length > 3) {
+                        facText = String.join(", ", Arrays.copyOfRange(parts, 1, parts.length - 1)).trim();
+                        venueText = parts[parts.length - 1].trim();
+                    }
                     if (subText.isEmpty() || subText.equalsIgnoreCase("FREE")) continue;
 
                     TimeSlot timeSlot = ensureTimeSlotForNumber(slots, periodIdx);
@@ -907,9 +920,6 @@ public class ExcelImportService {
 
                     Classroom room = matchClassroom(venueText, allRooms);
                     Laboratory lab = (room == null) ? matchLab(venueText, allLabs) : null;
-                    if (room == null && lab == null && !allRooms.isEmpty()) {
-                        room = allRooms.get(0);
-                    }
 
                     TimetableEntry entry = new TimetableEntry();
                     entry.setDay(day);
@@ -984,11 +994,28 @@ public class ExcelImportService {
             }
         }
         String code = clean.toUpperCase().replaceAll("[^A-Z0-9]", "");
-        if (code.isEmpty()) code = "SUB" + System.currentTimeMillis();
+        if (code.isEmpty()) code = "SUB" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
         if (code.length() > 16) code = code.substring(0, 16);
-        for (Subject s : allSubjects) {
-            if (s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(code)) {
-                return s;
+        final String baseCode = code;
+        boolean codeTaken = allSubjects.stream().anyMatch(s -> s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(baseCode));
+        if (codeTaken) {
+            if (clean.length() <= 16) {
+                for (Subject s : allSubjects) {
+                    if (s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(baseCode)) {
+                        return s;
+                    }
+                }
+            } else {
+                int suffix = 2;
+                while (true) {
+                    String cand = baseCode.substring(0, Math.min(13, baseCode.length())) + "_" + suffix;
+                    final String targetCand = cand;
+                    if (allSubjects.stream().noneMatch(s -> s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(targetCand))) {
+                        code = cand;
+                        break;
+                    }
+                    suffix++;
+                }
             }
         }
         Subject created = new Subject();
@@ -1279,11 +1306,12 @@ public class ExcelImportService {
 
             // 4. Upsert Teacher & subjectHandling for new faculty names
             if (!facultyStr.isEmpty()) {
-                String sanitizedFacLine = facultyStr.replaceAll("(?i),?\\s*\\b(?:AP|ASP|Prof|Asst|Assoc|Assistant\\s*Professor|Associate\\s*Professor|Professor|Soft\\s*skill(?:\\s*Trainer)?)\\b(?:/[A-Za-z]+)?", "");
+                String sanitizedFacLine = facultyStr.replaceAll("(?i),?\\s*\\b(?:AP|ASP|Prof|Asst|Assoc|Assistant\\s*Professor|Associate\\s*Professor|Professor|Soft\\s*skill(?:\\s*Trainer)?)\\b(?:\\s*/\\s*[A-Za-z]+)?", "");
                 for (String rawFac : sanitizedFacLine.split("[/&+,\\n]+")) {
                     String fac = rawFac.replaceAll("(?i),?\\s*\\b(?:AP|ASP|Prof|Asst|Assoc|Soft\\s*skill)\\b.*$", "").trim();
                     String lettersOnly = fac.replaceAll("[^A-Za-z]", "");
                     if (fac.length() < 3 || "-".equals(fac) || "TBA".equalsIgnoreCase(fac)
+                            || fac.matches("(?i)^(?:CSE|IT|ECE|EEE|MECH|CIVIL|AIDS|AIML|CSBS|CSD|S&H)$")
                             || fac.startsWith("[") || lettersOnly.length() < 3
                             || fac.toLowerCase(Locale.ROOT).contains("activity hour")
                             || fac.toLowerCase(Locale.ROOT).contains("team")
@@ -1325,16 +1353,22 @@ public class ExcelImportService {
 
                         String empId = ("FAC_" + cleanAlpha).toUpperCase(Locale.ROOT);
                         if (empId.length() > 20) empId = empId.substring(0, 20);
-                        final String targetEmpId = empId;
-                        Teacher empMatched = allTeachers.stream().filter(t -> targetEmpId.equalsIgnoreCase(t.getEmployeeId())).findFirst().orElse(null);
+                        String candidateEmpId = empId;
+                        Teacher empMatched = allTeachers.stream().filter(t -> candidateEmpId.equalsIgnoreCase(t.getEmployeeId())).findFirst().orElse(null);
                         if (empMatched != null) {
-                            String existingDisp = (empMatched.getDisplayName() != null && !empMatched.getDisplayName().isBlank())
-                                    ? empMatched.getDisplayName().trim() : empMatched.getName().trim();
-                            if (empMatched.getId() == null || seenExistingTeacherIds.add(empMatched.getId())) {
-                                if (!existingDisp.isEmpty()) alreadyInDbFaculty.add(existingDisp);
+                            int suffix = 2;
+                            String uniqueId = candidateEmpId;
+                            while (true) {
+                                final String probeId = uniqueId;
+                                if (allTeachers.stream().noneMatch(t -> probeId.equalsIgnoreCase(t.getEmployeeId()))) {
+                                    empId = probeId;
+                                    break;
+                                }
+                                String base = candidateEmpId.length() > 17 ? candidateEmpId.substring(0, 17) : candidateEmpId;
+                                uniqueId = base + "_" + suffix++;
                             }
-                            continue;
                         }
+                        final String targetEmpId = empId;
 
                         Teacher nt = new Teacher();
                         nt.setEmployeeId(targetEmpId);

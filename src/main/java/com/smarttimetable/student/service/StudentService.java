@@ -76,12 +76,19 @@ public class StudentService {
         } else {
             student.setLastName(student.getLastName().trim());
         }
+        String cleanReg = student.getRegisterNumber() != null ? student.getRegisterNumber().trim() : "";
+        if (cleanReg.isEmpty()) {
+            throw new IllegalArgumentException("Student Register Number is required.");
+        }
+        student.setRegisterNumber(cleanReg);
         if (student.getRollNumber() != null) {
             student.setRollNumber(student.getRollNumber().trim());
         }
-        if (student.getId() == null && student.getRegisterNumber() != null) {
-            if (studentRepository.findByRegisterNumber(student.getRegisterNumber()).isPresent()) {
-                throw new IllegalArgumentException("A student with Register Number " + student.getRegisterNumber() + " already exists!");
+        if (student.getId() == null) {
+            boolean regExists = studentRepository.findByRegisterNumber(cleanReg).isPresent()
+                    || !studentRepository.findByRegisterNumberIgnoreCase(cleanReg).isEmpty();
+            if (regExists) {
+                throw new IllegalArgumentException("A student with Register Number " + cleanReg + " already exists!");
             }
         }
         if (teacherRepository != null) {
@@ -136,6 +143,9 @@ public class StudentService {
                 if (user.getRole() != null && user.getRole() != com.smarttimetable.common.entity.Role.ROLE_STUDENT) {
                     throw new IllegalArgumentException("Username '" + username + "' already belongs to a " + user.getRole().name() + " account.");
                 }
+                if (studentRepository.findByUserId(user.getId()).isPresent()) {
+                    throw new IllegalArgumentException("A student account with username '" + username + "' already exists!");
+                }
                 // Reuse orphaned user and reset password/email
                 user.setPassword(passwordEncoder.encode(password));
                 user.setRawPassword(password);
@@ -152,22 +162,48 @@ public class StudentService {
 
     @org.springframework.transaction.annotation.Transactional
     public Student updateStudentDetails(Student existing, Student studentDetails, boolean allowAcademicUpdate) {
-        existing.setFirstName(studentDetails.getFirstName() != null ? studentDetails.getFirstName().trim() : "");
-        existing.setLastName(studentDetails.getLastName() != null ? studentDetails.getLastName().trim() : "");
+        if (studentDetails.getFirstName() != null && !studentDetails.getFirstName().trim().isEmpty()) {
+            existing.setFirstName(studentDetails.getFirstName().trim());
+        }
+        if (studentDetails.getLastName() != null) {
+            existing.setLastName(studentDetails.getLastName().trim());
+        }
         if (studentDetails.getRollNumber() != null) {
             existing.setRollNumber(studentDetails.getRollNumber().trim());
         }
-        existing.setEmail(studentDetails.getEmail() != null ? studentDetails.getEmail().trim() : null);
-        existing.setCollegeEmail(studentDetails.getCollegeEmail() != null ? studentDetails.getCollegeEmail().trim() : null);
-        existing.setPhone(studentDetails.getPhone() != null ? studentDetails.getPhone().trim() : null);
-        existing.setParentPhone1(studentDetails.getParentPhone1() != null ? studentDetails.getParentPhone1().trim() : null);
-        existing.setParentPhone2(studentDetails.getParentPhone2() != null && !studentDetails.getParentPhone2().trim().isEmpty()
-                ? studentDetails.getParentPhone2().trim() : null);
-        existing.setResidentType(studentDetails.getResidentType() != null ? studentDetails.getResidentType().trim() : null);
-        existing.setHostelBlock(studentDetails.getHostelBlock() != null && !studentDetails.getHostelBlock().trim().isEmpty()
-                ? studentDetails.getHostelBlock().trim() : null);
-        existing.setRoomNumber(studentDetails.getRoomNumber() != null && !studentDetails.getRoomNumber().trim().isEmpty()
-                ? studentDetails.getRoomNumber().trim() : null);
+        if (studentDetails.getEmail() != null && !studentDetails.getEmail().trim().isEmpty()) {
+            existing.setEmail(studentDetails.getEmail().trim());
+        }
+        if (studentDetails.getCollegeEmail() != null && !studentDetails.getCollegeEmail().trim().isEmpty()) {
+            existing.setCollegeEmail(studentDetails.getCollegeEmail().trim());
+        }
+        if (teacherRepository != null) {
+            String pMail = existing.getEmail() != null ? existing.getEmail().trim().toLowerCase(java.util.Locale.ROOT) : "";
+            String cMail = existing.getCollegeEmail() != null ? existing.getCollegeEmail().trim().toLowerCase(java.util.Locale.ROOT) : "";
+            for (com.smarttimetable.faculty.entity.Teacher t : teacherRepository.findAll()) {
+                String tp = t.getPersonalEmail() != null ? t.getPersonalEmail().trim().toLowerCase(java.util.Locale.ROOT) : "";
+                String tc = t.getCollegeEmail() != null ? t.getCollegeEmail().trim().toLowerCase(java.util.Locale.ROOT) : "";
+                if ((!pMail.isEmpty() && (pMail.equals(tp) || pMail.equals(tc)))
+                        || (!cMail.isEmpty() && (cMail.equals(tp) || cMail.equals(tc)))) {
+                    throw new IllegalArgumentException("This email belongs to a Faculty member and cannot be registered as a Student.");
+                }
+            }
+        }
+        if (studentDetails.getPhone() != null) existing.setPhone(studentDetails.getPhone().trim());
+        if (studentDetails.getParentPhone1() != null) existing.setParentPhone1(studentDetails.getParentPhone1().trim());
+        if (studentDetails.getParentPhone2() != null) {
+            existing.setParentPhone2(!studentDetails.getParentPhone2().trim().isEmpty()
+                    ? studentDetails.getParentPhone2().trim() : null);
+        }
+        if (studentDetails.getResidentType() != null) existing.setResidentType(studentDetails.getResidentType().trim());
+        if (studentDetails.getHostelBlock() != null) {
+            existing.setHostelBlock(!studentDetails.getHostelBlock().trim().isEmpty()
+                    ? studentDetails.getHostelBlock().trim() : null);
+        }
+        if (studentDetails.getRoomNumber() != null) {
+            existing.setRoomNumber(!studentDetails.getRoomNumber().trim().isEmpty()
+                    ? studentDetails.getRoomNumber().trim() : null);
+        }
 
         if (allowAcademicUpdate) {
             if (studentDetails.getRegisterNumber() != null && !studentDetails.getRegisterNumber().trim().isEmpty()) {
@@ -259,8 +295,11 @@ public class StudentService {
             com.smarttimetable.admin.entity.Department dept,
             com.smarttimetable.admin.entity.Course course,
             Integer semester) {
-        if (sec == null || sec.getSectionName() == null || sec.getSectionName().isBlank()) return null;
-        if (sec.getId() != null) return sec;
+        if (sec == null) return null;
+        if (sec.getId() != null) {
+            return sectionRepository.findById(sec.getId()).orElse(sec);
+        }
+        if (sec.getSectionName() == null || sec.getSectionName().isBlank()) return null;
         String normalizedSec = normalizeSectionName(
                 sec.getSectionName(),
                 dept != null ? dept.getCode() : null,
@@ -369,9 +408,9 @@ public class StudentService {
             usersToDelete.put(student.getUser().getId(), student.getUser());
         }
         if (student.getRegisterNumber() != null && !student.getRegisterNumber().trim().isEmpty()) {
-            userRepository.findByUsernameIgnoreCase(student.getRegisterNumber().trim())
+            userRepository.findAllByUsernameIgnoreCase(student.getRegisterNumber().trim()).stream()
                     .filter(u -> u.getRole() == com.smarttimetable.common.entity.Role.ROLE_STUDENT)
-                    .ifPresent(u -> usersToDelete.put(u.getId(), u));
+                    .forEach(u -> usersToDelete.put(u.getId(), u));
         }
 
         student.setUser(null);

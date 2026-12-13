@@ -32,20 +32,33 @@ public class FacultyAvailabilityService {
         return facultyAvailabilityRepository.findByTeacherId(teacherId);
     }
 
+    private String normalizeDayName(String day) {
+        if (day == null || day.isBlank()) return "";
+        String d = day.trim();
+        return d.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + d.substring(1).toLowerCase(java.util.Locale.ROOT);
+    }
+
     public FacultyAvailability updateAvailability(Long teacherId, String day, Long timeSlotId, boolean available) {
-        Optional<FacultyAvailability> opt = facultyAvailabilityRepository
-                .findByTeacherIdAndDayAndTimeSlotId(teacherId, day, timeSlotId);
+        String normDay = normalizeDayName(day);
+        if (normDay.isEmpty()) {
+            throw new IllegalArgumentException("Day is required.");
+        }
+        Optional<FacultyAvailability> opt = facultyAvailabilityRepository.findByTeacherId(teacherId).stream()
+                .filter(a -> a.getDay() != null && a.getDay().trim().equalsIgnoreCase(normDay)
+                        && a.getTimeSlot() != null && timeSlotId.equals(a.getTimeSlot().getId()))
+                .findFirst();
         FacultyAvailability fa;
         if (opt.isPresent()) {
             fa = opt.get();
+            fa.setDay(normDay);
             fa.setAvailable(available);
         } else {
             Teacher teacher = teacherRepository.findById(teacherId)
-                    .orElseThrow(() -> new RuntimeException("Teacher not found"));
+                    .orElseThrow(() -> new IllegalArgumentException("Teacher not found"));
             TimeSlot timeSlot = timeSlotRepository.findById(timeSlotId)
-                    .orElseThrow(() -> new RuntimeException("TimeSlot not found"));
-            
-            fa = new FacultyAvailability(teacher, day, timeSlot, available);
+                    .orElseThrow(() -> new IllegalArgumentException("TimeSlot not found"));
+
+            fa = new FacultyAvailability(teacher, normDay, timeSlot, available);
         }
         return facultyAvailabilityRepository.save(fa);
     }

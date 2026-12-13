@@ -28,6 +28,21 @@ public class SubjectService {
     }
 
     public Subject saveSubject(Subject subject) {
+        if (subject == null) {
+            throw new IllegalArgumentException("Subject payload must not be null.");
+        }
+        if (subject.getSubjectCode() != null) {
+            subject.setSubjectCode(subject.getSubjectCode().trim());
+        }
+        if (subject.getSubjectName() != null) {
+            subject.setSubjectName(subject.getSubjectName().trim());
+        }
+        if (subject.getWeeklyHours() == null) {
+            subject.setWeeklyHours(4);
+        }
+        if (subject.getType() == null) {
+            subject.setType(com.smarttimetable.admin.entity.SubjectType.THEORY);
+        }
         if (subject.getDepartment() == null) {
             Department defaultDept = departmentRepository.findAll().stream().findFirst().orElseGet(() -> {
                 Department d = new Department();
@@ -58,7 +73,9 @@ public class SubjectService {
                     .findFirst().orElse(null);
             if (existing != null) {
                 existing.setSubjectCode(cleanCode);
-                existing.setSubjectName(subject.getSubjectName());
+                if (subject.getSubjectName() != null && !subject.getSubjectName().isBlank()) {
+                    existing.setSubjectName(subject.getSubjectName().trim());
+                }
                 if (subject.getType() != null) existing.setType(subject.getType());
                 if (subject.getCredits() != null) existing.setCredits(subject.getCredits());
                 if (subject.getWeeklyHours() != null) existing.setWeeklyHours(subject.getWeeklyHours());

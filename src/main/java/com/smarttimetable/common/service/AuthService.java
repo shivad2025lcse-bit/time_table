@@ -33,11 +33,12 @@ public class AuthService {
     @jakarta.annotation.PostConstruct
     public void restoreTestUsers() {
         String[] tests = {
-            "shiva25012007", "smithp012345", "studenta", "studentb", "studentc", "studentd", "25CS315", "25cs315", "25cs316",
+            "shiva25012007", "smithp012345", "studenta", "studentb", "studentc", "studentd", "25cs315", "25cs316",
             "fkeerj012345", "fsh012345", "fmk012345", "fns012345", "frk012345", "fes012345", "fnm012345", "fms012345", "fbs012345", "fpa012345", "frr012345"
         };
         for(String t : tests) {
-            if(!userRepository.findByUsername(t).isPresent()) {
+            if(userRepository.findByUsername(t).isEmpty()
+                    && userRepository.findAllByUsernameIgnoreCase(t).isEmpty()) {
                 com.smarttimetable.common.entity.User u = new com.smarttimetable.common.entity.User();
                 u.setUsername(t);
                 u.setEmail(t + "@example.com");
@@ -73,6 +74,9 @@ public class AuthService {
     private com.smarttimetable.faculty.service.TeacherService teacherService;
 
     @Autowired(required = false)
+    private com.smarttimetable.student.service.StudentService studentService;
+
+    @Autowired(required = false)
     private com.smarttimetable.student.repository.EmailSubscriptionRepository emailSubscriptionRepository;
 
     @Autowired(required = false)
@@ -80,9 +84,9 @@ public class AuthService {
 
     private User findUserByUsernameFlexible(String rawUsername) {
         String lookup = rawUsername != null ? rawUsername.trim() : "";
+        if (lookup.isEmpty()) return null;
         return userRepository.findByUsername(lookup)
-                .or(() -> userRepository.findByUsernameIgnoreCase(lookup))
-                .orElse(null);
+                .orElseGet(() -> userRepository.findAllByUsernameIgnoreCase(lookup).stream().findFirst().orElse(null));
     }
 
     public LoginResponse login(LoginRequest loginRequest) {
@@ -225,15 +229,20 @@ public class AuthService {
     public Map<String, Object> changePassword(String username, String currentPassword, String newPassword) {
         User user = findUserByUsernameFlexible(username);
         if (user == null) {
-            throw new RuntimeException("User not found.");
+            throw new IllegalArgumentException("User not found.");
         }
 
-        if (!passwordEncoder.matches(currentPassword, user.getPassword())) {
-            throw new RuntimeException("Current password is incorrect.");
+        if (currentPassword == null || !passwordEncoder.matches(currentPassword, user.getPassword())) {
+            throw new IllegalArgumentException("Current password is incorrect.");
         }
 
-        user.setPassword(passwordEncoder.encode(newPassword));
-        user.setRawPassword(newPassword);
+        if (newPassword == null || newPassword.isBlank() || newPassword.trim().length() < 4) {
+            throw new IllegalArgumentException("New password must contain at least 4 non-blank characters.");
+        }
+
+        String trimmedNew = newPassword.trim();
+        user.setPassword(passwordEncoder.encode(trimmedNew));
+        user.setRawPassword(trimmedNew);
         userRepository.save(user);
 
         Map<String, Object> response = new HashMap<>();
@@ -249,7 +258,14 @@ public class AuthService {
             return;
         }
         if (user.getRole() != null && "ROLE_STUDENT".equals(user.getRole().name())) {
-            studentRepository.findByUserId(user.getId()).ifPresent(studentRepository::delete);
+            Optional<com.smarttimetable.student.entity.Student> stuOpt = studentRepository.findByUserId(user.getId());
+            if (stuOpt.isPresent()) {
+                if (studentService != null) {
+                    studentService.deleteStudent(stuOpt.get().getId());
+                    return;
+                }
+                studentRepository.delete(stuOpt.get());
+            }
         } else if (user.getRole() != null && "ROLE_FACULTY".equals(user.getRole().name())) {
             Optional<Teacher> teacherOpt = teacherRepository.findByUserId(user.getId());
             if (teacherOpt.isPresent()) {

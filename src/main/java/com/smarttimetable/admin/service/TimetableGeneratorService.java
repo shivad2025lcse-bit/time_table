@@ -63,17 +63,30 @@ public class TimetableGeneratorService {
 
     @Transactional
     public TimetableResponse generateTimetable(TimetableGenerateRequest request) {
+        if (request == null) {
+            TimetableResponse errResp = new TimetableResponse();
+            errResp.setSuccess(false);
+            errResp.setMessage("Timetable generation request must not be null.");
+            return errResp;
+        }
         long startTimeMs = System.currentTimeMillis();
 
-        // 1. Clear existing entries for selected scope or academic year
+        // 1. Fetch target sections and clear only those sections' existing entries
+        List<Section> sections = fetchSections(request);
         if (request.getSectionId() != null) {
             timetableRepository.deleteBySectionId(request.getSectionId());
-        } else {
+        } else if (!sections.isEmpty()) {
+            Set<Long> targetSecIds = sections.stream().map(Section::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+            List<TimetableEntry> toDelete = timetableRepository.findAll().stream()
+                    .filter(e -> e.getSection() != null && targetSecIds.contains(e.getSection().getId())
+                            && (request.getAcademicYear() == null || Objects.equals(e.getAcademicYear(), request.getAcademicYear())))
+                    .collect(Collectors.toList());
+            if (!toDelete.isEmpty()) timetableRepository.deleteAll(toDelete);
+        } else if (request.getAcademicYear() != null) {
             timetableRepository.deleteByAcademicYear(request.getAcademicYear());
         }
 
         // 2. Fetch resources
-        List<Section> sections = fetchSections(request);
         List<Subject> subjects = fetchSubjects(request);
         List<Teacher> teachers = teacherRepository.findAll();
         List<Classroom> classrooms = classroomRepository.findAll();
@@ -91,23 +104,32 @@ public class TimetableGeneratorService {
         // Build Availability lookup: teacherId_day_slotId -> available (boolean)
         Map<String, Boolean> availabilityMap = new HashMap<>();
         for (FacultyAvailability fa : availabilities) {
-            String key = fa.getTeacher().getId() + "_" + fa.getDay() + "_" + fa.getTimeSlot().getId();
-            availabilityMap.put(key, fa.isAvailable());
+            if (fa.getTeacher() != null && fa.getDay() != null && fa.getTimeSlot() != null) {
+                String key = fa.getTeacher().getId() + "_" + fa.getDay() + "_" + fa.getTimeSlot().getId();
+                availabilityMap.put(key, fa.isAvailable());
+            }
         }
 
         // Sort time slots by slot number
         timeSlots.sort(Comparator.comparingInt(TimeSlot::getSlotNumber));
 
-        // State tracking matrices for backtracking
-        // teacherBusy: teacherId_day_slotId -> true
+        // State tracking matrices pre-populated with remaining existing timetable entries
         Set<String> teacherBusy = new HashSet<>();
-        // roomBusy: classroomId_day_slotId -> true
         Set<String> roomBusy = new HashSet<>();
-        // labBusy: labId_day_slotId -> true
         Set<String> labBusy = new HashSet<>();
-        // sectionBusy: sectionId_day_slotId -> true
         Set<String> sectionBusy = new HashSet<>();
-        // sectionSubjectCountPerDay: sectionId_subjectId_day -> count
+        for (TimetableEntry existingEntry : timetableRepository.findAll()) {
+            if (existingEntry.getDay() == null || existingEntry.getTimeSlot() == null) continue;
+            if (request.getAcademicYear() != null && existingEntry.getAcademicYear() != null
+                    && !Objects.equals(existingEntry.getAcademicYear(), request.getAcademicYear())) {
+                continue;
+            }
+            String slotKey = existingEntry.getDay() + "_" + existingEntry.getTimeSlot().getId();
+            if (existingEntry.getTeacher() != null) teacherBusy.add(existingEntry.getTeacher().getId() + "_" + slotKey);
+            if (existingEntry.getClassroom() != null) roomBusy.add(existingEntry.getClassroom().getId() + "_" + slotKey);
+            if (existingEntry.getLaboratory() != null) labBusy.add(existingEntry.getLaboratory().getId() + "_" + slotKey);
+            if (existingEntry.getSection() != null) sectionBusy.add(existingEntry.getSection().getId() + "_" + slotKey);
+        }
         Map<String, Integer> sectionSubjectDayCount = new HashMap<>();
 
         List<TimetableEntry> generatedEntries = new ArrayList<>();
@@ -116,15 +138,18 @@ public class TimetableGeneratorService {
         List<ScheduleTask> taskList = new ArrayList<>();
         for (Section sec : sections) {
             // Filter subjects matching section course & semester if applicable
+            Long secDeptId = (sec.getCourse() != null && sec.getCourse().getDepartment() != null)
+                    ? sec.getCourse().getDepartment().getId()
+                    : null;
             List<Subject> secSubjects = subjects.stream()
-                    .filter(sub -> (sec.getCourse() == null || sub.getDepartment().getId().equals(sec.getCourse().getDepartment().getId()))
-                            && (sub.getSemester().equals(sec.getSemester())))
+                    .filter(sub -> (secDeptId == null || (sub.getDepartment() != null && Objects.equals(sub.getDepartment().getId(), secDeptId)))
+                            && Objects.equals(sub.getSemester(), sec.getSemester()))
                     .collect(Collectors.toList());
 
             // If no matching subjects by department/semester, fallback to all subjects matching semester
             if (secSubjects.isEmpty()) {
                 secSubjects = subjects.stream()
-                        .filter(sub -> sub.getSemester().equals(sec.getSemester()))
+                        .filter(sub -> Objects.equals(sub.getSemester(), sec.getSemester()))
                         .collect(Collectors.toList());
             }
 
@@ -137,23 +162,23 @@ public class TimetableGeneratorService {
         }
 
         // Priority sort (STEP 9):
-        // 1. Lab/Practical subjects first
-        // 2. High weekly hours
-        // 3. Subjects with specific room requirements
         taskList.sort((t1, t2) -> {
             boolean isLab1 = t1.subject.getType() == SubjectType.LAB || t1.subject.getType() == SubjectType.PRACTICAL;
             boolean isLab2 = t2.subject.getType() == SubjectType.LAB || t2.subject.getType() == SubjectType.PRACTICAL;
             if (isLab1 && !isLab2) return -1;
             if (!isLab1 && isLab2) return 1;
-            return Integer.compare(t2.subject.getWeeklyHours(), t1.subject.getWeeklyHours());
+            int w1 = t1.subject.getWeeklyHours() != null ? t1.subject.getWeeklyHours() : 0;
+            int w2 = t2.subject.getWeeklyHours() != null ? t2.subject.getWeeklyHours() : 0;
+            return Integer.compare(w2, w1);
         });
 
-        // Run Backtracking algorithm
+        // Run Backtracking algorithm with bounded deadline
+        long backtrackDeadline = System.currentTimeMillis() + 5000L;
         boolean success = backtrackSchedule(0, taskList, WORKING_DAYS, timeSlots, teachers, classrooms, laboratories,
-                availabilityMap, teacherBusy, roomBusy, labBusy, sectionBusy, sectionSubjectDayCount, generatedEntries, request.getAcademicYear());
+                availabilityMap, teacherBusy, roomBusy, labBusy, sectionBusy, sectionSubjectDayCount, generatedEntries,
+                request.getAcademicYear(), backtrackDeadline);
 
         if (!success) {
-            // Greedy fallback to place remaining unscheduled slots if strict backtracking exceeded depth
             greedyScheduleFallback(taskList, WORKING_DAYS, timeSlots, teachers, classrooms, laboratories,
                     availabilityMap, teacherBusy, roomBusy, labBusy, sectionBusy, sectionSubjectDayCount, generatedEntries, request.getAcademicYear());
         }
@@ -172,7 +197,7 @@ public class TimetableGeneratorService {
                 .map(e -> e.getLaboratory().getId())
                 .collect(Collectors.toSet());
 
-        var conflictReport = conflictService.checkConflicts(savedEntries);
+        var conflictReport = conflictService.checkConflicts(null);
 
         long executionTimeMs = System.currentTimeMillis() - startTimeMs;
 
@@ -204,21 +229,25 @@ public class TimetableGeneratorService {
             Set<String> sectionBusy,
             Map<String, Integer> sectionSubjectDayCount,
             List<TimetableEntry> generatedEntries,
-            String academicYear
+            String academicYear,
+            long deadlineMs
     ) {
         if (taskIndex >= taskList.size()) {
-            return true; // All tasks scheduled!
+            return true;
+        }
+        if (System.currentTimeMillis() > deadlineMs) {
+            return false;
         }
 
         ScheduleTask task = taskList.get(taskIndex);
         Section section = task.section;
         Subject subject = task.subject;
 
-        // Resolve teacher (either pre-assigned or find available matching department teacher)
         Teacher teacher = subject.getAssignedTeacher();
         if (teacher == null) {
+            Long subDeptId = subject.getDepartment() != null ? subject.getDepartment().getId() : null;
             teacher = teachers.stream()
-                    .filter(t -> t.getDepartment().getId().equals(subject.getDepartment().getId()))
+                    .filter(t -> subDeptId == null || (t.getDepartment() != null && Objects.equals(t.getDepartment().getId(), subDeptId)))
                     .findFirst()
                     .orElse(teachers.isEmpty() ? null : teachers.get(0));
         }
@@ -226,9 +255,9 @@ public class TimetableGeneratorService {
         if (teacher == null) return false;
 
         boolean isLabType = subject.getType() == SubjectType.LAB || subject.getType() == SubjectType.PRACTICAL;
+        int studentCount = section.getStudentCount() != null ? section.getStudentCount() : 0;
 
         for (String day : days) {
-            // Soft constraint: Max 2 periods of same subject per section per day
             String secSubDayKey = section.getId() + "_" + subject.getId() + "_" + day;
             int currentDayCount = sectionSubjectDayCount.getOrDefault(secSubDayKey, 0);
             if (currentDayCount >= 2) continue;
@@ -238,22 +267,18 @@ public class TimetableGeneratorService {
                 String tBusyKey = teacher.getId() + "_" + slotKey;
                 String sBusyKey = section.getId() + "_" + slotKey;
 
-                // Hard Constraints check
                 if (teacherBusy.contains(tBusyKey)) continue;
                 if (sectionBusy.contains(sBusyKey)) continue;
 
-                // Faculty Availability check
                 Boolean isAvailable = availabilityMap.get(teacher.getId() + "_" + day + "_" + slot.getId());
                 if (isAvailable != null && !isAvailable) continue;
 
                 if (isLabType) {
-                    // Try labs
                     for (Laboratory lab : laboratories) {
                         String lBusyKey = lab.getId() + "_" + slotKey;
                         if (labBusy.contains(lBusyKey)) continue;
-                        if (lab.getCapacity() < section.getStudentCount()) continue;
+                        if (lab.getCapacity() != null && lab.getCapacity() < studentCount) continue;
 
-                        // DO ASSIGNMENT
                         teacherBusy.add(tBusyKey);
                         sectionBusy.add(sBusyKey);
                         labBusy.add(lBusyKey);
@@ -263,11 +288,10 @@ public class TimetableGeneratorService {
                         generatedEntries.add(entry);
 
                         if (backtrackSchedule(taskIndex + 1, taskList, days, slots, teachers, classrooms, laboratories,
-                                availabilityMap, teacherBusy, roomBusy, labBusy, sectionBusy, sectionSubjectDayCount, generatedEntries, academicYear)) {
+                                availabilityMap, teacherBusy, roomBusy, labBusy, sectionBusy, sectionSubjectDayCount, generatedEntries, academicYear, deadlineMs)) {
                             return true;
                         }
 
-                        // UNDO ASSIGNMENT (BACKTRACK)
                         generatedEntries.remove(generatedEntries.size() - 1);
                         teacherBusy.remove(tBusyKey);
                         sectionBusy.remove(sBusyKey);
@@ -275,13 +299,11 @@ public class TimetableGeneratorService {
                         sectionSubjectDayCount.put(secSubDayKey, currentDayCount);
                     }
                 } else {
-                    // Theory subject - Try classrooms
                     for (Classroom room : classrooms) {
                         String rBusyKey = room.getId() + "_" + slotKey;
                         if (roomBusy.contains(rBusyKey)) continue;
-                        if (room.getCapacity() < section.getStudentCount()) continue;
+                        if (room.getCapacity() != null && room.getCapacity() < studentCount) continue;
 
-                        // DO ASSIGNMENT
                         teacherBusy.add(tBusyKey);
                         sectionBusy.add(sBusyKey);
                         roomBusy.add(rBusyKey);
@@ -291,11 +313,10 @@ public class TimetableGeneratorService {
                         generatedEntries.add(entry);
 
                         if (backtrackSchedule(taskIndex + 1, taskList, days, slots, teachers, classrooms, laboratories,
-                                availabilityMap, teacherBusy, roomBusy, labBusy, sectionBusy, sectionSubjectDayCount, generatedEntries, academicYear)) {
+                                availabilityMap, teacherBusy, roomBusy, labBusy, sectionBusy, sectionSubjectDayCount, generatedEntries, academicYear, deadlineMs)) {
                             return true;
                         }
 
-                        // UNDO ASSIGNMENT (BACKTRACK)
                         generatedEntries.remove(generatedEntries.size() - 1);
                         teacherBusy.remove(tBusyKey);
                         sectionBusy.remove(sBusyKey);
@@ -333,46 +354,53 @@ public class TimetableGeneratorService {
 
             Teacher teacher = subject.getAssignedTeacher();
             if (teacher == null) {
+                Long subDeptId = subject.getDepartment() != null ? subject.getDepartment().getId() : null;
                 teacher = teachers.stream()
-                        .filter(t -> t.getDepartment().getId().equals(subject.getDepartment().getId()))
+                        .filter(t -> subDeptId == null || (t.getDepartment() != null && Objects.equals(t.getDepartment().getId(), subDeptId)))
                         .findFirst()
                         .orElse(teachers.isEmpty() ? null : teachers.get(0));
             }
             if (teacher == null) continue;
 
-            boolean assigned = false;
             boolean isLabType = subject.getType() == SubjectType.LAB || subject.getType() == SubjectType.PRACTICAL;
+            int studentCount = section.getStudentCount() != null ? section.getStudentCount() : 0;
 
             dayLoop:
             for (String day : days) {
+                String secSubDayKey = section.getId() + "_" + subject.getId() + "_" + day;
+                int currentDayCount = sectionSubjectDayCount.getOrDefault(secSubDayKey, 0);
+                if (currentDayCount >= 2) continue;
+
                 for (TimeSlot slot : slots) {
                     String slotKey = day + "_" + slot.getId();
                     String tBusyKey = teacher.getId() + "_" + slotKey;
                     String sBusyKey = section.getId() + "_" + slotKey;
 
                     if (teacherBusy.contains(tBusyKey) || sectionBusy.contains(sBusyKey)) continue;
+                    Boolean isAvailable = availabilityMap.get(teacher.getId() + "_" + day + "_" + slot.getId());
+                    if (isAvailable != null && !isAvailable) continue;
 
                     if (isLabType) {
                         for (Laboratory lab : laboratories) {
                             String lBusyKey = lab.getId() + "_" + slotKey;
-                            if (!labBusy.contains(lBusyKey)) {
+                            if (!labBusy.contains(lBusyKey) && (lab.getCapacity() == null || lab.getCapacity() >= studentCount)) {
                                 teacherBusy.add(tBusyKey);
                                 sectionBusy.add(sBusyKey);
                                 labBusy.add(lBusyKey);
+                                sectionSubjectDayCount.put(secSubDayKey, currentDayCount + 1);
                                 generatedEntries.add(new TimetableEntry(day, slot, subject, teacher, null, lab, section, section.getSemester(), academicYear));
-                                assigned = true;
                                 break dayLoop;
                             }
                         }
                     } else {
                         for (Classroom room : classrooms) {
                             String rBusyKey = room.getId() + "_" + slotKey;
-                            if (!roomBusy.contains(rBusyKey)) {
+                            if (!roomBusy.contains(rBusyKey) && (room.getCapacity() == null || room.getCapacity() >= studentCount)) {
                                 teacherBusy.add(tBusyKey);
                                 sectionBusy.add(sBusyKey);
                                 roomBusy.add(rBusyKey);
+                                sectionSubjectDayCount.put(secSubDayKey, currentDayCount + 1);
                                 generatedEntries.add(new TimetableEntry(day, slot, subject, teacher, room, null, section, section.getSemester(), academicYear));
-                                assigned = true;
                                 break dayLoop;
                             }
                         }
@@ -408,19 +436,25 @@ public class TimetableGeneratorService {
         TimetableEntryDto dto = new TimetableEntryDto();
         dto.setId(entry.getId());
         dto.setDay(entry.getDay());
-        dto.setTimeSlotId(entry.getTimeSlot().getId());
-        dto.setTimeSlotLabel(entry.getTimeSlot().getSlotLabel());
-        dto.setSlotNumber(entry.getTimeSlot().getSlotNumber());
+        if (entry.getTimeSlot() != null) {
+            dto.setTimeSlotId(entry.getTimeSlot().getId());
+            dto.setTimeSlotLabel(entry.getTimeSlot().getSlotLabel());
+            dto.setSlotNumber(entry.getTimeSlot().getSlotNumber());
+        }
 
-        dto.setSubjectId(entry.getSubject().getId());
-        dto.setSubjectCode(entry.getSubject().getSubjectCode());
-        dto.setSubjectName(entry.getSubject().getSubjectName());
-        dto.setSubjectType(entry.getSubject().getType().name());
+        if (entry.getSubject() != null) {
+            dto.setSubjectId(entry.getSubject().getId());
+            dto.setSubjectCode(entry.getSubject().getSubjectCode());
+            dto.setSubjectName(entry.getSubject().getSubjectName());
+            dto.setSubjectType(entry.getSubject().getType() != null ? entry.getSubject().getType().name() : "THEORY");
+        }
 
-        dto.setTeacherId(entry.getTeacher().getId());
+        if (entry.getTeacher() != null) {
+            dto.setTeacherId(entry.getTeacher().getId());
+        }
         String displayFaculty = (entry.getAssignedFaculty() != null && !entry.getAssignedFaculty().trim().isEmpty())
                 ? entry.getAssignedFaculty().trim()
-                : entry.getTeacher().getName();
+                : (entry.getTeacher() != null ? entry.getTeacher().getName() : "-");
         dto.setTeacherName(displayFaculty);
 
         if (entry.getClassroom() != null) {
@@ -437,8 +471,10 @@ public class TimetableGeneratorService {
             dto.setRoomNumber(entry.getAssignedVenue().trim());
         }
 
-        dto.setSectionId(entry.getSection().getId());
-        dto.setSectionName(entry.getSection().getSectionName());
+        if (entry.getSection() != null) {
+            dto.setSectionId(entry.getSection().getId());
+            dto.setSectionName(entry.getSection().getSectionName());
+        }
         dto.setSemester(entry.getSemester());
         dto.setAcademicYear(entry.getAcademicYear());
 

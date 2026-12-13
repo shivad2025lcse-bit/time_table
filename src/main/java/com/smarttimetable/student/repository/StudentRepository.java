@@ -9,6 +9,7 @@ import java.util.Optional;
 @Repository
 public interface StudentRepository extends JpaRepository<Student, Long> {
     Optional<Student> findByRegisterNumber(String registerNumber);
+    List<Student> findByRegisterNumberIgnoreCase(String registerNumber);
     Optional<Student> findByUserId(Long userId);
     List<Student> findBySectionId(Long sectionId);
     long countBySectionId(Long sectionId);

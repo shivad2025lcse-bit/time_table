@@ -179,14 +179,14 @@
     };
 
     window._atSaveTask = function() {
-        var title       = (document.getElementById('atTitle')       || {}).value.trim();
-        var sectionId   = (document.getElementById('atSection')     || {}).value;
-        var priority    = (document.getElementById('atPriority')    || {}).value;
-        var dueDate     = (document.getElementById('atDueDate')     || {}).value;
-        var subject     = (document.getElementById('atSubject')     || {}).value.trim();
-        var type        = (document.getElementById('atType')        || {}).value;
-        var description = (document.getElementById('atDescription') || {}).value.trim();
-        var editId      = (document.getElementById('atEditId')      || {}).value;
+        var title       = (document.getElementById('atTitle')?.value       || '').trim();
+        var sectionId   = (document.getElementById('atSection')?.value     || '');
+        var priority    = (document.getElementById('atPriority')?.value    || '');
+        var dueDate     = (document.getElementById('atDueDate')?.value     || '');
+        var subject     = (document.getElementById('atSubject')?.value     || '').trim();
+        var type        = (document.getElementById('atType')?.value        || '');
+        var description = (document.getElementById('atDescription')?.value || '').trim();
+        var editId      = (document.getElementById('atEditId')?.value      || '');
 
         if (!title)       { alert('Please enter a task title.'); return; }
         if (!sectionId)   { alert('Please select a section.'); return; }

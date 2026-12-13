@@ -81,7 +81,15 @@ public class TimetableController {
         }
     }
 
+    private Integer parseOptionalInteger(Object raw) {
+        if (raw == null) return null;
+        String s = raw.toString().trim();
+        if (s.isEmpty() || "null".equalsIgnoreCase(s)) return null;
+        return Integer.valueOf(s);
+    }
+
     @PostMapping("/upload-image")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     public ResponseEntity<?> parseTimetableImage(@RequestParam("file") MultipartFile file) {
         try {
             return ResponseEntity.ok(aiTimetableParserService.parseTimetableFile(file));
@@ -100,12 +108,12 @@ public class TimetableController {
             String sec = (String) request.get("sectionCode");
             String sectionName = (String) request.get("sectionName");
             String classAdvisor = (String) request.get("classAdvisor");
-            Integer semester = request.get("semester") != null ? Integer.valueOf(request.get("semester").toString()) : null;
+            Integer semester = parseOptionalInteger(request.get("semester"));
             String academicYear = request.get("academicYear") != null ? request.get("academicYear").toString() : null;
             Integer batchStartYear = null;
-            if (request.get("batchStartYear") != null && !request.get("batchStartYear").toString().isBlank()) {
-                try { batchStartYear = Integer.valueOf(request.get("batchStartYear").toString().trim()); } catch (NumberFormatException ignored) {}
-            }
+            try {
+                batchStartYear = parseOptionalInteger(request.get("batchStartYear"));
+            } catch (NumberFormatException ignored) {}
             @SuppressWarnings("unchecked")
             java.util.Map<String, java.util.Map<String, String>> gridData =
                     (java.util.Map<String, java.util.Map<String, String>>) request.get("grid");
@@ -217,6 +225,7 @@ public class TimetableController {
     // Faculty & Admin Period Update Access
     @PutMapping("/entry/{id}")
     @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> updatePeriodEntry(
             @PathVariable Long id,
             @RequestParam(required = false) Long teacherId,
@@ -225,34 +234,77 @@ public class TimetableController {
             @RequestParam(required = false) String day
     ) {
         return timetableRepository.findById(id).map(entry -> {
-            Teacher targetTeacher = teacherId != null ? teacherRepository.findById(teacherId).orElse(entry.getTeacher()) : entry.getTeacher();
-            String targetDay = (day != null && !day.isEmpty()) ? day : entry.getDay();
+            Teacher targetTeacher = entry.getTeacher();
+            if (teacherId != null) {
+                targetTeacher = teacherRepository.findById(teacherId).orElse(null);
+                if (targetTeacher == null) {
+                    return ResponseEntity.badRequest().body((Object) java.util.Map.of("error", "Selected teacher was not found."));
+                }
+            }
+            Classroom targetRoom = entry.getClassroom();
+            Laboratory targetLab = entry.getLaboratory();
+            if (classroomId != null) {
+                targetRoom = classroomRepository.findById(classroomId).orElse(null);
+                if (targetRoom == null) {
+                    return ResponseEntity.badRequest().body((Object) java.util.Map.of("error", "Selected classroom was not found."));
+                }
+                targetLab = null;
+            } else if (laboratoryId != null) {
+                targetLab = laboratoryRepository.findById(laboratoryId).orElse(null);
+                if (targetLab == null) {
+                    return ResponseEntity.badRequest().body((Object) java.util.Map.of("error", "Selected laboratory was not found."));
+                }
+                targetRoom = null;
+            }
+
+            String targetDay = (day != null && !day.isBlank()) ? day.trim() : entry.getDay();
             List<java.util.Map<String, Object>> conflicts = facultyTimetableSyncService.findSingleEntryConflicts(entry, targetTeacher, targetDay);
             if (!conflicts.isEmpty()) {
                 return ResponseEntity.status(409).body((Object) java.util.Map.of(
                         "error", String.valueOf(conflicts.get(0).get("message")),
                         "conflicts", conflicts));
             }
-            if (teacherId != null) {
-                Teacher t = teacherRepository.findById(teacherId).orElse(null);
-                if (t != null) {
-                    entry.setTeacher(t);
-                    entry.setAssignedFaculty(t.getDisplayName() != null && !t.getDisplayName().isBlank() ? t.getDisplayName() : t.getName());
+            // Check room, lab, and same-section slot collisions within active semester entries
+            if (entry.getTimeSlot() != null) {
+                Integer slotNum = entry.getTimeSlot().getSlotNumber();
+                for (TimetableEntry other : facultyTimetableSyncService.filterActiveSemesterEntries(timetableRepository.findAll())) {
+                    if (java.util.Objects.equals(other.getId(), entry.getId())) continue;
+                    if (other.getDay() == null || !other.getDay().trim().equalsIgnoreCase(targetDay)) continue;
+                    if (other.getTimeSlot() == null || !java.util.Objects.equals(other.getTimeSlot().getSlotNumber(), slotNum)) continue;
+                    if (entry.getSection() != null && other.getSection() != null
+                            && java.util.Objects.equals(entry.getSection().getId(), other.getSection().getId())) {
+                        return ResponseEntity.status(409).body((Object) java.util.Map.of(
+                                "error", "Section already has a class scheduled on " + targetDay + " Period " + slotNum + "."));
+                    }
+                    if (targetRoom != null && other.getClassroom() != null
+                            && java.util.Objects.equals(targetRoom.getId(), other.getClassroom().getId())) {
+                        return ResponseEntity.status(409).body((Object) java.util.Map.of(
+                                "error", "Classroom " + targetRoom.getRoomNumber() + " is already occupied on " + targetDay + " Period " + slotNum + "."));
+                    }
+                    if (targetLab != null && other.getLaboratory() != null
+                            && java.util.Objects.equals(targetLab.getId(), other.getLaboratory().getId())) {
+                        return ResponseEntity.status(409).body((Object) java.util.Map.of(
+                                "error", "Laboratory " + targetLab.getLabName() + " is already occupied on " + targetDay + " Period " + slotNum + "."));
+                    }
                 }
             }
-            if (classroomId != null) {
-                Classroom rm = classroomRepository.findById(classroomId).orElse(null);
-                entry.setClassroom(rm);
-                entry.setLaboratory(null);
-                if (rm != null) entry.setAssignedVenue(rm.getRoomNumber());
-            } else if (laboratoryId != null) {
-                Laboratory lab = laboratoryRepository.findById(laboratoryId).orElse(null);
-                entry.setLaboratory(lab);
-                entry.setClassroom(null);
-                if (lab != null) entry.setAssignedVenue(lab.getLabName());
+
+            if (teacherId != null && targetTeacher != null) {
+                entry.setTeacher(targetTeacher);
+                entry.setAssignedFaculty(targetTeacher.getDisplayName() != null && !targetTeacher.getDisplayName().isBlank()
+                        ? targetTeacher.getDisplayName() : targetTeacher.getName());
             }
-            if (day != null && !day.isEmpty()) {
-                entry.setDay(day);
+            if (classroomId != null && targetRoom != null) {
+                entry.setClassroom(targetRoom);
+                entry.setLaboratory(null);
+                entry.setAssignedVenue(targetRoom.getRoomNumber());
+            } else if (laboratoryId != null && targetLab != null) {
+                entry.setLaboratory(targetLab);
+                entry.setClassroom(null);
+                entry.setAssignedVenue(targetLab.getLabName());
+            }
+            if (day != null && !day.isBlank()) {
+                entry.setDay(targetDay);
             }
             TimetableEntry updated = timetableRepository.save(entry);
             facultyTimetableSyncService.syncAllFacultyTimetablesFromStudentTimetables();
@@ -261,11 +313,13 @@ public class TimetableController {
     }
 
     @GetMapping("/conflicts")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     public ResponseEntity<ConflictReportDto> getConflicts() {
         return ResponseEntity.ok(conflictService.checkConflicts(null));
     }
 
     @GetMapping("/teacher/{teacherId}")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     public ResponseEntity<List<TimetableEntryDto>> getTeacherTimetable(@PathVariable Long teacherId, Authentication authentication) {
         if (authentication != null && authentication.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"))) {
             return ResponseEntity.status(403).build();
@@ -339,29 +393,31 @@ public class TimetableController {
     }
 
     @GetMapping("/room/{classroomId}")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     public ResponseEntity<List<TimetableEntryDto>> getClassroomTimetable(@PathVariable Long classroomId, Authentication authentication) {
         if (authentication != null && authentication.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"))) {
             return ResponseEntity.status(403).build();
         }
-        List<TimetableEntry> entries = timetableRepository.findByClassroomId(classroomId);
+        List<TimetableEntry> entries = facultyTimetableSyncService.filterActiveSemesterEntries(timetableRepository.findByClassroomId(classroomId));
         return ResponseEntity.ok(entries.stream()
                 .map(timetableGeneratorService::convertToDto)
                 .collect(Collectors.toList()));
     }
 
     @GetMapping("/lab/{laboratoryId}")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     public ResponseEntity<List<TimetableEntryDto>> getLaboratoryTimetable(@PathVariable Long laboratoryId, Authentication authentication) {
         if (authentication != null && authentication.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"))) {
             return ResponseEntity.status(403).build();
         }
-        List<TimetableEntry> entries = timetableRepository.findByLaboratoryId(laboratoryId);
+        List<TimetableEntry> entries = facultyTimetableSyncService.filterActiveSemesterEntries(timetableRepository.findByLaboratoryId(laboratoryId));
         return ResponseEntity.ok(entries.stream()
                 .map(timetableGeneratorService::convertToDto)
                 .collect(Collectors.toList()));
     }
 
     @DeleteMapping("/clear")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     public ResponseEntity<Void> clearTimetable() {
         timetableRepository.deleteAll();
         facultyTimetableSyncService.syncAllFacultyTimetablesFromStudentTimetables();
@@ -389,14 +445,18 @@ public class TimetableController {
     @org.springframework.security.access.prepost.PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     @PostMapping("/check-faculty-conflicts")
     public ResponseEntity<?> checkFacultyConflicts(@org.springframework.web.bind.annotation.RequestBody java.util.Map<String, Object> request) {
-        String sectionName = (String) request.get("section");
-        Integer semester = request.get("semester") != null ? Integer.valueOf(request.get("semester").toString()) : null;
-        @SuppressWarnings("unchecked")
-        java.util.Map<String, java.util.Map<String, String>> gridData = (java.util.Map<String, java.util.Map<String, String>>) request.get("grid");
-        List<java.util.Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(sectionName, semester, gridData);
-        return ResponseEntity.ok(java.util.Map.of(
-                "hasConflicts", !conflicts.isEmpty(),
-                "conflicts", conflicts));
+        try {
+            String sectionName = (String) request.get("section");
+            Integer semester = parseOptionalInteger(request.get("semester"));
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, java.util.Map<String, String>> gridData = (java.util.Map<String, java.util.Map<String, String>>) request.get("grid");
+            List<java.util.Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(sectionName, semester, gridData);
+            return ResponseEntity.ok(java.util.Map.of(
+                    "hasConflicts", !conflicts.isEmpty(),
+                    "conflicts", conflicts));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("error", e.getMessage() != null ? e.getMessage() : "Invalid conflict check payload."));
+        }
     }
 
     @org.springframework.security.access.prepost.PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
@@ -404,13 +464,13 @@ public class TimetableController {
     public ResponseEntity<?> saveManualTimetable(@org.springframework.web.bind.annotation.RequestBody java.util.Map<String, Object> request) {
         try {
             String sectionName = (String) request.get("section");
-            Integer semester = request.get("semester") != null ? Integer.valueOf(request.get("semester").toString()) : null;
+            Integer semester = parseOptionalInteger(request.get("semester"));
             String academicYear = request.get("academicYear") != null ? request.get("academicYear").toString() : null;
             Integer yearLevel = request.get("year") != null ? AcademicYearUtils.parseYearToInt(request.get("year").toString()) : null;
             Integer batchStartYear = null;
-            if (request.get("batchStartYear") != null && !request.get("batchStartYear").toString().isBlank()) {
-                try { batchStartYear = Integer.valueOf(request.get("batchStartYear").toString().trim()); } catch (NumberFormatException ignored) {}
-            }
+            try {
+                batchStartYear = parseOptionalInteger(request.get("batchStartYear"));
+            } catch (NumberFormatException ignored) {}
             @SuppressWarnings("unchecked")
             java.util.Map<String, java.util.Map<String, String>> gridData = (java.util.Map<String, java.util.Map<String, String>>) request.get("grid");
             @SuppressWarnings("unchecked")

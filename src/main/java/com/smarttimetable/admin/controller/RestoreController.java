@@ -14,6 +14,8 @@ import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.common.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -43,6 +45,8 @@ public class RestoreController {
     private SectionRepository sectionRepository;
 
     @GetMapping("/restore-data")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @Transactional(rollbackFor = Exception.class)
     public ResponseEntity<String> restoreData() {
         Department dept = departmentRepository.findAll().stream().findFirst().orElse(null);
         if (dept == null) return ResponseEntity.badRequest().body("Department not found");
@@ -57,7 +61,6 @@ public class RestoreController {
 
         // Restore Teachers
         String[][] teachers = {
-            {"smithp012345", "Smith", "P", "smithp@example.com", "smithp@college.edu", "II CSE C"},
             {"fkeerj012345", "Keerthika", "J", "keer@example.com", "keer@college.edu", "II CSE C"},
             {"fsh012345", "Harikarthick", "S.K.", "hari@example.com", "hari@college.edu", ""},
             {"fmk012345", "Karthickraja", "M", "karthickraja@example.com", "karthickraja@college.edu", ""},
@@ -73,16 +76,21 @@ public class RestoreController {
 
         for (String[] t : teachers) {
             Optional<User> uOpt = userRepository.findByUsername(t[0]);
-            if (uOpt.isPresent()) {
-                Teacher teacher = teacherRepository.findByEmployeeId(t[0]).orElse(new Teacher());
-                teacher.setEmployeeId(t[0]);
+            if (uOpt.isPresent() && uOpt.get().getRole() == com.smarttimetable.common.entity.Role.ROLE_FACULTY) {
+                User user = uOpt.get();
+                Teacher teacher = teacherRepository.findByUserId(user.getId())
+                        .or(() -> teacherRepository.findByEmployeeId(t[0]))
+                        .orElse(new Teacher());
+                if (teacher.getId() == null) {
+                    teacher.setEmployeeId(t[0]);
+                }
                 teacher.setFirstName(t[1]);
                 teacher.setLastName(t[2]);
                 teacher.setPersonalEmail(t[3]);
                 teacher.setCollegeEmail(t[4]);
                 teacher.setClassAdvisorFor(t[5]);
                 teacher.setDepartment(dept);
-                teacher.setUser(uOpt.get());
+                teacher.setUser(user);
                 teacherRepository.save(teacher);
             }
         }
@@ -93,14 +101,17 @@ public class RestoreController {
             {"studentb", "StudentB", "B", "b@ex.com", "b@c.com", "1"},
             {"studentc", "StudentC", "C", "c@ex.com", "c@c.com", "1"},
             {"studentd", "StudentD", "D", "d@ex.com", "d@c.com", "2"},
-            {"25CS315", "Shiva", "D", "s@ex.com", "s@c.com", "1"},
             {"25cs315", "SHIVA", "D", "s2@ex.com", "s2@c.com", "1"},
             {"25cs316", "SHIVA9293", "X", "s3@ex.com", "s3@c.com", "1"}
         };
 
         for (String[] s : students) {
-            Optional<User> uOpt = userRepository.findByUsername(s[0]);
-            if (uOpt.isPresent() && !studentRepository.findByRegisterNumber(s[0]).isPresent()) {
+            Optional<User> uOpt = userRepository.findByUsername(s[0])
+                    .or(() -> userRepository.findAllByUsernameIgnoreCase(s[0]).stream().findFirst());
+            if (uOpt.isPresent()
+                    && uOpt.get().getRole() == com.smarttimetable.common.entity.Role.ROLE_STUDENT
+                    && studentRepository.findByUserId(uOpt.get().getId()).isEmpty()
+                    && studentRepository.findByRegisterNumberIgnoreCase(s[0]).isEmpty()) {
                 Student student = new Student();
                 student.setRegisterNumber(s[0]);
                 student.setFirstName(s[1]);

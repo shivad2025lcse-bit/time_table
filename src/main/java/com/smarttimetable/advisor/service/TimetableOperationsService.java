@@ -104,6 +104,11 @@ public class TimetableOperationsService {
                             && s.getSectionName().trim().replaceAll("\\s+", " ").equalsIgnoreCase(targetSec))
                     .findFirst().orElse(null);
             if (existing != null) {
+                boolean isAlreadyApproved = "APPROVED".equalsIgnoreCase(existing.getApprovalStatus());
+                boolean incomingApproved = "APPROVED".equalsIgnoreCase(sub.getApprovalStatus());
+                if (isAlreadyApproved && !incomingApproved) {
+                    throw new IllegalStateException("This slot already has an approved substitution.");
+                }
                 existing.setDay(sub.getDay());
                 if (sub.getSubjectName() != null && !sub.getSubjectName().isBlank()) {
                     existing.setSubjectName(sub.getSubjectName());
@@ -227,10 +232,15 @@ public class TimetableOperationsService {
                 existing = null;
                 req.setId(null);
             } else if (existing == null && !"REQUESTED".equals(newStatus)) {
-                existing = slotRows.stream().findFirst().orElse(null);
+                existing = slotRows.stream()
+                        .filter(c -> !"ACCEPTED".equalsIgnoreCase(c.getStatus()))
+                        .findFirst().orElse(null);
             }
 
             if (existing != null) {
+                if ("ACCEPTED".equalsIgnoreCase(existing.getStatus()) && !"ACCEPTED".equals(newStatus)) {
+                    throw new IllegalStateException("This coverage slot is already approved.");
+                }
                 existing.setDay(req.getDay());
                 existing.setSubjectName(req.getSubjectName());
                 existing.setVenueName(req.getVenueName());

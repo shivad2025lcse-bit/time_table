@@ -34,12 +34,16 @@ public class UserCredentialsController {
         List<User> users;
         if (role != null && !role.isBlank()) {
             try {
-                Role r = Role.valueOf(role.toUpperCase());
+                String normRole = role.trim().toUpperCase(Locale.ROOT);
+                if (!normRole.startsWith("ROLE_")) {
+                    normRole = "ROLE_" + normRole;
+                }
+                Role r = Role.valueOf(normRole);
                 users = userRepository.findAll().stream()
                         .filter(u -> u.getRole() == r)
                         .collect(Collectors.toList());
             } catch (IllegalArgumentException e) {
-                users = userRepository.findAll();
+                return ResponseEntity.badRequest().body(Collections.emptyList());
             }
         } else {
             users = userRepository.findAll();
@@ -71,13 +75,11 @@ public class UserCredentialsController {
         }
         
         String cleanUser = username.trim();
-        Optional<User> userOpt = userRepository.findByUsername(cleanUser)
-                .or(() -> userRepository.findByUsernameIgnoreCase(cleanUser));
-        if (userOpt.isEmpty()) {
+        User user = userRepository.findByUsername(cleanUser)
+                .orElseGet(() -> userRepository.findAllByUsernameIgnoreCase(cleanUser).stream().findFirst().orElse(null));
+        if (user == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "User not found"));
         }
-        
-        User user = userOpt.get();
         
         user.setPassword(passwordEncoder.encode(newPassword));
         user.setRawPassword(newPassword);

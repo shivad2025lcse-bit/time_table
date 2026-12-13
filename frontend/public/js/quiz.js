@@ -1542,13 +1542,16 @@ window.quizLoadFacultyList = async () => {
     const tchId = document.getElementById('fqTeacherId').value || _teacherId();
     try {
         const res = await fetch('/api/quizzes/teacher/' + tchId, { headers: _authHeaders() });
+        if (!res.ok) return;
         const list = await res.json();
+        if (!Array.isArray(list)) return;
         const sel = document.getElementById('fqQuizSelect');
+        const escOpt = v => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         sel.innerHTML = '<option value="">-- Choose a Quiz --</option>' +
             list.map(q => {
                 const secLabel = q.section ? (q.section.sectionName || ('Section ' + q.section.id)) : '';
                 const label = q.title + (secLabel ? ' — ' + secLabel : '');
-                return `<option value="${q.id}">${label}</option>`;
+                return `<option value="${q.id}">${escOpt(label)}</option>`;
             }).join('');
         document.getElementById('fqResultsBody').innerHTML = '';
     } catch (err) { console.error(err); }
@@ -1569,12 +1572,25 @@ window.quizLoadResults = async (quizId) => {
     
     body.innerHTML = '<div class="text-muted">Loading...</div>';
 
-    const [allRes, weakRes] = await Promise.all([
-        fetch('/api/quizzes/' + quizId + '/results', { headers: _authHeaders() }),
-        fetch('/api/quizzes/' + quizId + '/results/weak', { headers: _authHeaders() })
-    ]);
-    const all  = await allRes.json();
-    const weak = await weakRes.json();
+    let all = [];
+    let weak = [];
+    try {
+        const [allRes, weakRes] = await Promise.all([
+            fetch('/api/quizzes/' + quizId + '/results', { headers: _authHeaders() }),
+            fetch('/api/quizzes/' + quizId + '/results/weak', { headers: _authHeaders() })
+        ]);
+        if (!allRes.ok || !weakRes.ok) {
+            body.innerHTML = '<div class="alert alert-danger small">Failed to load quiz results.</div>';
+            return;
+        }
+        all = await allRes.json();
+        weak = await weakRes.json();
+        if (!Array.isArray(all)) all = [];
+        if (!Array.isArray(weak)) weak = [];
+    } catch (err) {
+        body.innerHTML = '<div class="alert alert-danger small">Network error loading quiz results.</div>';
+        return;
+    }
 
     // ── Compute aggregate stats ───────────────────────────────────────────────
     const total = all.length;
@@ -1736,6 +1752,9 @@ window.quizLoadResults = async (quizId) => {
             _ensureChartJs(() => {
                 const ctx = document.getElementById(chartId);
                 if (!ctx) return;
+                if (typeof Chart !== 'undefined' && Chart.getChart) {
+                    Chart.getChart(ctx)?.destroy();
+                }
                 const colors = studentPcts.map(p =>
                     p >= 75 ? 'rgba(16,185,129,0.8)' :
                     p >= 50 ? 'rgba(59,130,246,0.8)' :
@@ -1940,6 +1959,9 @@ window.openStudentQuizModal = async () => {
             if (typeof window.refreshStudentQuizVisibility === 'function') window.refreshStudentQuizVisibility();
             return;
         }
+        if (!res.ok) {
+            throw new Error('HTTP ' + res.status);
+        }
         const list = await res.json();
 
         if (!list || list.length === 0) {
@@ -1990,8 +2012,13 @@ window.quizStudentStart = async (quizId) => {
         const info  = await _resolveStudentInfo();
         const secId = (info && info.sectionId) ? info.sectionId : 1;
         const res   = await fetch('/api/quizzes/section/' + secId, { headers: _authHeaders() });
+        if (!res.ok) {
+            const errJson = await res.json().catch(() => ({}));
+            alert(errJson.error || 'Could not load quiz.');
+            return;
+        }
         const list  = await res.json();
-        const quiz  = list.find(q => q.id === quizId);
+        const quiz  = Array.isArray(list) ? list.find(q => q.id === quizId) : null;
         if (!quiz) { alert('Quiz not found.'); return; }
 
         _currentQuizData = quiz;
@@ -2216,6 +2243,9 @@ window.quizStudentSubmit = async (e) => {
             _ensureChartJs(() => {
                 const ctx = document.getElementById(donutId);
                 if (!ctx) return;
+                if (typeof Chart !== 'undefined' && Chart.getChart) {
+                    Chart.getChart(ctx)?.destroy();
+                }
                 new Chart(ctx, {
                     type: 'doughnut',
                     data: {
@@ -2591,7 +2621,7 @@ window.showQuizHistoryDetails = (sub) => {
         <div class="d-flex justify-content-center mb-4">
             <div style="width:160px;height:160px;"><canvas id="${detailDonutId}"></canvas></div>
         </div>
-        ${sub.aiWeaknessAnalysis ? `<div class="p-3 rounded mb-3 cc-weak-card"><div class="text-warning small"><strong>AI Feedback:</strong><br/>${sub.aiWeaknessAnalysis.replace(/\\n/g, '<br/>')}</div></div>` : ''}
+        ${sub.aiWeaknessAnalysis ? `<div class="p-3 rounded mb-3 cc-weak-card"><div class="text-warning small"><strong>AI Feedback:</strong><br/>${String(sub.aiWeaknessAnalysis).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\\n|\r?\n/g, '<br/>')}</div></div>` : ''}
         <h6 class="fw-bold mb-3 border-bottom border-secondary pb-2">Questions & Answers</h6>
     `;
 
@@ -2623,6 +2653,9 @@ window.showQuizHistoryDetails = (sub) => {
     _ensureChartJs(() => {
         const ctx = document.getElementById(detailDonutId);
         if (!ctx) return;
+        if (typeof Chart !== 'undefined' && Chart.getChart) {
+            Chart.getChart(ctx)?.destroy();
+        }
         new Chart(ctx, {
             type: 'doughnut',
             data: {

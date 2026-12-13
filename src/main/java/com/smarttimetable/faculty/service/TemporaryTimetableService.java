@@ -62,6 +62,8 @@ public class TemporaryTimetableService {
     @Autowired private TimeSlotRepository timeSlotRepository;
     @Autowired private EmailNotificationService emailNotificationService;
     @Autowired(required = false) private SectionSemesterTimetableRepository sectionSemesterTimetableRepository;
+    @Autowired(required = false) private FacultyTimetableSyncService facultyTimetableSyncService;
+    @Autowired(required = false) private com.smarttimetable.admin.service.AcademicCalendarService academicCalendarService;
 
     public ZoneId getCollegeZone() {
         try {
@@ -176,16 +178,21 @@ public class TemporaryTimetableService {
                 c.setDayOfWeek(!dayLabel.isEmpty() ? dayLabel : toDayName(range.start()));
                 c.setPeriodNumber(periodNumber);
 
+                Subject rowOrigSubj = origSubj;
+                Teacher rowOrigFac = origFac;
+                AcademicYearUtils.ResolvedSectionTarget secTarget = AcademicYearUtils.resolveLatestForSection(sec, sectionSemesterTimetableRepository);
+                Integer targetSem = secTarget.semester() != null ? secTarget.semester() : sec.getSemester();
+                String targetAy = secTarget.academicYear();
                 // Match underlying permanent slot if one exists for the day/period
-                TimetableEntry perm = findPermanentSlot(sec.getId(), c.getDayOfWeek(), periodNumber, sec.getSemester());
+                TimetableEntry perm = findPermanentSlot(sec.getId(), c.getDayOfWeek(), periodNumber, targetSem, targetAy);
                 c.setTimetableEntry(perm);
                 if (perm != null) {
-                    if (origSubj == null) origSubj = perm.getSubject();
+                    if (rowOrigSubj == null) rowOrigSubj = perm.getSubject();
                     if (origSubjName.isEmpty() && perm.getSubject() != null) c.setOriginalSubjectName(perm.getSubject().getSubjectName());
                     else c.setOriginalSubjectName(origSubjName);
 
                     Teacher permTeacher = perm.getTeacher();
-                    if (origFac == null) origFac = permTeacher;
+                    if (rowOrigFac == null) rowOrigFac = permTeacher;
                     if (origFacName.isEmpty()) c.setOriginalFacultyName(resolvePermFacultyName(perm));
                     else c.setOriginalFacultyName(origFacName);
 
@@ -205,10 +212,10 @@ public class TemporaryTimetableService {
                     c.setOriginalEndTime(!origEnd.isEmpty() ? origEnd : slotTimes[1]);
                 }
 
-                c.setOriginalSubject(origSubj);
+                c.setOriginalSubject(rowOrigSubj);
                 c.setUpdatedSubject(updSubj);
                 c.setUpdatedSubjectName(updSubjName);
-                c.setOriginalFaculty(origFac);
+                c.setOriginalFaculty(rowOrigFac);
                 c.setReplacementFaculty(replFac);
                 c.setReplacementFacultyName(replFacName);
                 c.setOriginalClassroom(origRoom);
@@ -228,6 +235,7 @@ public class TemporaryTimetableService {
                     c.setStatus(TemporaryChangeStatus.PUBLISHED);
                     c.setApprovedBy(actor != null ? actor.getUsername() : "ADMIN");
                     c.setPublishedAt(LocalDateTime.now(getCollegeZone()));
+                    c = changeRepository.saveAndFlush(c);
                 } else {
                     c.setStatus(TemporaryChangeStatus.DRAFT);
                 }
@@ -235,7 +243,10 @@ public class TemporaryTimetableService {
             }
         }
 
-        List<TemporaryTimetableChange> saved = changeRepository.saveAll(built);
+        List<TemporaryTimetableChange> saved = new ArrayList<>();
+        for (TemporaryTimetableChange c : built) {
+            saved.add(c.getId() != null ? c : changeRepository.save(c));
+        }
         List<Map<String, Object>> out = new ArrayList<>();
         for (TemporaryTimetableChange c : saved) {
             String auditAction = c.getStatus() == TemporaryChangeStatus.PUBLISHED ? "PUBLISHED"
@@ -255,16 +266,22 @@ public class TemporaryTimetableService {
     public Map<String, Object> updateChange(Long id, Map<String, Object> req, User actor) {
         TemporaryTimetableChange c = changeRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Temporary timetable change not found: " + id));
-        if (c.getStatus() == TemporaryChangeStatus.EXPIRED || c.getStatus() == TemporaryChangeStatus.CANCELLED) {
-            throw new IllegalStateException("Cancelled or expired changes cannot be edited directly.");
+        if (c.getStatus() == TemporaryChangeStatus.EXPIRED
+                || c.getStatus() == TemporaryChangeStatus.CANCELLED
+                || c.getStatus() == TemporaryChangeStatus.REJECTED) {
+            throw new IllegalStateException("Cancelled, rejected, or expired changes cannot be edited directly.");
         }
 
         if (req.containsKey("changeType")) c.setChangeType(parseChangeType(req.get("changeType")));
         if (req.containsKey("periodNumber")) c.setPeriodNumber(parsePeriod(req.get("periodNumber")));
 
         if (req.containsKey("startDate") || req.containsKey("endDate") || req.containsKey("changeDate")) {
-            LocalDate sd = parseDate(req.get("startDate") != null ? req.get("startDate") : req.get("changeDate"));
-            LocalDate ed = parseDate(req.get("endDate") != null ? req.get("endDate") : sd);
+            Object rawSd = req.containsKey("startDate") ? req.get("startDate")
+                    : (req.containsKey("changeDate") ? req.get("changeDate") : null);
+            LocalDate sd = rawSd != null ? parseDate(rawSd) : c.getStartDate();
+            Object rawEd = req.containsKey("endDate") ? req.get("endDate") : null;
+            LocalDate ed = rawEd != null ? parseDate(rawEd) : (req.containsKey("endDate") ? null : (c.getEndDate() != null ? c.getEndDate() : sd));
+            if (ed == null && !req.containsKey("endDate")) ed = sd;
             if (sd == null || ed == null || ed.isBefore(sd)) {
                 throw new IllegalArgumentException("Invalid start/end dates.");
             }
@@ -273,18 +290,28 @@ public class TemporaryTimetableService {
             c.setEndDate(ed);
             c.setDayOfWeek(toDayName(sd));
         }
+        if (req.containsKey("originalSubjectId")) c.setOriginalSubject(resolveSubject(req.get("originalSubjectId")));
+        if (req.containsKey("updatedSubjectId")) c.setUpdatedSubject(resolveSubject(req.get("updatedSubjectId")));
         if (req.containsKey("originalSubjectName")) c.setOriginalSubjectName(str(req.get("originalSubjectName")));
         if (req.containsKey("updatedSubjectName")) c.setUpdatedSubjectName(str(req.get("updatedSubjectName")));
+        if (req.containsKey("originalFacultyId")) c.setOriginalFaculty(resolveTeacher(req.get("originalFacultyId")));
         if (req.containsKey("originalFacultyName")) {
             String f = str(req.get("originalFacultyName"));
             c.setOriginalFacultyName(f);
-            c.setOriginalFaculty(f.isEmpty() ? null : findTeacherByName(f));
+            if (!req.containsKey("originalFacultyId")) {
+                c.setOriginalFaculty(f.isEmpty() ? null : findTeacherByName(f));
+            }
         }
+        if (req.containsKey("replacementFacultyId")) c.setReplacementFaculty(resolveTeacher(req.get("replacementFacultyId")));
         if (req.containsKey("replacementFacultyName")) {
             String f = str(req.get("replacementFacultyName"));
             c.setReplacementFacultyName(f);
-            c.setReplacementFaculty(f.isEmpty() ? null : findTeacherByName(f));
+            if (!req.containsKey("replacementFacultyId")) {
+                c.setReplacementFaculty(f.isEmpty() ? null : findTeacherByName(f));
+            }
         }
+        if (req.containsKey("originalVenueId")) c.setOriginalClassroom(resolveClassroom(req.get("originalVenueId")));
+        if (req.containsKey("updatedVenueId")) c.setUpdatedClassroom(resolveClassroom(req.get("updatedVenueId")));
         if (req.containsKey("originalVenueName")) c.setOriginalVenueName(str(req.get("originalVenueName")));
         if (req.containsKey("updatedVenueName")) c.setUpdatedVenueName(str(req.get("updatedVenueName")));
         if (req.containsKey("originalStartTime")) c.setOriginalStartTime(str(req.get("originalStartTime")));
@@ -449,14 +476,18 @@ public class TemporaryTimetableService {
                 }
             }
 
-            // Check permanent slots on each day within the range (up to 31 days sanity guard)
+            List<TimetableEntry> activeEntries = facultyTimetableSyncService != null
+                    ? facultyTimetableSyncService.filterActiveSemesterEntries(timetableRepository.findAll())
+                    : timetableRepository.findAll();
             LocalDate cursor = candidate.getStartDate();
             int guard = 0;
-            while (!cursor.isAfter(candidate.getEndDate()) && guard++ < 60) {
+            while (!cursor.isAfter(candidate.getEndDate()) && guard++ < 366) {
                 String dayName = toDayName(cursor);
-                if (!"Sunday".equalsIgnoreCase(dayName)) {
-                    List<TimetableEntry> allEntries = timetableRepository.findAll();
-                    for (TimetableEntry entry : allEntries) {
+                boolean holiday = academicCalendarService != null
+                        ? academicCalendarService.isHolidayDate(cursor)
+                        : "Sunday".equalsIgnoreCase(dayName);
+                if (!holiday) {
+                    for (TimetableEntry entry : activeEntries) {
                         if (entry.getSection() == null || Objects.equals(entry.getSection().getId(), candidate.getSection().getId())) continue;
                         if (entry.getTimeSlot() == null || !Objects.equals(entry.getTimeSlot().getSlotNumber(), candidate.getPeriodNumber())) continue;
                         if (!dayName.equalsIgnoreCase(entry.getDay())) continue;
@@ -499,12 +530,18 @@ public class TemporaryTimetableService {
                 }
             }
 
+            List<TimetableEntry> activeEntries = facultyTimetableSyncService != null
+                    ? facultyTimetableSyncService.filterActiveSemesterEntries(timetableRepository.findAll())
+                    : timetableRepository.findAll();
             LocalDate cursor = candidate.getStartDate();
             int guard = 0;
-            while (!cursor.isAfter(candidate.getEndDate()) && guard++ < 60) {
+            while (!cursor.isAfter(candidate.getEndDate()) && guard++ < 366) {
                 String dayName = toDayName(cursor);
-                if (!"Sunday".equalsIgnoreCase(dayName)) {
-                    for (TimetableEntry entry : timetableRepository.findAll()) {
+                boolean holiday = academicCalendarService != null
+                        ? academicCalendarService.isHolidayDate(cursor)
+                        : "Sunday".equalsIgnoreCase(dayName);
+                if (!holiday) {
+                    for (TimetableEntry entry : activeEntries) {
                         if (entry.getSection() == null || Objects.equals(entry.getSection().getId(), candidate.getSection().getId())) continue;
                         if (entry.getTimeSlot() == null || !Objects.equals(entry.getTimeSlot().getSlotNumber(), candidate.getPeriodNumber())) continue;
                         if (!dayName.equalsIgnoreCase(entry.getDay())) continue;
@@ -532,13 +569,18 @@ public class TemporaryTimetableService {
 
     @Transactional
     public Map<String, Object> getEffectiveSectionTimetable(Long sectionId, LocalDate targetDate, Integer targetSemester) {
+        return getEffectiveSectionTimetable(sectionId, targetDate, targetSemester, null);
+    }
+
+    @Transactional
+    public Map<String, Object> getEffectiveSectionTimetable(Long sectionId, LocalDate targetDate, Integer targetSemester, String preferredAcademicYear) {
         LocalDate date = targetDate != null ? targetDate : collegeToday();
         expirePastPublishedChanges(collegeToday());
 
         Section section = sectionRepository.findById(sectionId)
                 .orElseThrow(() -> new IllegalArgumentException("Section not found: " + sectionId));
         AcademicYearUtils.ResolvedSectionTarget resolved = AcademicYearUtils.resolveForSectionAndSemester(
-                section, targetSemester, null, sectionSemesterTimetableRepository);
+                section, targetSemester, preferredAcademicYear, sectionSemesterTimetableRepository);
         Integer effectiveSem = resolved.semester();
         String effectiveAy = resolved.academicYear();
         String dayName = toDayName(date);
@@ -586,7 +628,10 @@ public class TemporaryTimetableService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("date", date.toString());
         result.put("dayOfWeek", dayName);
-        result.put("isHoliday", "Sunday".equalsIgnoreCase(dayName));
+        boolean isHol = academicCalendarService != null
+                ? academicCalendarService.isHolidayDate(date)
+                : "Sunday".equalsIgnoreCase(dayName);
+        result.put("isHoliday", isHol);
         result.put("sectionId", section.getId());
         result.put("sectionName", section.getSectionName());
         result.put("semester", effectiveSem);
@@ -605,7 +650,9 @@ public class TemporaryTimetableService {
         String facName = teacherDisplayName(teacher);
         String facNorm = normalizeName(facName);
 
-        List<TimetableEntry> allPerm = timetableRepository.findAll();
+        List<TimetableEntry> allPerm = facultyTimetableSyncService != null
+                ? facultyTimetableSyncService.filterActiveSemesterEntries(timetableRepository.findAll())
+                : timetableRepository.findAll();
         List<TemporaryTimetableChange> allPublishedOnDate = changeRepository.findActiveForDate(TemporaryChangeStatus.PUBLISHED, date);
 
         List<Map<String, Object>> slots = new ArrayList<>();
@@ -680,7 +727,13 @@ public class TemporaryTimetableService {
         Section sec = sectionRepository.findById(sectionId)
                 .orElseThrow(() -> new IllegalArgumentException("Section not found: " + sectionId));
         String dayName = toDayName(date);
-        TimetableEntry perm = findPermanentSlot(sectionId, dayName, periodNumber, sec.getSemester());
+        AcademicYearUtils.ResolvedSectionTarget secTarget = AcademicYearUtils.resolveLatestForSection(sec, sectionSemesterTimetableRepository);
+        TimetableEntry perm = findPermanentSlot(
+                sectionId,
+                dayName,
+                periodNumber,
+                secTarget.semester() != null ? secTarget.semester() : sec.getSemester(),
+                secTarget.academicYear());
         List<TemporaryTimetableChange> existing = changeRepository.findOverlappingForSectionAndPeriod(
                 sectionId, periodNumber, date, date, List.of(TemporaryChangeStatus.PUBLISHED, TemporaryChangeStatus.PENDING_APPROVAL)
         );
@@ -847,10 +900,22 @@ public class TemporaryTimetableService {
             }
         }
 
+        String effCode = permCode;
+        if (isOverridden && temp != null) {
+            if (temp.getChangeType() == TemporaryChangeType.PERIOD_CANCELLATION
+                    || temp.getChangeType() == TemporaryChangeType.FREE_PERIOD) {
+                effCode = "";
+            } else if (temp.getUpdatedSubject() != null && temp.getUpdatedSubject().getSubjectCode() != null) {
+                effCode = temp.getUpdatedSubject().getSubjectCode();
+            } else if (!effSub.equalsIgnoreCase(permSub)) {
+                effCode = effSub;
+            }
+        }
         String low = effSub.toLowerCase();
-        String category = "CANCELLED".equalsIgnoreCase(effSub) ? "cat-cancelled"
+        String category = ("CANCELLED".equalsIgnoreCase(effSub) || "FREE".equalsIgnoreCase(effSub)) ? "cat-cancelled"
                 : ("cat-theory");
-        if (!"CANCELLED".equalsIgnoreCase(effSub) && (low.contains("lab") || low.contains("practical") || low.contains("project"))) {
+        if (!"CANCELLED".equalsIgnoreCase(effSub) && !"FREE".equalsIgnoreCase(effSub)
+                && (low.contains("lab") || low.contains("practical") || low.contains("project"))) {
             category = "cat-lab";
         } else if ("alt".equals(low)) {
             category = "cat-alt";
@@ -861,7 +926,7 @@ public class TemporaryTimetableService {
         m.put("startTime", effStart);
         m.put("endTime", effEnd);
         m.put("effectiveSubject", effSub);
-        m.put("effectiveSubjectCode", permCode);
+        m.put("effectiveSubjectCode", effCode);
         m.put("effectiveFaculty", effFac);
         m.put("effectiveVenue", effVenue);
         m.put("category", category);
@@ -998,9 +1063,12 @@ public class TemporaryTimetableService {
         return sections;
     }
 
-    private TimetableEntry findPermanentSlot(Long sectionId, String dayName, int periodNumber, Integer semester) {
+    private TimetableEntry findPermanentSlot(Long sectionId, String dayName, int periodNumber, Integer semester, String academicYear) {
+        String normAy = AcademicYearUtils.normalizeAcademicYear(academicYear);
         return timetableRepository.findBySectionId(sectionId).stream()
                 .filter(e -> semester == null || Objects.equals(e.getSemester(), semester))
+                .filter(e -> normAy.isEmpty() || e.getAcademicYear() == null || e.getAcademicYear().isBlank()
+                        || AcademicYearUtils.academicYearMatches(e.getAcademicYear(), normAy))
                 .filter(e -> dayName.equalsIgnoreCase(e.getDay()))
                 .filter(e -> e.getTimeSlot() != null && Objects.equals(e.getTimeSlot().getSlotNumber(), periodNumber))
                 .findFirst().orElse(null);

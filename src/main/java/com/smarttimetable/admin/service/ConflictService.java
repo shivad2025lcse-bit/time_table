@@ -2,13 +2,10 @@ package com.smarttimetable.admin.service;
 
 import com.smarttimetable.admin.dto.ConflictDetailDto;
 import com.smarttimetable.admin.dto.ConflictReportDto;
-import com.smarttimetable.admin.entity.Classroom;
 import com.smarttimetable.faculty.entity.FacultyAvailability;
-import com.smarttimetable.admin.entity.Laboratory;
-import com.smarttimetable.advisor.entity.Section;
-import com.smarttimetable.faculty.entity.Teacher;
-import com.smarttimetable.advisor.entity.TimetableEntry;
 import com.smarttimetable.faculty.repository.FacultyAvailabilityRepository;
+import com.smarttimetable.faculty.service.FacultyTimetableSyncService;
+import com.smarttimetable.advisor.entity.TimetableEntry;
 import com.smarttimetable.advisor.repository.TimetableRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -24,167 +21,188 @@ public class ConflictService {
     @Autowired
     private FacultyAvailabilityRepository facultyAvailabilityRepository;
 
+    @Autowired(required = false)
+    private FacultyTimetableSyncService facultyTimetableSyncService;
+
+    private String safeTeacherName(TimetableEntry e) {
+        if (e.getAssignedFaculty() != null && !e.getAssignedFaculty().isBlank() && !"-".equals(e.getAssignedFaculty().trim())) {
+            return e.getAssignedFaculty().trim();
+        }
+        return e.getTeacher() != null && e.getTeacher().getName() != null ? e.getTeacher().getName() : "Unassigned";
+    }
+
+    private String safeSectionName(TimetableEntry e) {
+        return e.getSection() != null && e.getSection().getSectionName() != null ? e.getSection().getSectionName() : "Unknown";
+    }
+
+    private String safeSlotLabel(TimetableEntry e) {
+        return e.getTimeSlot() != null && e.getTimeSlot().getSlotLabel() != null ? e.getTimeSlot().getSlotLabel() : "";
+    }
+
     public ConflictReportDto checkConflicts(List<TimetableEntry> entries) {
         if (entries == null) {
             entries = timetableRepository.findAll();
+            if (facultyTimetableSyncService != null) {
+                entries = facultyTimetableSyncService.filterActiveSemesterEntries(entries);
+            }
         }
 
         ConflictReportDto report = new ConflictReportDto();
         List<ConflictDetailDto> conflictDetails = new ArrayList<>();
 
-        // 1. Teacher Conflict check
         Map<String, List<TimetableEntry>> teacherSlotMap = new HashMap<>();
-        // 2. Room Conflict check
         Map<String, List<TimetableEntry>> roomSlotMap = new HashMap<>();
-        // 3. Lab Conflict check
         Map<String, List<TimetableEntry>> labSlotMap = new HashMap<>();
-        // 4. Section Conflict check
         Map<String, List<TimetableEntry>> sectionSlotMap = new HashMap<>();
+        List<FacultyAvailability> allAvailabilities = facultyAvailabilityRepository.findAll();
 
         for (TimetableEntry e : entries) {
-            String slotKey = e.getDay() + "_" + e.getTimeSlot().getId();
+            if (e == null || e.getDay() == null || e.getTimeSlot() == null || e.getTimeSlot().getId() == null) {
+                continue;
+            }
+            String normDay = e.getDay().trim().toLowerCase(Locale.ROOT);
+            String slotKey = normDay + "_" + e.getTimeSlot().getId();
 
-            // Teacher
-            if (e.getTeacher() != null) {
+            String af = e.getAssignedFaculty() != null ? e.getAssignedFaculty().trim() : "";
+            boolean realTeacher = e.getTeacher() != null && !"-".equals(af) && !"TBA".equalsIgnoreCase(af);
+
+            if (realTeacher) {
                 String key = "T_" + e.getTeacher().getId() + "_" + slotKey;
                 teacherSlotMap.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
             }
 
-            // Room
             if (e.getClassroom() != null) {
                 String key = "R_" + e.getClassroom().getId() + "_" + slotKey;
                 roomSlotMap.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
             }
 
-            // Lab
             if (e.getLaboratory() != null) {
                 String key = "L_" + e.getLaboratory().getId() + "_" + slotKey;
                 labSlotMap.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
             }
 
-            // Section
             if (e.getSection() != null) {
                 String key = "S_" + e.getSection().getId() + "_" + slotKey;
                 sectionSlotMap.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
             }
 
-            // 5. Faculty Availability Check
-            if (e.getTeacher() != null && e.getTimeSlot() != null) {
-                Optional<FacultyAvailability> fa = facultyAvailabilityRepository
-                        .findByTeacherIdAndDayAndTimeSlotId(e.getTeacher().getId(), e.getDay(), e.getTimeSlot().getId());
-                if (fa.isPresent() && !fa.get().isAvailable()) {
+            if (realTeacher) {
+                boolean unavailable = allAvailabilities.stream().anyMatch(fa ->
+                        fa.getTeacher() != null
+                                && Objects.equals(fa.getTeacher().getId(), e.getTeacher().getId())
+                                && fa.getDay() != null && fa.getDay().trim().equalsIgnoreCase(e.getDay().trim())
+                                && fa.getTimeSlot() != null && Objects.equals(fa.getTimeSlot().getId(), e.getTimeSlot().getId())
+                                && !fa.isAvailable());
+                if (unavailable) {
                     report.setAvailabilityConflictsCount(report.getAvailabilityConflictsCount() + 1);
+                    String venue = e.getClassroom() != null ? e.getClassroom().getRoomNumber()
+                            : (e.getLaboratory() != null ? e.getLaboratory().getLabName() : "N/A");
                     conflictDetails.add(new ConflictDetailDto(
                             "AVAILABILITY_CONFLICT",
-                            "Teacher " + e.getTeacher().getName() + " is marked unavailable on " + e.getDay() + " (" + e.getTimeSlot().getSlotLabel() + ")",
+                            "Teacher " + safeTeacherName(e) + " is marked unavailable on " + e.getDay() + " (" + safeSlotLabel(e) + ")",
                             "HIGH",
-                            e.getTeacher().getName(),
-                            e.getClassroom() != null ? e.getClassroom().getRoomNumber() : (e.getLaboratory() != null ? e.getLaboratory().getLabName() : "N/A"),
-                            e.getSection().getSectionName(),
-                            e.getTimeSlot().getSlotLabel(),
+                            safeTeacherName(e),
+                            venue,
+                            safeSectionName(e),
+                            safeSlotLabel(e),
                             e.getDay()
                     ));
                 }
             }
 
-            // 6. Capacity Check
-            if (e.getSection() != null) {
+            if (e.getSection() != null && e.getSection().getStudentCount() != null) {
                 int students = e.getSection().getStudentCount();
-                if (e.getClassroom() != null && students > e.getClassroom().getCapacity()) {
+                if (e.getClassroom() != null && e.getClassroom().getCapacity() != null && students > e.getClassroom().getCapacity()) {
                     report.setCapacityConflictsCount(report.getCapacityConflictsCount() + 1);
                     conflictDetails.add(new ConflictDetailDto(
                             "CAPACITY_CONFLICT",
-                            "Section " + e.getSection().getSectionName() + " (" + students + " students) exceeds Classroom " + e.getClassroom().getRoomNumber() + " capacity (" + e.getClassroom().getCapacity() + ")",
+                            "Section " + safeSectionName(e) + " (" + students + " students) exceeds Classroom " + e.getClassroom().getRoomNumber() + " capacity (" + e.getClassroom().getCapacity() + ")",
                             "MEDIUM",
-                            e.getTeacher().getName(),
+                            safeTeacherName(e),
                             e.getClassroom().getRoomNumber(),
-                            e.getSection().getSectionName(),
-                            e.getTimeSlot().getSlotLabel(),
+                            safeSectionName(e),
+                            safeSlotLabel(e),
                             e.getDay()
                     ));
-                } else if (e.getLaboratory() != null && students > e.getLaboratory().getCapacity()) {
+                } else if (e.getLaboratory() != null && e.getLaboratory().getCapacity() != null && students > e.getLaboratory().getCapacity()) {
                     report.setCapacityConflictsCount(report.getCapacityConflictsCount() + 1);
                     conflictDetails.add(new ConflictDetailDto(
                             "CAPACITY_CONFLICT",
-                            "Section " + e.getSection().getSectionName() + " (" + students + " students) exceeds Lab " + e.getLaboratory().getLabName() + " capacity (" + e.getLaboratory().getCapacity() + ")",
+                            "Section " + safeSectionName(e) + " (" + students + " students) exceeds Lab " + e.getLaboratory().getLabName() + " capacity (" + e.getLaboratory().getCapacity() + ")",
                             "MEDIUM",
-                            e.getTeacher().getName(),
+                            safeTeacherName(e),
                             e.getLaboratory().getLabName(),
-                            e.getSection().getSectionName(),
-                            e.getTimeSlot().getSlotLabel(),
+                            safeSectionName(e),
+                            safeSlotLabel(e),
                             e.getDay()
                     ));
                 }
             }
         }
 
-        // Process duplicate Teacher assignments
         for (Map.Entry<String, List<TimetableEntry>> entry : teacherSlotMap.entrySet()) {
             if (entry.getValue().size() > 1) {
                 TimetableEntry e1 = entry.getValue().get(0);
                 report.setTeacherConflictsCount(report.getTeacherConflictsCount() + (entry.getValue().size() - 1));
                 conflictDetails.add(new ConflictDetailDto(
                         "TEACHER_CONFLICT",
-                        "Teacher " + e1.getTeacher().getName() + " is assigned to multiple classes simultaneously on " + e1.getDay() + " (" + e1.getTimeSlot().getSlotLabel() + ")",
+                        "Teacher " + safeTeacherName(e1) + " is assigned to multiple classes simultaneously on " + e1.getDay() + " (" + safeSlotLabel(e1) + ")",
                         "HIGH",
-                        e1.getTeacher().getName(),
+                        safeTeacherName(e1),
                         "N/A",
-                        e1.getSection().getSectionName(),
-                        e1.getTimeSlot().getSlotLabel(),
+                        safeSectionName(e1),
+                        safeSlotLabel(e1),
                         e1.getDay()
                 ));
             }
         }
 
-        // Process duplicate Room assignments
         for (Map.Entry<String, List<TimetableEntry>> entry : roomSlotMap.entrySet()) {
             if (entry.getValue().size() > 1) {
                 TimetableEntry e1 = entry.getValue().get(0);
                 report.setRoomConflictsCount(report.getRoomConflictsCount() + (entry.getValue().size() - 1));
                 conflictDetails.add(new ConflictDetailDto(
                         "ROOM_CONFLICT",
-                        "Room " + e1.getClassroom().getRoomNumber() + " is assigned to multiple classes simultaneously on " + e1.getDay() + " (" + e1.getTimeSlot().getSlotLabel() + ")",
+                        "Room " + e1.getClassroom().getRoomNumber() + " is assigned to multiple classes simultaneously on " + e1.getDay() + " (" + safeSlotLabel(e1) + ")",
                         "HIGH",
-                        e1.getTeacher().getName(),
+                        safeTeacherName(e1),
                         e1.getClassroom().getRoomNumber(),
-                        e1.getSection().getSectionName(),
-                        e1.getTimeSlot().getSlotLabel(),
+                        safeSectionName(e1),
+                        safeSlotLabel(e1),
                         e1.getDay()
                 ));
             }
         }
 
-        // Process duplicate Lab assignments
         for (Map.Entry<String, List<TimetableEntry>> entry : labSlotMap.entrySet()) {
             if (entry.getValue().size() > 1) {
                 TimetableEntry e1 = entry.getValue().get(0);
                 report.setLabConflictsCount(report.getLabConflictsCount() + (entry.getValue().size() - 1));
                 conflictDetails.add(new ConflictDetailDto(
                         "LAB_CONFLICT",
-                        "Laboratory " + e1.getLaboratory().getLabName() + " is assigned to multiple classes simultaneously on " + e1.getDay() + " (" + e1.getTimeSlot().getSlotLabel() + ")",
+                        "Laboratory " + e1.getLaboratory().getLabName() + " is assigned to multiple classes simultaneously on " + e1.getDay() + " (" + safeSlotLabel(e1) + ")",
                         "HIGH",
-                        e1.getTeacher().getName(),
+                        safeTeacherName(e1),
                         e1.getLaboratory().getLabName(),
-                        e1.getSection().getSectionName(),
-                        e1.getTimeSlot().getSlotLabel(),
+                        safeSectionName(e1),
+                        safeSlotLabel(e1),
                         e1.getDay()
                 ));
             }
         }
 
-        // Process duplicate Section assignments
         for (Map.Entry<String, List<TimetableEntry>> entry : sectionSlotMap.entrySet()) {
             if (entry.getValue().size() > 1) {
                 TimetableEntry e1 = entry.getValue().get(0);
                 report.setSectionConflictsCount(report.getSectionConflictsCount() + (entry.getValue().size() - 1));
                 conflictDetails.add(new ConflictDetailDto(
                         "SECTION_CONFLICT",
-                        "Section " + e1.getSection().getSectionName() + " is scheduled for multiple subjects simultaneously on " + e1.getDay() + " (" + e1.getTimeSlot().getSlotLabel() + ")",
+                        "Section " + safeSectionName(e1) + " is scheduled for multiple subjects simultaneously on " + e1.getDay() + " (" + safeSlotLabel(e1) + ")",
                         "HIGH",
-                        e1.getTeacher().getName(),
+                        safeTeacherName(e1),
                         "N/A",
-                        e1.getSection().getSectionName(),
-                        e1.getTimeSlot().getSlotLabel(),
+                        safeSectionName(e1),
+                        safeSlotLabel(e1),
                         e1.getDay()
                 ));
             }

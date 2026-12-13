@@ -29,7 +29,7 @@ public class PeriodNotification {
     @Column(name = "staff")
     private String staff;
 
-    @Column(name = "reason")
+    @Column(name = "reason", length = 1000)
     private String reason;
 
     @Column(name = "source")
@@ -59,7 +59,9 @@ public class PeriodNotification {
     public void setStaff(String staff) { this.staff = staff; }
 
     public String getReason() { return reason; }
-    public void setReason(String reason) { this.reason = reason; }
+    public void setReason(String reason) {
+        this.reason = (reason != null && reason.length() > 1000) ? reason.substring(0, 1000) : reason;
+    }
 
     public String getSource() { return source; }
     public void setSource(String source) { this.source = source; }

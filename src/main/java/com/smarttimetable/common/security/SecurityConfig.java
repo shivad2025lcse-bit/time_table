@@ -62,13 +62,7 @@ public class SecurityConfig {
                     "/api/auth/login",
                     "/api/auth/reset-password",
                     "/api/auth/verify-recovery",
-                    "/api/auth/reset-password/mobile",
-                    "/api/notifications/**",
-                    "/api/operations/**",
-                    "/api/teachers/**",
-                    "/api/sections/**",
-                    "/api/timetable/**",
-                    "/h2-console/**"
+                    "/api/auth/reset-password/mobile"
                 ).permitAll()
                 .anyRequest().authenticated()
             )

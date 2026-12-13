@@ -87,6 +87,11 @@ public class AiQuizGeneratorService {
                 if (!ext.questions().isEmpty()) {
                     List<QuizQuestion> finalList = new ArrayList<>(ext.questions());
                     if (finalList.size() < count) {
+                        for (QuizQuestion extQ : ext.questions()) {
+                            if (extQ.getQuestionText() != null) {
+                                excludedStems.add(extQ.getQuestionText().trim().toLowerCase(java.util.Locale.ROOT));
+                            }
+                        }
                         List<QuizQuestion> topUp = generateAdaptiveTopicQuestions(
                                 topic, notes, difficulty, qType, count - finalList.size(), excludedStems);
                         finalList.addAll(topUp);
@@ -102,7 +107,8 @@ public class AiQuizGeneratorService {
                     );
                 }
             } catch (Exception ex) {
-                warnings.add(target + ": " + ex.getMessage());
+                String msg = ex.getMessage() != null ? ex.getMessage().replaceAll("(?i)key=[^&\\s]+", "key=***") : "Provider unavailable";
+                warnings.add(target + ": " + msg);
             }
         }
 
@@ -207,8 +213,9 @@ public class AiQuizGeneratorService {
 
         Exception lastErr = null;
         for (String model : models) {
+            if (model == null || !model.matches("^[a-zA-Z0-9._-]{1,64}$")) continue;
             try {
-                String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey.trim();
+                String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
 
                 Map<String, Object> genConfig = new LinkedHashMap<>();
                 genConfig.put("temperature", 0.85);
@@ -222,6 +229,7 @@ public class AiQuizGeneratorService {
 
                 HttpHeaders headers = new HttpHeaders();
                 headers.setContentType(MediaType.APPLICATION_JSON);
+                headers.set("x-goog-api-key", apiKey.trim());
 
                 ResponseEntity<String> res = restTemplate.postForEntity(
                         url,

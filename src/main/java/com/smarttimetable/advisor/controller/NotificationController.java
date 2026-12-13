@@ -4,14 +4,8 @@ import com.smarttimetable.student.entity.StudentNotificationRegistration;
 import com.smarttimetable.student.service.NotificationService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
@@ -25,22 +19,28 @@ public class NotificationController {
     private NotificationService notificationService;
 
     @PostMapping("/register")
-    public ResponseEntity<StudentNotificationRegistration> registerEmailOrPhone(
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<?> registerEmailOrPhone(
             @RequestParam String name,
             @RequestParam(required = false, defaultValue = "") String email,
             @RequestParam(required = false, defaultValue = "") String phone,
             @RequestParam(required = false, defaultValue = "STUDENT") String role,
             @RequestParam(required = false) Long sectionId
     ) {
+        if ((email == null || email.isBlank()) && (phone == null || phone.isBlank())) {
+            return ResponseEntity.badRequest().body(Map.of("error", "At least one of email or phone is required."));
+        }
         return ResponseEntity.ok(notificationService.registerEmailOrPhone(name, email, phone, role, sectionId));
     }
 
     @GetMapping("/section/{sectionId}")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     public ResponseEntity<List<StudentNotificationRegistration>> getRegistrations(@PathVariable Long sectionId) {
         return ResponseEntity.ok(notificationService.getRegistrationsBySection(sectionId));
     }
 
     @PostMapping("/send-sms-alert")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     public ResponseEntity<Map<String, Object>> sendSmsNotification(
             @RequestParam(required = false) Long sectionId,
             @RequestParam String subjectName,

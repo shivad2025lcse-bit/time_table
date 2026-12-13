@@ -10,4 +10,5 @@ public interface SectionRepository extends JpaRepository<Section, Long> {
     List<Section> findByCourseId(Long courseId);
     List<Section> findByCourseIdAndSemester(Long courseId, Integer semester);
     java.util.Optional<Section> findBySectionName(String sectionName);
+    java.util.Optional<Section> findBySectionNameIgnoreCase(String sectionName);
 }

@@ -39,16 +39,19 @@ public class FacultyAvailabilityController {
     private TeacherRepository teacherRepository;
 
     @GetMapping
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     public ResponseEntity<List<FacultyAvailability>> getAllAvailabilities() {
         return ResponseEntity.ok(facultyAvailabilityService.getAllAvailabilities());
     }
 
     @GetMapping("/teacher/{teacherId}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     public ResponseEntity<List<FacultyAvailability>> getByTeacherId(@PathVariable Long teacherId) {
         return ResponseEntity.ok(facultyAvailabilityService.getByTeacherId(teacherId));
     }
 
     @PostMapping
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
     public ResponseEntity<?> updateAvailability(
             @RequestParam Long teacherId,
             @RequestParam String day,
@@ -66,6 +69,10 @@ public class FacultyAvailabilityController {
                 }
             }
         }
-        return ResponseEntity.ok(facultyAvailabilityService.updateAvailability(teacherId, day, timeSlotId, available));
+        try {
+            return ResponseEntity.ok(facultyAvailabilityService.updateAvailability(teacherId, day, timeSlotId, available));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("error", ex.getMessage()));
+        }
     }
 }

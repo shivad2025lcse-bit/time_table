@@ -723,9 +723,13 @@ function saveTimetableEdit(section, day, pIdx, slotData) {
     localStorage.setItem(TIMETABLE_STORAGE_KEY, JSON.stringify(edits));
 
     // API Integration: Persist override to MySQL backend
+    const _overrideToken = localStorage.getItem('jwt_token') || '';
     fetch('/api/operations/overrides', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+            'Content-Type': 'application/json',
+            ...(_overrideToken ? { 'Authorization': 'Bearer ' + _overrideToken } : {})
+        },
         body: JSON.stringify({
             section: section,
             day: day,
@@ -1591,7 +1595,6 @@ function renderStaffAvailability() {
 
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
-                        <td>${staff.displayName || staff.name}</td>
                         <td>${staff.displayName || staff.name}${isSelfRow ? ' <span class="badge bg-info text-dark ms-1">You</span>' : ''}</td>
                         <td>${staff.dept}</td>
                         <td>${statusBadge}</td>
@@ -10807,9 +10810,17 @@ async function initSubstitutionModal() {
 
             // Toast Notification System
             function showToast(title, message, type) {
-                document.getElementById('toastTitle').innerText = title;
-                document.getElementById('toastBody').innerText = message;
-                document.getElementById('toastTime').innerText = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                if (typeof type === 'undefined' && (message === 'success' || message === 'danger' || message === 'error' || message === 'info' || message === 'warning')) {
+                    type = message;
+                    message = title;
+                    title = (type === 'danger' || type === 'error') ? 'Error' : (type === 'info' ? 'Notice' : 'Success');
+                }
+                const titleEl = document.getElementById('toastTitle');
+                const bodyEl = document.getElementById('toastBody');
+                const timeEl = document.getElementById('toastTime');
+                if (titleEl) titleEl.innerText = title || '';
+                if (bodyEl) bodyEl.innerText = message ?? '';
+                if (timeEl) timeEl.innerText = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
                 const iconEl = document.getElementById('toastIcon');
                 if (iconEl) {
@@ -10821,8 +10832,10 @@ async function initSubstitutionModal() {
                 }
 
                 const toastEl = document.getElementById('seceToast');
-                const toast = new bootstrap.Toast(toastEl, { delay: 5000 });
-                toast.show();
+                if (toastEl && window.bootstrap) {
+                    const toast = new bootstrap.Toast(toastEl, { delay: 5000 });
+                    toast.show();
+                }
             }
 
             // Expose all functions to window
@@ -11257,7 +11270,7 @@ async function initSubstitutionModal() {
                 const newPassword = document.getElementById('adminNewPassword').value;
 
                 if (!newPassword || newPassword.length < 6) {
-                    showToast('Password must be at least 6 characters long.', 'danger');
+                    showToast('Validation Error', 'Password must be at least 6 characters long.', 'danger');
                     return;
                 }
 
@@ -11273,7 +11286,7 @@ async function initSubstitutionModal() {
                     });
 
                     if (res.ok) {
-                        showToast('Password reset successfully!', 'success');
+                        showToast('Password Updated', 'Password reset successfully!', 'success');
                         const modalEl = document.getElementById('adminResetPasswordModal');
                         const modal = bootstrap.Modal.getInstance(modalEl);
                         if (modal) modal.hide();
@@ -11281,18 +11294,18 @@ async function initSubstitutionModal() {
                         // Reload credentials to show updated password
                         window.renderCredentialsList();
                     } else {
-                        const data = await res.json();
-                        showToast(data.error || 'Failed to reset password', 'danger');
+                        const data = await res.json().catch(() => ({}));
+                        showToast('Reset Failed', data.error || 'Failed to reset password', 'danger');
                     }
                 } catch (e) {
-                    showToast('Network error while resetting password', 'danger');
+                    showToast('Network Error', 'Network error while resetting password', 'danger');
                 }
             };
 
             window.renderAdminFacultyDetails = async function () {
                 const tbody = document.getElementById('adminFacultyDetailsBody');
                 if (!tbody) return;
-                tbody.innerHTML = '<tr><td colSpan="8" class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading faculty data...</td></tr>';
+                tbody.innerHTML = '<tr><td colSpan="5" class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading faculty data...</td></tr>';
 
                 try {
                     const token = localStorage.getItem('jwt_token') || '';
@@ -11303,10 +11316,10 @@ async function initSubstitutionModal() {
                         window.lastLoadedFaculty = window._allAdminFacultyCache;
                         window._renderAdminFacultyTable(window._allAdminFacultyCache);
                     } else {
-                        tbody.innerHTML = '<tr><td colSpan="8" class="text-center text-danger py-4">Failed to load faculty details.</td></tr>';
+                        tbody.innerHTML = '<tr><td colSpan="5" class="text-center text-danger py-4">Failed to load faculty details.</td></tr>';
                     }
                 } catch (e) {
-                    tbody.innerHTML = '<tr><td colSpan="8" class="text-center text-danger py-4">Error connecting to server.</td></tr>';
+                    tbody.innerHTML = '<tr><td colSpan="5" class="text-center text-danger py-4">Error connecting to server.</td></tr>';
                 }
             };
 
@@ -14120,8 +14133,10 @@ async function initSubstitutionModal() {
                 formData.append('file', file);
 
                 try {
+                    const uploadToken = localStorage.getItem('jwt_token') || '';
                     const response = await fetch('/api/timetable/upload-image', {
                         method: 'POST',
+                        headers: uploadToken ? { 'Authorization': 'Bearer ' + uploadToken } : {},
                         body: formData
                     });
 
@@ -15065,7 +15080,8 @@ async function initSubstitutionModal() {
                 // If no saved data in localStorage, fetch from backend API
                 if (!hasSavedData) {
                     try {
-                        const secRes = await fetch('/api/sections', { headers: { 'Authorization': 'Bearer ' + localStorage.getItem('sece_token') } });
+                        const authToken = localStorage.getItem('jwt_token') || localStorage.getItem('sece_token') || '';
+                        const secRes = await fetch('/api/sections', { headers: { 'Authorization': 'Bearer ' + authToken } });
                         if (secRes.ok) {
                             const sections = await secRes.json();
                             let q1 = sectionKey.toUpperCase();
@@ -15076,7 +15092,7 @@ async function initSubstitutionModal() {
                             });
 
                             if (matchSec) {
-                                const ttRes = await fetch('/api/timetable/section/' + matchSec.id, { headers: { 'Authorization': 'Bearer ' + localStorage.getItem('sece_token') } });
+                                const ttRes = await fetch('/api/timetable/section/' + matchSec.id, { headers: { 'Authorization': 'Bearer ' + authToken } });
                                 if (ttRes.ok) {
                                     const sectionEntries = await ttRes.json();
                                     days.forEach(day => {
@@ -18616,7 +18632,7 @@ async function initSubstitutionModal() {
                             courseCatalog: uatCatalogPayload
                         })
                     });
-                    const data = await res.json();
+                    const data = await res.json().catch(() => ({}));
                     if (!res.ok) {
                         if (res.status === 409) {
                             showToast('Faculty Already Assigned', data.error || 'Selected faculty is already assigned to another class.', 'danger');
@@ -21261,17 +21277,6 @@ async function initSubstitutionModal() {
                     const segs = val.split(',');
                     const segIdx = Math.min(segs.length - 1, 2);
                     window._smartTtState.filterText = (segs[segIdx] || '').trim();
-                    if (mode === 'MENTOR_ADVISOR' || mode === 'MENTOR_TUTOR') {
-                    st.step = 'mentor';
-                    st.subject = '';
-                    st.staff = '';
-                    st.venue = '';
-                    st.dept = '';
-                    st.year = '';
-                    st.section = '';
-                    st.classStr = '';
-                    return;
-                }
                 if (mode === 'CLASS') {
                         window._smartTtState.subject = (segs[0] || '').trim();
                         window._smartTtState.staff = (segs[1] || '').trim();
