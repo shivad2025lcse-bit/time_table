@@ -6493,6 +6493,7 @@ async function initSubstitutionModal() {
         }
 
         async function _loadReadOnlyEnrolledCatalog() {
+            if (!localStorage.getItem('jwt_token')) return;
             const deptsEl = document.getElementById('viewEnrolledDeptsBadges');
             const secBody = document.getElementById('viewEnrolledSectionsTableBody');
             const venueBody = document.getElementById('viewEnrolledVenuesBody');

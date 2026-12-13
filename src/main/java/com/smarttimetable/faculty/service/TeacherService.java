@@ -407,15 +407,24 @@ public class TeacherService {
 
         if (customVenueRepository != null) {
             for (CustomVenue cv : new ArrayList<>(customVenueRepository.findAll())) {
-                String name = cv.getName() != null ? cv.getName() : "";
-                String block = cv.getBlock() != null ? cv.getBlock() : "";
-                String cap = cv.getCapacity() != null ? cv.getCapacity() : "";
-                String vType = cv.getVenueType() != null ? cv.getVenueType() : "";
-                if (name.contains("@") || block.contains("@") || cap.contains("@") || vType.contains("@")) {
+                String name = cv.getName() != null ? cv.getName().trim() : "";
+                String block = cv.getBlock() != null ? cv.getBlock().trim() : "";
+                String cap = cv.getCapacity() != null ? cv.getCapacity().trim() : "";
+                String vType = cv.getVenueType() != null ? cv.getVenueType().trim() : "";
+                boolean dashOrBlank = name.isEmpty() || name.matches("^[-—–_]+$");
+                if (dashOrBlank || name.contains("@") || block.contains("@") || cap.contains("@") || vType.contains("@")) {
                     customVenueRepository.delete(cv);
                     removedInvalidVenues++;
                 }
             }
+        }
+        if (jdbcTemplate != null) {
+            try {
+                int removedDashRooms = jdbcTemplate.update(
+                        "DELETE FROM classrooms c WHERE (TRIM(COALESCE(c.room_number, '')) = '' OR TRIM(c.room_number) IN ('-', '--', '---', '—', '–')) "
+                        + "AND NOT EXISTS (SELECT 1 FROM timetable_entries te WHERE te.classroom_id = c.id)");
+                removedInvalidVenues += Math.max(0, removedDashRooms);
+            } catch (Exception ignored) { }
         }
 
         // Provision login credentials automatically for any existing valid faculty without a User account

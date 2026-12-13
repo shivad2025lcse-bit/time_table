@@ -3495,7 +3495,7 @@ export default function DashboardLayout() {
                                                         <button type="button" className="btn btn-xs btn-outline-secondary py-0 px-2" onClick={() => document.getElementById('facultyAiPreviewImg')?.classList.toggle('d-none')}>Toggle Image</button>
                                                     </div>
                                                     <div className="text-center p-2 rounded border border-secondary bg-black bg-opacity-50">
-                                                        <img id="facultyAiPreviewImg" alt="Extracted timetable preview" style={{ maxHeight: "240px", maxWidth: "100%", objectFit: "contain" }} />
+                                                        <img id="facultyAiPreviewImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Extracted timetable preview" style={{ maxHeight: "240px", maxWidth: "100%", objectFit: "contain" }} />
                                                     </div>
                                                 </div>
                                                 <form id="myTimetableForm" onSubmit={(e) => { e.preventDefault(); if (window.saveMyTimetable) window.saveMyTimetable(); }}>
@@ -3668,7 +3668,7 @@ export default function DashboardLayout() {
                                             <div className="modal-body text-center">
                                                 <p className="text-muted small mb-3">Scan this QR Code to directly open the login page on your mobile device:</p>
                                                 <div className="bg-white p-2 d-inline-block rounded mb-3 shadow" id="qrCodeContainer">
-                                                    <img id="loginQrCodeImage" alt="Login QR Code" style={{ width: "160px", height: "160px", objectFit: "contain" }} />
+                                                    <img id="loginQrCodeImage" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Login QR Code" style={{ width: "160px", height: "160px", objectFit: "contain" }} />
                                                 </div>
 
                                                 <div className="input-group input-group-sm mb-4 mx-auto" style={{ maxWidth: "300px" }}>
@@ -3846,7 +3846,7 @@ export default function DashboardLayout() {
                                                         <button type="button" className="btn btn-xs btn-outline-secondary py-0 px-2" onClick={() => document.getElementById('adminFacTtUploadPreviewImg')?.classList.toggle('d-none')}>Toggle Image</button>
                                                     </div>
                                                     <div className="text-center p-2 rounded border border-secondary bg-black bg-opacity-50">
-                                                        <img id="adminFacTtUploadPreviewImg" alt="Faculty timetable upload preview" style={{ maxHeight: "240px", maxWidth: "100%", objectFit: "contain" }} />
+                                                        <img id="adminFacTtUploadPreviewImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Faculty timetable upload preview" style={{ maxHeight: "240px", maxWidth: "100%", objectFit: "contain" }} />
                                                     </div>
                                                 </div>
 
