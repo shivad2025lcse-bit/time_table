@@ -17521,7 +17521,7 @@ async function initSubstitutionModal() {
 
                 const _extractTimeRangeLabel = (rawTxt) => {
                     const txt = String(rawTxt || '').replace(/\s+/g, ' ').trim();
-                    const m = txt.match(/(\d{1,2})[.:]?(\d{2})\s*(?:a\.?m\.?|p\.?m\.?)?\s*(?:-|to|–|—|\s)+\s*(\d{1,2})[.:]?(\d{2})\s*(?:a\.?m\.?|p\.?m\.?)?/i);
+                    const m = txt.match(/(\d{1,2})[.:](\d{2})\s*(?:a\.?m\.?|p\.?m\.?)?\s*(?:-|to|–|—|\s)+\s*(\d{1,2})[.:](\d{2})\s*(?:a\.?m\.?|p\.?m\.?)?/i);
                     if (!m) return '';
                     const h1 = String(parseInt(m[1], 10)).padStart(2, '0');
                     const m1 = m[2];
@@ -17587,6 +17587,9 @@ async function initSubstitutionModal() {
                 colRects.forEach(col => {
                     if (col.isMergedBreak || col.isUnmergedSpecial) {
                         const combined = `${col.hdrText} ${col.bodyText}`.toLowerCase();
+                        if (!col.timeRange && !/\b(tea|lunch|act|activity|break)\b/.test(combined)) {
+                            return;
+                        }
                         let bKey = '';
                         let bLabel = '';
                         if (/\btea\b/.test(combined) && !teaUsed) {
@@ -17599,9 +17602,9 @@ async function initSubstitutionModal() {
                             const startH = parseInt((col.timeRange || '').split('.')[0], 10);
                             if (startH === 10 && !teaUsed) {
                                 bKey = 'TEA'; bLabel = 'Tea Break'; teaUsed = true;
-                            } else if ((startH === 12 || startH === 13) && !lunchUsed) {
+                            } else if ((startH === 12 || startH === 13 || startH === 1) && !lunchUsed) {
                                 bKey = 'LUNCH'; bLabel = 'Lunch Break'; lunchUsed = true;
-                            } else if (!actUsed) {
+                            } else if ((startH === 8 || startH === 9) && !actUsed) {
                                 bKey = 'ACT'; bLabel = 'Activity'; actUsed = true;
                             } else {
                                 bKey = `BRK_${extractedColumns.length + 1}`;

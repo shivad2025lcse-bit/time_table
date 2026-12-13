@@ -2855,4 +2855,122 @@ class TemporaryTimetableAndEmailTests {
         assertThat(teacherRepo.count()).isEqualTo(initialTeacherCount + 1);
     }
 
+    @Test
+    void testPdfDynamicColumnsAndBreakClassificationForSem3AndFutureLayouts() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        // Build a synthetic PDF mimicking Sem 3 layout: Batch 2024 - 2028 / Academic Year 2025 - 2026 directly above grid,
+        // P1, P2, Tea Break (time-only header 10.40 am to 11.00 am), P3, P4, Lunch Break (1.00 pm to 01.40 pm), P5, P6, P7
+        byte[] sem3PdfBytes;
+        try (org.apache.pdfbox.pdmodel.PDDocument doc = new org.apache.pdfbox.pdmodel.PDDocument()) {
+            org.apache.pdfbox.pdmodel.PDPage page = new org.apache.pdfbox.pdmodel.PDPage(org.apache.pdfbox.pdmodel.common.PDRectangle.A4);
+            doc.addPage(page);
+            org.apache.pdfbox.pdmodel.font.PDType1Font fontBold = org.apache.pdfbox.pdmodel.font.PDType1Font.HELVETICA_BOLD;
+            org.apache.pdfbox.pdmodel.font.PDType1Font fontReg = org.apache.pdfbox.pdmodel.font.PDType1Font.HELVETICA;
+
+            try (org.apache.pdfbox.pdmodel.PDPageContentStream cs = new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, page)) {
+                // Batch / Academic Year text above top table border (~55pt above firstRowTopY)
+                cs.beginText();
+                cs.setFont(fontBold, 9);
+                cs.newLineAtOffset(120, 742);
+                cs.showText("Batch : 2024 - 2028 :: II Year / III Semester [Academic Year: 2025 - 2026]");
+                cs.endText();
+
+                float[] xs = {40, 100, 152, 204, 240, 292, 344, 380, 432, 484, 536};
+                float hdrTop = 720f;
+                float firstRowTop = 682f;
+                float rowH = 22f;
+                String[] days = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+                float lastRowBot = firstRowTop - days.length * rowH;
+
+                // Horizontal lines
+                for (float y : new float[]{hdrTop, firstRowTop}) {
+                    cs.moveTo(xs[0], y);
+                    cs.lineTo(xs[xs.length - 1], y);
+                }
+                for (int r = 1; r <= days.length; r++) {
+                    float y = firstRowTop - r * rowH;
+                    cs.moveTo(xs[0], y);
+                    cs.lineTo(xs[xs.length - 1], y);
+                }
+                // Vertical lines spanning header + body
+                for (float x : xs) {
+                    cs.moveTo(x, hdrTop);
+                    cs.lineTo(x, lastRowBot);
+                }
+                cs.stroke();
+
+                String[] hTitles = {"Day Order", "1", "2", "10.40 am", "3", "4", "1.00 pm", "5", "6", "7"};
+                String[] hTimes = {"", "08.40 - 09.40", "09.40 - 10.40", "to 11.00", "11.00 - 12.00", "12.00 - 01.00", "to 01.40", "01.40 - 02.30", "02.30 - 03.20", "03.20 - 04.10"};
+                for (int c = 0; c < hTitles.length; c++) {
+                    cs.beginText();
+                    cs.setFont(fontBold, 7);
+                    cs.newLineAtOffset(xs[c] + 3, hdrTop - 13);
+                    cs.showText(hTitles[c]);
+                    cs.endText();
+                    if (!hTimes[c].isEmpty()) {
+                        cs.beginText();
+                        cs.setFont(fontReg, 6.5f);
+                        cs.newLineAtOffset(xs[c] + 3, hdrTop - 27);
+                        cs.showText(hTimes[c]);
+                        cs.endText();
+                    }
+                }
+
+                String[][] rows = {
+                    {"DM", "DAA", "DBMS", "SE", "JAVA", "AIML", "TWM"},
+                    {"JAVA", "DM", "ALT", "DAA", "SE", "SS", "DBMS"},
+                    {"SE", "AIML", "DM", "DBMS", "JAVA", "DAA", "LIB"},
+                    {"DAA", "JAVA", "SE", "AIML", "DM", "DBMS", "UHV"},
+                    {"AIML", "SE", "JAVA", "DM", "DBMS", "DAA", "COE"},
+                    {"DBMS", "UHV", "COE", "SE", "ALT", "JAVA", "DAA"}
+                };
+                int[] periodXs = {1, 2, 4, 5, 7, 8, 9};
+                for (int r = 0; r < days.length; r++) {
+                    float ty = firstRowTop - r * rowH - 13;
+                    cs.beginText();
+                    cs.setFont(fontBold, 8);
+                    cs.newLineAtOffset(xs[0] + 6, ty);
+                    cs.showText(days[r]);
+                    cs.endText();
+                    for (int p = 0; p < 7; p++) {
+                        cs.beginText();
+                        cs.setFont(fontReg, 8);
+                        cs.newLineAtOffset(xs[periodXs[p]] + 6, ty);
+                        cs.showText(rows[r][p]);
+                        cs.endText();
+                    }
+                }
+            }
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            doc.save(baos);
+            sem3PdfBytes = baos.toByteArray();
+        }
+
+        org.springframework.mock.web.MockMultipartFile pdfFile = new org.springframework.mock.web.MockMultipartFile(
+                "file", "II_CSE_C_SEM3.pdf", "application/pdf", sem3PdfBytes);
+
+        String respJson = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/timetable/upload-image")
+                        .file(pdfFile)
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.extractionMode").value("PDF_TEXT"))
+                .andReturn().getResponse().getContentAsString();
+
+        var root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(respJson);
+        var cols = root.get("columns");
+        assertThat(cols).hasSize(9);
+        List<String> keys = new java.util.ArrayList<>();
+        List<String> labels = new java.util.ArrayList<>();
+        cols.forEach(c -> {
+            keys.add(c.get("key").asText());
+            labels.add(c.get("label").asText());
+        });
+        assertThat(keys).containsExactly("P1", "P2", "TEA", "P3", "P4", "LUNCH", "P5", "P6", "P7");
+        assertThat(labels).containsExactly("Period 1", "Period 2", "Tea Break", "Period 3", "Period 4", "Lunch Break", "Period 5", "Period 6", "Period 7");
+        assertThat(root.get("headers").get("TEA").asText()).isEqualTo("10.40 - 11.00");
+        assertThat(root.get("headers").get("LUNCH").asText()).isEqualTo("01.00 - 01.40");
+        assertThat(respJson).doesNotContain("20.24").doesNotContain("20.25");
+    }
+
 }
