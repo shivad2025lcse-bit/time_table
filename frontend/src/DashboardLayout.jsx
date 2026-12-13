@@ -3297,7 +3297,10 @@ export default function DashboardLayout() {
                                     <div className="modal-dialog modal-xl modal-dialog-centered">
                                         <div className="modal-content bg-dark text-white border-secondary">
                                             <div className="modal-header border-secondary d-flex align-items-center justify-content-between">
-                                                <h5 className="modal-title text-primary fw-bold"><i className="fa-solid fa-table me-2"></i> Timetable Builder</h5>
+                                                <div className="d-flex flex-wrap align-items-center gap-2">
+                                                    <h5 className="modal-title text-primary fw-bold mb-0"><i className="fa-solid fa-table me-2"></i> Timetable Builder</h5>
+                                                    <span id="ttBuilderTargetBadge" className="badge bg-info text-dark"></span>
+                                                </div>
                                                 <div>
                                                     <button type="button" className="btn btn-sm btn-outline-primary me-2" onClick={() => window.addBuilderPeriodCol && window.addBuilderPeriodCol()}>
                                                         <i className="fa-solid fa-plus me-1"></i> Add Period
@@ -3400,6 +3403,15 @@ export default function DashboardLayout() {
                                                             <option value="7">VII Semester</option>
                                                             <option value="8">VIII Semester</option>
                                                         </select>
+                                                    </div>
+                                                    <div className="mb-3">
+                                                        <label className="form-label small text-muted">Academic Year <span className="text-danger">*</span></label>
+                                                        <input type="text" id="avtAcademicYearInput" list="avtAySuggestions" className="form-control bg-dark text-white border-secondary" defaultValue="2026-2027" placeholder="e.g. 2026-2027 or 2026" required />
+                                                        <datalist id="avtAySuggestions">
+                                                            <option value="2025-2026" />
+                                                            <option value="2026-2027" />
+                                                            <option value="2027-2028" />
+                                                        </datalist>
                                                     </div>
                                                     <div className="p-3 mb-3 rounded border border-info bg-secondary bg-opacity-10">
                                                         <label htmlFor="avtOcrFileInput" className="form-label small fw-bold text-info mb-2">
@@ -3918,8 +3930,17 @@ export default function DashboardLayout() {
                                                                     <option value="8">Sem 8</option>
                                                                 </select>
                                                             </div>
-                                                            <div className="col-md-2 d-grid">
-                                                                <button type="button" className="btn btn-sm btn-success fw-semibold" onClick={() => window.loadAdminViewStudentTt?.()}>
+                                                            <div className="col-md-2">
+                                                                <label className="form-label small text-muted mb-1">Academic Year</label>
+                                                                <select id="vstAySelect" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="" onChange={() => window.loadAdminViewStudentTt?.()}>
+                                                                    <option value="">Latest AY</option>
+                                                                    <option value="2025-2026">2025-2026</option>
+                                                                    <option value="2026-2027">2026-2027</option>
+                                                                    <option value="2027-2028">2027-2028</option>
+                                                                </select>
+                                                            </div>
+                                                            <div className="col-md-12 col-lg-auto mt-2 mt-lg-0">
+                                                                <button type="button" className="btn btn-sm btn-success fw-semibold w-100" onClick={() => window.loadAdminViewStudentTt?.()}>
                                                                     <i className="fa-solid fa-magnifying-glass me-1"></i> View TT
                                                                 </button>
                                                             </div>
