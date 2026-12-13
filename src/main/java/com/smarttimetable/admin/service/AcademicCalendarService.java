@@ -437,6 +437,30 @@ public class AcademicCalendarService {
             }
         }
 
+        // Extract explicit single-date festival / pooja / vacation holidays (e.g. "25.12.2026 - Christmas Holiday")
+        Pattern singleDmyPat = Pattern.compile("\\b(\\d{1,2}[./-]\\d{1,2}[./-]20\\d{2})\\b");
+        Pattern holidayKeywords = Pattern.compile(
+                "(?i)\\b(holiday|christmas|pongal|bhogi|thiruvalluvar|uzhavar|thai\\s*poosam|republic\\s*day|good\\s*friday|ramzan|bakrid|muharram|may\\s*day|pooja|ayudha|diwali|deepavali|independence\\s*day|gandhi|new\\s*year|tamil\\s*new\\s*year|mahaveer)\\b");
+        for (String line : text.split("\\r?\\n")) {
+            String trimmedLine = line.trim();
+            if (trimmedLine.isEmpty()) continue;
+            if (holidayKeywords.matcher(trimmedLine).find()) {
+                Matcher sm = singleDmyPat.matcher(trimmedLine);
+                if (sm.find()) {
+                    LocalDate d = parseDmyDate(sm.group(1));
+                    if (d != null) {
+                        Map<String, Object> entry = new LinkedHashMap<>();
+                        entry.put("date", d.toString());
+                        entry.put("endDate", d.toString());
+                        entry.put("label", trimmedLine.replaceAll(singleDmyPat.pattern(), "").replaceAll("^[-–:\\s]+|[-–:\\s]+$", "").trim());
+                        if (String.valueOf(entry.get("label")).isEmpty()) entry.put("label", "Declared Holiday");
+                        entry.put("type", "HOLIDAY");
+                        holidays.add(entry);
+                    }
+                }
+            }
+        }
+
         out.put("holidays", holidays);
         return out;
     }

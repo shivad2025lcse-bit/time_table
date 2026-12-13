@@ -184,6 +184,9 @@ public class AiTimetableParserService {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("data", pdfParsed.grid);
             result.put("metadata", pdfParsed.metadata);
+            if (!pdfParsed.columns.isEmpty()) result.put("columns", pdfParsed.columns);
+            if (!pdfParsed.headers.isEmpty()) result.put("headers", pdfParsed.headers);
+            if (!pdfParsed.courseCatalog.isEmpty()) result.put("courseCatalog", pdfParsed.courseCatalog);
             result.put("previewImage", previewImageDataUrl);
             result.put("extractionMode", "PDF_TEXT");
             result.put("needsClientOcr", false);
@@ -299,6 +302,9 @@ public class AiTimetableParserService {
     private static class PdfParseResult {
         Map<String, List<Map<String, String>>> grid;
         Map<String, String> metadata = new LinkedHashMap<>();
+        List<Map<String, Object>> columns = new ArrayList<>();
+        Map<String, String> headers = new LinkedHashMap<>();
+        List<Map<String, String>> courseCatalog = new ArrayList<>();
     }
 
     private static class WordToken {
@@ -719,7 +725,128 @@ public class AiTimetableParserService {
         }
 
         res.grid = grid;
+
+        // 8. Extract ordered columns & timings from PDF headers + vertical spans
+        extractPdfDynamicColumns(tokens, geom.vertLines, dayColRightX, tableRightX, firstRowTopY, lastRowBotY, colLeft, colRight, res);
+        for (Map.Entry<String, String[]> re : refLookup.entrySet()) {
+            String k = re.getKey();
+            String[] v = re.getValue();
+            if (k == null || v == null) continue;
+            Map<String, String> cItem = new LinkedHashMap<>();
+            cItem.put("shortName", k.toUpperCase(Locale.ROOT));
+            cItem.put("subjectCode", "");
+            cItem.put("title", "");
+            cItem.put("faculty", v.length > 0 ? v[0] : "");
+            cItem.put("venue", v.length > 1 ? v[1] : "");
+            res.courseCatalog.add(cItem);
+        }
         return res;
+    }
+
+    private void extractPdfDynamicColumns(
+            List<WordToken> tokens,
+            List<VLine> vertLines,
+            float dayColRightX,
+            float tableRightX,
+            float firstRowTopY,
+            float lastRowBotY,
+            float[] colLeft,
+            float[] colRight,
+            PdfParseResult res) {
+        if (colLeft == null || colRight == null || colLeft.length < 7) return;
+        float hdrTopY = Math.max(0f, firstRowTopY - 75f);
+
+        // Collect vertical boundaries covering the schedule body (breaks + periods)
+        TreeSet<Float> xs = new TreeSet<>();
+        xs.add(dayColRightX);
+        xs.add(tableRightX);
+        for (VLine vl : vertLines) {
+            if (vl.x > dayColRightX + 10f && vl.x < tableRightX - 10f
+                    && vl.y1 <= firstRowTopY + 5f && vl.y2 >= lastRowBotY - 10f) {
+                boolean near = xs.stream().anyMatch(x -> Math.abs(x - vl.x) <= 6f);
+                if (!near) xs.add(vl.x);
+            }
+        }
+        for (int p = 0; p < 7; p++) {
+            float l = colLeft[p], r = colRight[p];
+            if (xs.stream().noneMatch(x -> Math.abs(x - l) <= 6f)) xs.add(l);
+            if (xs.stream().noneMatch(x -> Math.abs(x - r) <= 6f)) xs.add(r);
+        }
+        List<Float> bounds = new ArrayList<>(xs);
+        if (bounds.size() < 5) return;
+
+        java.util.regex.Pattern timePat = java.util.regex.Pattern.compile(
+                "(\\d{1,2})[.:]?(\\d{2})\\s*(?:a\\.?m\\.?|p\\.?m\\.?)?\\s*(?:-|to|–|—|\\s)+\\s*(\\d{1,2})[.:]?(\\d{2})\\s*(?:a\\.?m\\.?|p\\.?m\\.?)?",
+                java.util.regex.Pattern.CASE_INSENSITIVE);
+
+        int pNum = 0;
+        boolean teaUsed = false, lunchUsed = false, actUsed = false;
+        for (int i = 0; i < bounds.size() - 1; i++) {
+            float bx0 = bounds.get(i), bx1 = bounds.get(i + 1);
+            if (bx1 - bx0 < 12f) continue;
+
+            // Check if this span corresponds to Period 1..7 or a Break/Activity gap
+            int matchedP = -1;
+            float cxMid = (bx0 + bx1) / 2f;
+            for (int p = 0; p < 7; p++) {
+                if (cxMid >= colLeft[p] - 2f && cxMid <= colRight[p] + 2f && (bx1 - bx0) >= (colRight[p] - colLeft[p]) * 0.6f) {
+                    matchedP = p;
+                    break;
+                }
+            }
+
+            List<WordToken> hToks = new ArrayList<>();
+            for (WordToken t : tokens) {
+                if (t.y >= hdrTopY && t.y <= firstRowTopY + 2f && t.centerX() >= bx0 - 2f && t.centerX() <= bx1 + 2f) {
+                    hToks.add(t);
+                }
+            }
+            hToks.sort((a, b) -> Math.abs(a.y - b.y) > 3.5f ? Float.compare(a.y, b.y) : Float.compare(a.x, b.x));
+            String hdrText = joinTokens(hToks);
+            String timeStr = "";
+            java.util.regex.Matcher tm = timePat.matcher(hdrText);
+            if (tm.find()) {
+                timeStr = String.format("%02d.%s - %02d.%s",
+                        Integer.parseInt(tm.group(1)), tm.group(2),
+                        Integer.parseInt(tm.group(3)), tm.group(4));
+            }
+
+            Map<String, Object> colMap = new LinkedHashMap<>();
+            if (matchedP >= 0 && !hdrText.toLowerCase(Locale.ROOT).contains("act")
+                    && !hdrText.toLowerCase(Locale.ROOT).contains("tea")
+                    && !hdrText.toLowerCase(Locale.ROOT).contains("lunch")) {
+                pNum++;
+                String pKey = "P" + pNum;
+                colMap.put("key", pKey);
+                colMap.put("label", "Period " + pNum);
+                colMap.put("isBreak", false);
+                colMap.put("defTime", timeStr);
+                res.columns.add(colMap);
+                if (!timeStr.isEmpty()) res.headers.put(pKey, timeStr);
+            } else {
+                String low = hdrText.toLowerCase(Locale.ROOT);
+                String bKey, bLabel;
+                if (low.contains("tea") && !teaUsed) {
+                    bKey = "TEA"; bLabel = "Tea Break"; teaUsed = true;
+                } else if (low.contains("lunch") && !lunchUsed) {
+                    bKey = "LUNCH"; bLabel = "Lunch Break"; lunchUsed = true;
+                } else if (!actUsed) {
+                    bKey = "ACT"; bLabel = "Activity"; actUsed = true;
+                } else {
+                    bKey = "BRK_" + (res.columns.size() + 1); bLabel = "Break";
+                }
+                if (timeStr.isEmpty()) {
+                    timeStr = "TEA".equals(bKey) ? "10.55 - 11.15" : ("LUNCH".equals(bKey) ? "12.55 - 01.40" : "08.40 - 09.15");
+                }
+                colMap.put("key", bKey);
+                colMap.put("label", bLabel);
+                colMap.put("isBreak", true);
+                colMap.put("breakType", bKey);
+                colMap.put("defTime", timeStr);
+                res.columns.add(colMap);
+                res.headers.put(bKey, timeStr);
+            }
+        }
     }
 
     private boolean hasVerticalDividerInRow(List<VLine> verts, float boundaryX, float topY, float botY) {

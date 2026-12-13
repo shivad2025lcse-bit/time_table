@@ -56,6 +56,27 @@ public class TimetableController {
     @Autowired
     private com.smarttimetable.faculty.service.FacultyTimetableSyncService facultyTimetableSyncService;
 
+    @Autowired(required = false)
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+
+    private String extractLayoutJson(java.util.Map<String, Object> request) {
+        if (request == null) return null;
+        Object cols = request.get("columns");
+        Object hdrs = request.get("headers");
+        if (cols == null && hdrs == null) return null;
+        try {
+            java.util.Map<String, Object> layout = new java.util.LinkedHashMap<>();
+            if (cols != null) layout.put("columns", cols);
+            if (hdrs != null) layout.put("headers", hdrs);
+            com.fasterxml.jackson.databind.ObjectMapper om = objectMapper != null
+                    ? objectMapper
+                    : new com.fasterxml.jackson.databind.ObjectMapper();
+            return om.writeValueAsString(layout);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     @PostMapping("/upload-image")
     public ResponseEntity<?> parseTimetableImage(@RequestParam("file") MultipartFile file) {
         try {
@@ -79,8 +100,13 @@ public class TimetableController {
             @SuppressWarnings("unchecked")
             java.util.Map<String, java.util.Map<String, String>> gridData =
                     (java.util.Map<String, java.util.Map<String, String>>) request.get("grid");
+            @SuppressWarnings("unchecked")
+            List<java.util.Map<String, Object>> courseCatalog = request.get("courseCatalog") instanceof List<?>
+                    ? (List<java.util.Map<String, Object>>) request.get("courseCatalog")
+                    : null;
+            String layoutJson = extractLayoutJson(request);
             return ResponseEntity.ok(excelImportService.assignUploadedClassTimetable(
-                    dept, year, sec, sectionName, classAdvisor, semester, gridData));
+                    dept, year, sec, sectionName, classAdvisor, semester, gridData, layoutJson, courseCatalog));
         } catch (com.smarttimetable.faculty.service.FacultyTimetableSyncService.FacultyConflictException conflictEx) {
             return ResponseEntity.status(409).body(java.util.Map.of(
                     "error", conflictEx.getMessage(),
@@ -220,7 +246,14 @@ public class TimetableController {
         if (authentication != null && authentication.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"))) {
             return ResponseEntity.status(403).build();
         }
-        List<TimetableEntry> entries = timetableRepository.findByTeacherId(teacherId);
+        List<TimetableEntry> entries = timetableRepository.findByTeacherId(teacherId).stream()
+                .filter(e -> {
+                    if (e.getSection() == null || e.getSection().getSemester() == null || e.getSemester() == null) {
+                        return true;
+                    }
+                    return java.util.Objects.equals(e.getSection().getSemester(), e.getSemester());
+                })
+                .collect(Collectors.toList());
         return ResponseEntity.ok(entries.stream()
                 .map(timetableGeneratorService::convertToDto)
                 .collect(Collectors.toList()));
@@ -323,7 +356,12 @@ public class TimetableController {
             Integer semester = request.get("semester") != null ? Integer.valueOf(request.get("semester").toString()) : null;
             @SuppressWarnings("unchecked")
             java.util.Map<String, java.util.Map<String, String>> gridData = (java.util.Map<String, java.util.Map<String, String>>) request.get("grid");
-            java.util.Map<String, Object> result = excelImportService.saveManualTimetable(sectionName, semester, gridData);
+            @SuppressWarnings("unchecked")
+            List<java.util.Map<String, Object>> courseCatalog = request.get("courseCatalog") instanceof List<?>
+                    ? (List<java.util.Map<String, Object>>) request.get("courseCatalog")
+                    : null;
+            String layoutJson = extractLayoutJson(request);
+            java.util.Map<String, Object> result = excelImportService.saveManualTimetable(sectionName, semester, gridData, layoutJson, courseCatalog);
             return ResponseEntity.ok(result);
         } catch (com.smarttimetable.faculty.service.FacultyTimetableSyncService.FacultyConflictException conflictEx) {
             return ResponseEntity.status(409).body(java.util.Map.of(

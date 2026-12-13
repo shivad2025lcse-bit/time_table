@@ -69,6 +69,15 @@ public class AuthService {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @Autowired(required = false)
+    private com.smarttimetable.faculty.service.TeacherService teacherService;
+
+    @Autowired(required = false)
+    private com.smarttimetable.student.repository.EmailSubscriptionRepository emailSubscriptionRepository;
+
+    @Autowired(required = false)
+    private com.smarttimetable.student.repository.EmailNotificationLogRepository emailNotificationLogRepository;
+
     private User findUserByUsernameFlexible(String rawUsername) {
         String lookup = rawUsername != null ? rawUsername.trim() : "";
         return userRepository.findByUsername(lookup)
@@ -235,17 +244,33 @@ public class AuthService {
 
     @org.springframework.transaction.annotation.Transactional
     public void deleteUserByUsername(String username) {
-        Optional<User> userOpt = userRepository.findByUsername(username);
-        if (userOpt.isPresent()) {
-            User user = userOpt.get();
-            if (user.getRole().name().equals("ROLE_STUDENT")) {
-                Optional<Student> studentOpt = studentRepository.findByUserId(user.getId());
-                studentOpt.ifPresent(student -> studentRepository.delete(student));
-            } else if (user.getRole().name().equals("ROLE_FACULTY")) {
-                Optional<Teacher> teacherOpt = teacherRepository.findByUserId(user.getId());
-                teacherOpt.ifPresent(teacher -> teacherRepository.delete(teacher));
-            }
-            userRepository.delete(user);
+        User user = findUserByUsernameFlexible(username);
+        if (user == null) {
+            return;
         }
+        if (user.getRole() != null && "ROLE_STUDENT".equals(user.getRole().name())) {
+            studentRepository.findByUserId(user.getId()).ifPresent(studentRepository::delete);
+        } else if (user.getRole() != null && "ROLE_FACULTY".equals(user.getRole().name())) {
+            Optional<Teacher> teacherOpt = teacherRepository.findByUserId(user.getId());
+            if (teacherOpt.isPresent()) {
+                if (teacherService != null) {
+                    teacherService.deleteTeacher(teacherOpt.get().getId());
+                    return;
+                }
+                teacherRepository.delete(teacherOpt.get());
+            }
+        }
+        if (user.getId() != null) {
+            if (emailNotificationLogRepository != null) {
+                var logs = emailNotificationLogRepository.findByUserId(user.getId());
+                if (logs != null && !logs.isEmpty()) {
+                    emailNotificationLogRepository.deleteAll(logs);
+                }
+            }
+            if (emailSubscriptionRepository != null) {
+                emailSubscriptionRepository.findByUserId(user.getId()).ifPresent(emailSubscriptionRepository::delete);
+            }
+        }
+        userRepository.delete(user);
     }
 }

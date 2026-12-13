@@ -36,6 +36,9 @@ public class TeacherController {
     @Autowired
     private TeacherRepository teacherRepository;
 
+    @Autowired(required = false)
+    private com.smarttimetable.faculty.service.FacultyTimetableSyncService facultyTimetableSyncService;
+
     @Autowired
     private UserRepository userRepository;
 
@@ -85,7 +88,11 @@ public class TeacherController {
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     public ResponseEntity<?> createTeacher(@RequestBody Teacher teacher) {
         try {
-            return ResponseEntity.ok(teacherService.saveTeacher(teacher));
+            Teacher saved = teacherService.saveTeacher(teacher);
+            if (facultyTimetableSyncService != null) {
+                facultyTimetableSyncService.syncAllFacultyTimetablesFromStudentTimetables();
+            }
+            return ResponseEntity.ok(saved);
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
         }
@@ -269,7 +276,11 @@ public class TeacherController {
                     if (isFaculty && (existing.getUser() == null || !existing.getUser().getUsername().equals(authentication.getName()))) {
                         throw new RuntimeException("Faculty can only update their own profile");
                     }
-                    return ResponseEntity.ok(teacherService.updateTeacherDetails(existing, teacherDetails));
+                    Teacher saved = teacherService.updateTeacherDetails(existing, teacherDetails);
+                    if (facultyTimetableSyncService != null) {
+                        facultyTimetableSyncService.syncAllFacultyTimetablesFromStudentTimetables();
+                    }
+                    return ResponseEntity.ok(saved);
                 })
                 .orElse(ResponseEntity.notFound().build());
     }

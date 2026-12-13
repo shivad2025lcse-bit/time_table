@@ -2579,9 +2579,147 @@ class TemporaryTimetableAndEmailTests {
         assertThat(academicCalendarService.isWorkingDay(activeCal, java.time.LocalDate.of(2026, 12, 28))).isFalse(); // Winter Vacation
         assertThat(academicCalendarService.isWorkingDay(activeCal, java.time.LocalDate.of(2027, 5, 10))).isFalse(); // Outside EVEN Sem
 
+        // Marking unavailable / leave on holiday (Winter Vacation 2026-12-28 or Sunday 2026-12-06) must be blocked
+        mockMvc.perform(post("/api/faculty-leaves")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format("{\"teacherId\":%d,\"date\":\"2026-12-28\",\"reason\":\"Holiday Test\"}", fac1.getId())))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/faculty-leaves/batch")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format("{\"teacherId\":%d,\"fromDate\":\"2026-12-27\",\"toDate\":\"2026-12-28\",\"reason\":\"Vacation\"}", fac1.getId())))
+                .andExpect(status().isBadRequest());
+
+        // Multi-day batch spanning working + holiday skips holiday cleanly and saves only working day (2026-12-04)
+        mockMvc.perform(post("/api/faculty-leaves/batch")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format("{\"teacherId\":%d,\"fromDate\":\"2026-12-04\",\"toDate\":\"2026-12-06\",\"reason\":\"Personal Work\"}", fac1.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(1));
+
         // Faculty cannot delete or mutate calendar
         mockMvc.perform(delete("/api/academic-calendar/" + calId).header("Authorization", "Bearer " + fac1Jwt))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void testFacultyAutoCredentialsLifecycleAndCurrentSemPeriodAssignment() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+
+        // 1. Admin adds a new faculty member in Faculty Details (even without optional collegeEmail)
+        String createPayload = """
+                {
+                  "employeeId": "FAC_NIV_901",
+                  "firstName": "Dr. Niveditha R",
+                  "lastName": "",
+                  "designation": "Assistant Professor",
+                  "subjectHandling": "CN, OS",
+                  "department": { "code": "CSE" }
+                }
+                """;
+        String createdJson = mockMvc.perform(post("/api/teachers")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.username").isNotEmpty())
+                .andExpect(jsonPath("$.user.rawPassword").value("password123"))
+                .andReturn().getResponse().getContentAsString();
+
+        var createdNode = mapper.readTree(createdJson);
+        long teacherId = createdNode.get("id").asLong();
+        String username = createdNode.get("user").get("username").asText();
+
+        // 2. Verify credentials appear in /api/admin/credentials and work for /api/auth/login
+        mockMvc.perform(get("/api/admin/credentials?role=ROLE_FACULTY")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.username == '" + username + "')].rawPassword").value(org.hamcrest.Matchers.hasItem("password123")));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"" + username + "\",\"password\":\"password123\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty());
+
+        // 3. Assign Student TT (Sem 3 then update to current Sem 4) -> periods auto-assigned to faculty for Sem 4
+        String sem3Assign = """
+                {
+                  "department": "CSE",
+                  "year": "II",
+                  "semester": 3,
+                  "sectionCode": "Z",
+                  "sectionName": "II CSE Z",
+                  "grid": {
+                    "Monday": { "P1": "OS, Dr. Niveditha R, SF 04" }
+                  }
+                }
+                """;
+        mockMvc.perform(post("/api/timetable/assign-class")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(sem3Assign))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.semester").value(3));
+
+        String sem4Assign = """
+                {
+                  "department": "CSE",
+                  "year": "II",
+                  "semester": 4,
+                  "sectionCode": "Z",
+                  "sectionName": "II CSE Z",
+                  "grid": {
+                    "Tuesday": { "P2": "CN, Dr. Niveditha R, SF 05" },
+                    "Wednesday": { "P1": "EVS, Mr. Pranav K, SF 05" }
+                  }
+                }
+                """;
+        mockMvc.perform(post("/api/timetable/assign-class")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(sem4Assign))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.semester").value(4));
+
+        // Verify current-semester period (Tuesday P2) is assigned and old-semester Monday P1 is cleared
+        mockMvc.perform(get("/api/operations/faculty-timetables/" + username)
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataJson").value(org.hamcrest.Matchers.containsString("CN, II CSE Z, SF 05")))
+                .andExpect(jsonPath("$.dataJson").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("OS, II CSE Z, SF 04"))));
+
+        // Verify TT-extracted new faculty "Mr. Pranav K" also got auto-generated User credentials and Sem 4 periods
+        Teacher pranav = teacherRepo.findAll().stream()
+                .filter(t -> t.getDisplayName() != null && t.getDisplayName().contains("Pranav"))
+                .findFirst().orElseThrow();
+        assertThat(pranav.getUser()).isNotNull();
+        String pranavUname = pranav.getUser().getUsername();
+        assertThat(pranav.getUser().getRawPassword()).isEqualTo("password123");
+        mockMvc.perform(get("/api/operations/faculty-timetables/" + pranavUname)
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataJson").value(org.hamcrest.Matchers.containsString("EVS, II CSE Z, SF 05")));
+
+        // 4. Delete both newly created faculty -> User credentials & Teacher records are removed cleanly
+        mockMvc.perform(delete("/api/teachers/" + teacherId)
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(delete("/api/teachers/" + pranav.getId())
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isNoContent());
+
+        assertThat(teacherRepo.findById(teacherId)).isEmpty();
+        assertThat(userRepo.findByUsernameIgnoreCase(username)).isEmpty();
+        assertThat(userRepo.findByUsernameIgnoreCase(pranavUname)).isEmpty();
+        mockMvc.perform(get("/api/admin/credentials?role=ROLE_FACULTY")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.username == '" + username + "')]").isEmpty());
     }
 
 }

@@ -149,6 +149,7 @@ public class FacultyTimetableSyncService {
 
         // username -> Day -> PeriodKey -> distinct formatted class strings
         Map<String, Map<String, Map<String, Set<String>>>> desiredByUser = new LinkedHashMap<>();
+        Map<String, List<Section>> sectionsByUser = new LinkedHashMap<>();
 
         int matchedEntries = 0;
         for (TimetableEntry entry : activeEntries) {
@@ -186,6 +187,9 @@ public class FacultyTimetableSyncService {
                         .computeIfAbsent(day, k -> new LinkedHashMap<>())
                         .computeIfAbsent(pKey, k -> new LinkedHashSet<>())
                         .add(cellValue);
+                if (entry.getSection() != null) {
+                    sectionsByUser.computeIfAbsent(uname, k -> new ArrayList<>()).add(entry.getSection());
+                }
             }
         }
 
@@ -275,6 +279,73 @@ public class FacultyTimetableSyncService {
             } else if (!nextAutoSynced.equals(prevAutoSynced)) {
                 root.put("_autoSynced", nextAutoSynced);
                 changed = true;
+            }
+
+            // 3. Synchronize dynamic column order & period timings from active section layout
+            Section layoutSection = null;
+            for (Section sec : sectionsByUser.getOrDefault(uname, Collections.emptyList())) {
+                if (sec != null && sec.getTimetableLayoutJson() != null && !sec.getTimetableLayoutJson().isBlank()) {
+                    layoutSection = sec;
+                }
+            }
+            if (layoutSection != null) {
+                Map<String, Object> layoutMap = parseJsonMap(layoutSection.getTimetableLayoutJson(), jsonMapper);
+                Object colsObj = layoutMap.get("columns");
+                if (colsObj instanceof List<?> rawCols && !rawCols.isEmpty()) {
+                    List<Map<String, Object>> normalizedCols = new ArrayList<>();
+                    Set<String> colKeySet = new LinkedHashSet<>();
+                    Map<String, String> nextHeaders = new LinkedHashMap<>();
+                    Object rawHdrsObj = layoutMap.get("headers");
+                    Map<?, ?> rawHdrs = (rawHdrsObj instanceof Map<?, ?> m) ? m : Collections.emptyMap();
+
+                    for (Object cItem : rawCols) {
+                        if (!(cItem instanceof Map<?, ?> cm)) continue;
+                        Map<String, Object> cCopy = new LinkedHashMap<>();
+                        for (Map.Entry<?, ?> e : cm.entrySet()) {
+                            if (e.getKey() != null) cCopy.put(String.valueOf(e.getKey()), e.getValue());
+                        }
+                        String k = cCopy.get("key") != null ? String.valueOf(cCopy.get("key")).trim() : "";
+                        if (k.isEmpty()) continue;
+                        if ("ACT".equalsIgnoreCase(k) || "ACTIVITY".equalsIgnoreCase(k)) {
+                            k = "ACT";
+                            cCopy.put("key", "ACT");
+                            cCopy.put("isBreak", false);
+                        }
+                        colKeySet.add(k);
+                        Object hVal = rawHdrs.get(k);
+                        if (hVal != null && !String.valueOf(hVal).trim().isEmpty()) {
+                            String hv = String.valueOf(hVal).trim();
+                            cCopy.put("defTime", hv);
+                            nextHeaders.put(k, hv);
+                        } else if (cCopy.get("defTime") != null) {
+                            nextHeaders.put(k, String.valueOf(cCopy.get("defTime")));
+                        }
+                        normalizedCols.add(cCopy);
+                    }
+                    for (Map<String, Set<String>> dMap : desiredForUser.values()) {
+                        for (String dk : dMap.keySet()) {
+                            if (!colKeySet.contains(dk)) {
+                                colKeySet.add(dk);
+                                Map<String, Object> extraCol = new LinkedHashMap<>();
+                                extraCol.put("key", dk);
+                                extraCol.put("label", dk.startsWith("P") ? "Period " + dk.substring(1) : dk);
+                                extraCol.put("isBreak", false);
+                                extraCol.put("defTime", "Extra");
+                                normalizedCols.add(extraCol);
+                            }
+                        }
+                    }
+                    if (!normalizedCols.isEmpty()) {
+                        if (!normalizedCols.equals(root.get("_columns"))) {
+                            root.put("_columns", normalizedCols);
+                            changed = true;
+                        }
+                        if (!nextHeaders.equals(root.get("_headers"))) {
+                            root.put("_headers", nextHeaders);
+                            changed = true;
+                        }
+                    }
+                }
             }
 
             if (changed) {
@@ -1289,7 +1360,11 @@ public class FacultyTimetableSyncService {
     private List<Teacher> resolveTeachersForEntry(TimetableEntry entry, List<Teacher> allTeachers) {
         String assignedFac = entry.getAssignedFaculty();
         if (assignedFac != null && !assignedFac.trim().isEmpty()) {
-            return matchTeachers(assignedFac, allTeachers);
+            String trimmed = assignedFac.trim();
+            if ("-".equals(trimmed) || "TBA".equalsIgnoreCase(trimmed) || "UNASSIGNED".equalsIgnoreCase(trimmed)) {
+                return Collections.emptyList();
+            }
+            return matchTeachers(trimmed, allTeachers);
         }
         if (entry.getTeacher() != null) {
             return List.of(entry.getTeacher());

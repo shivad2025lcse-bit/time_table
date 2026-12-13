@@ -350,6 +350,10 @@ public class TimetableOperationsService {
         sub.setShortName(shortKey);
         sub.setSubjectCode(codeKey.isEmpty() ? shortKey : codeKey);
 
+        String deptKey = sub.getDepartmentCode() != null ? sub.getDepartmentCode().trim().toUpperCase(Locale.ROOT) : "";
+        sub.setDepartmentCode(deptKey.isEmpty() ? null : deptKey);
+        Integer semKey = sub.getSemester();
+
         CustomSubject existing = null;
         if (sub.getId() != null) {
             existing = subjectRepo.findById(sub.getId()).orElse(null);
@@ -358,10 +362,17 @@ public class TimetableOperationsService {
             final String targetCode = sub.getSubjectCode();
             final String targetShort = sub.getShortName();
             existing = subjectRepo.findAll().stream()
-                    .filter(s -> (targetCode != null && !targetCode.isEmpty() && s.getSubjectCode() != null
-                                    && s.getSubjectCode().trim().equalsIgnoreCase(targetCode))
-                            || (targetShort != null && !targetShort.isEmpty() && s.getShortName() != null
-                                    && s.getShortName().trim().equalsIgnoreCase(targetShort)))
+                    .filter(s -> {
+                        boolean nameMatch = (targetCode != null && !targetCode.isEmpty() && s.getSubjectCode() != null
+                                        && s.getSubjectCode().trim().equalsIgnoreCase(targetCode))
+                                || (targetShort != null && !targetShort.isEmpty() && s.getShortName() != null
+                                        && s.getShortName().trim().equalsIgnoreCase(targetShort));
+                        if (!nameMatch) return false;
+                        String sDept = s.getDepartmentCode() != null ? s.getDepartmentCode().trim().toUpperCase(Locale.ROOT) : "";
+                        boolean deptMatch = deptKey.isEmpty() || sDept.isEmpty() || deptKey.equals(sDept);
+                        boolean semMatch = semKey == null || s.getSemester() == null || Objects.equals(semKey, s.getSemester());
+                        return deptMatch && semMatch;
+                    })
                     .findFirst().orElse(null);
         }
         if (existing != null) {
@@ -371,6 +382,8 @@ public class TimetableOperationsService {
             existing.setFaculty(sub.getFaculty());
             existing.setCategory(sub.getCategory());
             existing.setVenue(sub.getVenue());
+            if (!deptKey.isEmpty()) existing.setDepartmentCode(deptKey);
+            if (semKey != null) existing.setSemester(semKey);
             return subjectRepo.save(existing);
         }
         return subjectRepo.save(sub);
@@ -387,16 +400,20 @@ public class TimetableOperationsService {
 
     public CustomVenue saveCustomVenue(CustomVenue venue) {
         if (venue == null) return null;
-        String cleanName = venue.getName() != null ? venue.getName().trim() : "";
+        String cleanName = venue.getName() != null ? venue.getName().replaceAll("\\s+", " ").trim() : "";
+        String foldKey = cleanName.replaceAll("(?i)\\band\\b", "&").replaceAll("[^A-Za-z0-9&]", "").toUpperCase(Locale.ROOT);
+        if ("CLOUD&DEVOPSLAB".equals(foldKey)) cleanName = "Cloud & DevOps Lab";
+        if (cleanName.replaceAll("[^A-Za-z0-9]", "").length() < 2) return null;
         venue.setName(cleanName);
 
+        final String targetFoldKey = cleanName.replaceAll("(?i)\\band\\b", "&").replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
         CustomVenue existing = null;
         if (venue.getId() != null) {
             existing = venueRepo.findById(venue.getId()).orElse(null);
         }
         if (existing == null && !cleanName.isEmpty()) {
             existing = venueRepo.findAll().stream()
-                    .filter(v -> v.getName() != null && v.getName().trim().equalsIgnoreCase(cleanName))
+                    .filter(v -> v.getName() != null && v.getName().replaceAll("(?i)\\band\\b", "&").replaceAll("[^A-Za-z0-9]", "").equalsIgnoreCase(targetFoldKey))
                     .findFirst().orElse(null);
         }
         if (existing != null) {
@@ -490,14 +507,22 @@ public class TimetableOperationsService {
         for (CustomSubject cs : subjectRepo.findAll()) {
             String label = cs.getShortName() != null && !cs.getShortName().isBlank() ? cs.getShortName().trim()
                     : (cs.getSubjectCode() != null ? cs.getSubjectCode().trim() : "");
+            if (label.isEmpty() || label.replaceAll("[^A-Za-z0-9]", "").length() < 2 || "0S".equalsIgnoreCase(label)
+                    || label.toLowerCase(Locale.ROOT).matches("^(?:m[vw]eory|aoomonal|vanoatory|orev|practic).*")) {
+                continue;
+            }
             if (!label.isEmpty()) {
-                Map<String, Object> m = subjectMap.computeIfAbsent(label.toUpperCase(), k -> new LinkedHashMap<>());
+                String deptCode = cs.getDepartmentCode() != null ? cs.getDepartmentCode().trim().toUpperCase(Locale.ROOT) : "";
+                Integer sem = cs.getSemester();
+                String sk = label.toUpperCase() + "|" + deptCode + "|" + (sem != null ? sem : "");
+                Map<String, Object> m = subjectMap.computeIfAbsent(sk, k -> new LinkedHashMap<>());
                 m.put("label", label);
                 m.put("code", cs.getSubjectCode() != null ? cs.getSubjectCode().trim() : label);
                 m.put("title", cs.getTitle() != null ? cs.getTitle().trim() : "");
                 m.put("faculty", cs.getFaculty() != null ? cs.getFaculty().trim() : "");
                 m.put("venue", cs.getVenue() != null ? cs.getVenue().trim() : "");
-                m.put("dept", "");
+                m.put("dept", deptCode);
+                if (sem != null) m.put("semester", sem);
             }
             addVenueIfPresent(venueMap, cs.getVenue(), "", "Custom");
         }
@@ -507,12 +532,16 @@ public class TimetableOperationsService {
                     ? s.getSubjectName().trim()
                     : (s.getSubjectCode() != null ? s.getSubjectCode().trim() : "");
             if (rawLabel.isEmpty() || rawLabel.equalsIgnoreCase("FREE")
+                    || rawLabel.replaceAll("[^A-Za-z0-9]", "").length() < 2
+                    || "0S".equalsIgnoreCase(rawLabel)
+                    || rawLabel.toLowerCase(Locale.ROOT).matches("^(?:short\\s*name|theory|practical|open|mandatory|additional|courses?|activity\\s*hour|day\\s*order|m[vw]eory|aoomonal|vanoatory|orev|practic).*")
                     || rawLabel.matches("(?i)^(?:ff|sf|tf|gf|lh|cr|lab)\\s*-?\\s*\\d+[a-z]?$")
                     || rawLabel.equalsIgnoreCase("TBA"))
                 continue;
             String deptCode = (s.getDepartment() != null && s.getDepartment().getCode() != null)
                     ? s.getDepartment().getCode().trim().toUpperCase()
                     : "";
+            Integer sem = s.getSemester();
             String facultyName = "";
             if (s.getAssignedTeacher() != null) {
                 Teacher t = s.getAssignedTeacher();
@@ -521,15 +550,24 @@ public class TimetableOperationsService {
                         : ((t.getFirstName() != null ? t.getFirstName() : "") + " "
                                 + (t.getLastName() != null ? t.getLastName() : "")).trim();
             }
-            Map<String, Object> m = subjectMap.computeIfAbsent(rawLabel.toUpperCase(), k -> new LinkedHashMap<>());
+            String sk = rawLabel.toUpperCase() + "|" + deptCode + "|" + (sem != null ? sem : "");
+            Map<String, Object> m = subjectMap.computeIfAbsent(sk, k -> new LinkedHashMap<>());
             m.putIfAbsent("label", rawLabel);
-            m.put("code", s.getSubjectCode() != null ? s.getSubjectCode().trim() : m.getOrDefault("code", rawLabel));
+            String curCode = String.valueOf(m.getOrDefault("code", "")).trim();
+            String sCode = s.getSubjectCode() != null ? s.getSubjectCode().trim() : "";
+            if (!sCode.isEmpty() && (curCode.isEmpty() || curCode.equalsIgnoreCase(rawLabel)) && !sCode.startsWith("SUB")) {
+                m.put("code", sCode);
+            } else {
+                m.putIfAbsent("code", !sCode.isEmpty() ? sCode : rawLabel);
+            }
             m.putIfAbsent("title", s.getSubjectName() != null ? s.getSubjectName().trim() : "");
             if ("".equals(m.getOrDefault("faculty", "")) && !facultyName.isEmpty())
                 m.put("faculty", facultyName);
             m.putIfAbsent("venue", "");
             if ("".equals(m.getOrDefault("dept", "")) && !deptCode.isEmpty())
                 m.put("dept", deptCode);
+            if (sem != null && m.get("semester") == null)
+                m.put("semester", sem);
         }
 
         for (Teacher t : teacherRepo.findAll()) {
@@ -591,14 +629,30 @@ public class TimetableOperationsService {
             if (entry.getSubject() != null && entry.getSubject().getSubjectName() != null) {
                 String subLabel = entry.getSubject().getSubjectName().trim();
                 if (!subLabel.isEmpty() && !subLabel.equalsIgnoreCase("FREE")) {
-                    Map<String, Object> sm = subjectMap.get(subLabel.toUpperCase());
-                    if (sm != null) {
-                        if ("".equals(sm.getOrDefault("faculty", "")) && !fac.isEmpty() && !"-".equals(fac))
-                            sm.put("faculty", fac);
-                        if ("".equals(sm.getOrDefault("venue", "")) && venue != null && !venue.isEmpty()
-                                && !"TBA".equalsIgnoreCase(venue))
-                            sm.put("venue", venue);
-                    }
+                    String secDept = (entry.getSection() != null && entry.getSection().getCourse() != null
+                            && entry.getSection().getCourse().getDepartment() != null
+                            && entry.getSection().getCourse().getDepartment().getCode() != null)
+                            ? entry.getSection().getCourse().getDepartment().getCode().trim().toUpperCase(Locale.ROOT)
+                            : "";
+                    Integer secSem = entry.getSemester() != null ? entry.getSemester()
+                            : (entry.getSection() != null ? entry.getSection().getSemester() : null);
+                    String sk = subLabel.toUpperCase() + "|" + secDept + "|" + (secSem != null ? secSem : "");
+                    Map<String, Object> sm = subjectMap.computeIfAbsent(sk, k -> {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("label", subLabel);
+                        m.put("code", entry.getSubject().getSubjectCode() != null ? entry.getSubject().getSubjectCode().trim() : subLabel);
+                        m.put("title", subLabel);
+                        m.put("faculty", "");
+                        m.put("venue", "");
+                        m.put("dept", secDept);
+                        if (secSem != null) m.put("semester", secSem);
+                        return m;
+                    });
+                    if ("".equals(sm.getOrDefault("faculty", "")) && !fac.isEmpty() && !"-".equals(fac))
+                        sm.put("faculty", fac);
+                    if ("".equals(sm.getOrDefault("venue", "")) && venue != null && !venue.isEmpty()
+                            && !"TBA".equalsIgnoreCase(venue))
+                        sm.put("venue", venue);
                 }
             }
         }

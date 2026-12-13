@@ -40,6 +40,9 @@ public class Section {
     @Column(name = "quiz_enabled")
     private Boolean quizEnabled = true;
 
+    @Column(name = "timetable_layout_json", columnDefinition = "TEXT")
+    private String timetableLayoutJson;
+
     public Section() {}
 
     public Section(String sectionName, Course course, Integer semester, Integer studentCount) {
@@ -90,4 +93,7 @@ public class Section {
 
     public Boolean getQuizEnabled() { return quizEnabled == null ? Boolean.TRUE : quizEnabled; }
     public void setQuizEnabled(Boolean quizEnabled) { this.quizEnabled = quizEnabled == null ? Boolean.TRUE : quizEnabled; }
+
+    public String getTimetableLayoutJson() { return timetableLayoutJson; }
+    public void setTimetableLayoutJson(String timetableLayoutJson) { this.timetableLayoutJson = timetableLayoutJson; }
 }

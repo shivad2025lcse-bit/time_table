@@ -60,6 +60,9 @@ public class FacultyLeaveController {
     @Autowired(required = false)
     private TimetableRepository timetableRepository;
 
+    @Autowired(required = false)
+    private com.smarttimetable.admin.service.AcademicCalendarService academicCalendarService;
+
     public FacultyLeaveController(
             FacultyLeaveRepository leaveRepository,
             TeacherRepository teacherRepository,
@@ -125,6 +128,12 @@ public class FacultyLeaveController {
                     .body(Map.of("error", "Faculty can only submit leave for their own account."));
         }
 
+        String holidayReason = getAcademicHolidayReason(date);
+        if (holidayReason != null) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "Leave / Mark Unavailable is disabled on " + holidayReason + " (" + date + ") per active Academic Calendar."));
+        }
+
         FacultyLeave leave = saveOrUpdateLeave(teacher, date, payload.get("reason"), actor);
         return ResponseEntity.ok(toResponse(leave));
     }
@@ -154,11 +163,18 @@ public class FacultyLeaveController {
         }
 
         java.util.Set<LocalDate> targetDates = new java.util.LinkedHashSet<>();
+        java.util.List<String> skippedHolidayReasons = new java.util.ArrayList<>();
         Object datesObj = payload.get("dates");
         if (datesObj instanceof List<?> rawDates && !rawDates.isEmpty()) {
             for (Object d : rawDates) {
                 try {
-                    targetDates.add(LocalDate.parse(String.valueOf(d).trim()));
+                    LocalDate parsed = LocalDate.parse(String.valueOf(d).trim());
+                    String holReason = getAcademicHolidayReason(parsed);
+                    if (holReason != null) {
+                        skippedHolidayReasons.add(parsed + ": " + holReason);
+                    } else {
+                        targetDates.add(parsed);
+                    }
                 } catch (DateTimeParseException ex) {
                     return ResponseEntity.badRequest().body(Map.of("error", "Invalid leave date in dates list: " + d));
                 }
@@ -180,17 +196,21 @@ public class FacultyLeaveController {
             if (java.time.temporal.ChronoUnit.DAYS.between(fromDate, toDate) > 60) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Leave range cannot exceed 60 days at once."));
             }
-            boolean includeSundays = Boolean.parseBoolean(String.valueOf(payload.getOrDefault("includeSundays", "false")));
             for (LocalDate d = fromDate; !d.isAfter(toDate); d = d.plusDays(1)) {
-                if (!includeSundays && d.getDayOfWeek() == java.time.DayOfWeek.SUNDAY && !fromDate.equals(toDate)) {
-                    continue;
+                String holReason = getAcademicHolidayReason(d);
+                if (holReason != null) {
+                    skippedHolidayReasons.add(d + ": " + holReason);
+                } else {
+                    targetDates.add(d);
                 }
-                targetDates.add(d);
             }
         }
 
         if (targetDates.isEmpty()) {
-            return ResponseEntity.badRequest().body(Map.of("error", "No valid working dates selected for leave."));
+            String errMsg = skippedHolidayReasons.isEmpty()
+                    ? "No valid working dates selected for leave."
+                    : "Selected date(s) fall on Academic Calendar holiday (" + skippedHolidayReasons.get(0) + "). Leave / Mark Unavailable is disabled on holidays.";
+            return ResponseEntity.badRequest().body(Map.of("error", errMsg));
         }
 
         Object reasonObj = payload.get("reason");
@@ -199,6 +219,24 @@ public class FacultyLeaveController {
             saved.add(toResponse(saveOrUpdateLeave(teacher, d, reasonObj, actor)));
         }
         return ResponseEntity.ok(Map.of("count", saved.size(), "leaves", saved));
+    }
+
+    private String getAcademicHolidayReason(LocalDate date) {
+        if (date == null) return null;
+        if (academicCalendarService != null) {
+            var activeCal = academicCalendarService.getActiveCalendar().orElse(null);
+            if (activeCal != null) {
+                Map<String, Object> eval = academicCalendarService.evaluateWorkingDay(activeCal, date);
+                if (!Boolean.TRUE.equals(eval.get("workingDay"))) {
+                    return String.valueOf(eval.getOrDefault("reason", "Holiday"));
+                }
+                return null;
+            }
+        }
+        if (date.getDayOfWeek() == java.time.DayOfWeek.SUNDAY) {
+            return "Sunday Holiday";
+        }
+        return null;
     }
 
     private FacultyLeave saveOrUpdateLeave(Teacher teacher, LocalDate date, Object reasonObj, User actor) {

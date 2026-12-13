@@ -193,7 +193,7 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(adminView.container.querySelector('#covHistRoleFilter option[value="OWN_HANDLED"]').textContent).toContain('Own Scheduled Periods');
     expect(adminView.container.querySelector('#covHistRoleFilter option[value="CLASS_WISE"]').textContent).toContain('Year / Dept / Section');
     expect([...adminView.container.querySelectorAll('#coverageHistorySummaryTable thead th')].map((th) => th.textContent.trim()))
-      .toEqual(['Faculty ID', 'Faculty Name & Handling Subjects', 'Classes / Year / Sem', 'Department', 'Own Periods', 'Sub Covered', 'Total Covered', "Absent (Sub'd)", 'Action']);
+      .toEqual(['Faculty ID', 'Faculty Name & Handling Subjects', 'Classes / Year / Sem', 'Department', 'Own Periods', 'Sub Covered', 'Total Covered', 'Absent / Leave (Not Counted)', 'Action']);
     expect([...adminView.container.querySelectorAll('#coverageHistoryClassSummaryTable thead th')].map((th) => th.textContent.trim()))
       .toEqual(['Faculty', 'Year / Class & Sem', 'Department', 'Section', 'Subjects Covered', 'Own', 'Sub', 'Total Periods Covered']);
     expect(adminView.container.querySelector('#covHistDownloadPdfBtn')).not.toBeNull();
@@ -215,7 +215,7 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(facultyView.container.querySelector('#covHistRoleFilter option[value="OWN_HANDLED"]').textContent).toContain('My Own Periods Covered');
     expect(facultyView.container.querySelector('#covHistRoleFilter option[value="CLASS_WISE"]').textContent).toContain('Year / Dept / Section');
     expect([...facultyView.container.querySelectorAll('#coverageHistorySummaryTable thead th')].map((th) => th.textContent.trim()))
-      .toEqual(['Faculty ID', 'Faculty Name & Handling Subjects', 'Classes / Year / Sem', 'Department', 'Own Periods', 'Sub Covered', 'Total Covered', "Absent (Sub'd)"]);
+      .toEqual(['Faculty ID', 'Faculty Name & Handling Subjects', 'Classes / Year / Sem', 'Department', 'Own Periods', 'Sub Covered', 'Total Covered', 'Absent / Leave (Not Counted)']);
     expect([...facultyView.container.querySelectorAll('#coverageHistoryClassSummaryTable thead th')].map((th) => th.textContent.trim()))
       .toEqual(['Faculty', 'Year / Class & Sem', 'Department', 'Section', 'Subjects Covered', 'Own', 'Sub', 'Total Periods Covered']);
     expect(facultyView.container.querySelector('#covHistDownloadPdfBtn')).not.toBeNull();

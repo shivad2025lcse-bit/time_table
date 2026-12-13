@@ -28,6 +28,12 @@ public class CustomSubject {
     @Column(name = "venue")
     private String venue;
 
+    @Column(name = "department_code")
+    private String departmentCode;
+
+    @Column(name = "semester")
+    private Integer semester;
+
     public CustomSubject() {}
 
     public Long getId() { return id; }
@@ -50,4 +56,10 @@ public class CustomSubject {
 
     public String getVenue() { return venue; }
     public void setVenue(String venue) { this.venue = venue; }
+
+    public String getDepartmentCode() { return departmentCode; }
+    public void setDepartmentCode(String departmentCode) { this.departmentCode = departmentCode; }
+
+    public Integer getSemester() { return semester; }
+    public void setSemester(Integer semester) { this.semester = semester; }
 }

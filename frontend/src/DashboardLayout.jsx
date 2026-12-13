@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import "./index.css";
 
-const EXPECTED_LEGACY_VER = "83";
+const EXPECTED_LEGACY_VER = "84";
 
 export default function DashboardLayout() {
     const location = useLocation();
@@ -2361,7 +2361,7 @@ export default function DashboardLayout() {
                                                                         <th className="text-center">Own Periods</th>
                                                                         <th className="text-center">Sub Covered</th>
                                                                         <th className="text-center">Total Covered</th>
-                                                                        <th className="text-center">Absent (Sub'd)</th>
+                                                                        <th className="text-center">Absent / Leave (Not Counted)</th>
                                                                         {isAdmin && <th className="text-center">Action</th>}
                                                                     </tr>
                                                                 </thead>
