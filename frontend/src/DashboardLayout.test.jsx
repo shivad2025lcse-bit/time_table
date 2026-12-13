@@ -51,35 +51,80 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('renders every admin sidebar module action', () => {
+  it('renders every admin sidebar module action in alphabetical order', () => {
     const { container } = renderRoute('/admin');
     const labels = [...container.querySelectorAll('aside nav .sidebar-nav-link')]
       .map((button) => button.textContent.trim());
 
-    expect(labels.slice(0, 12)).toEqual([
-      'Add Students',
+    expect(labels).toEqual([
+      'Academic Calendar',
       'Announcements',
+      'Approve Faculty Leaves 0',
+      'Email Alerts (OTP)',
       'Manage Class Advisors',
       'Manage Roster',
       'Notifications',
+      'Publish Files to Students',
+      'Quiz Access Control',
       'View Faculty Details',
-      'Coverage History',
-      'Approve Faculty Leaves 0',
       'View Faculty Timetable',
-      'Class Timetable (View, Edit & OCR)',
       'View Student Timetable',
+    ]);
+  });
+
+  it('renders faculty and student sidebar actions in alphabetical order without losing any option', () => {
+    const fac = renderRoute('/faculty');
+    const facLabels = [...fac.container.querySelectorAll('aside nav .sidebar-nav-link')]
+      .map((button) => button.textContent.trim());
+    expect(facLabels).toEqual([
+      'Academic Calendar',
+      'Add Students',
+      'Announcements',
+      'Assign Task',
+      'Availability / Sub',
+      'Class Advisor View',
+      'Class Timetable (View, Edit & OCR)',
+      'Classes',
+      'Coverage History',
       'Email Alerts (OTP)',
+      'Leave / Sub Form',
+      'Manage Quizzes',
+      'Notifications',
+      'Publish Files to Students',
+      'Timetable',
+    ]);
+    fac.unmount();
+
+    const stu = renderRoute('/student');
+    const stuLabels = [...stu.container.querySelectorAll('aside nav .sidebar-nav-link:not(.text-danger)')]
+      .map((button) => button.textContent.trim());
+    expect(stuLabels).toEqual([
+      'Academic Calendar',
+      'Email Alerts (OTP)',
+      'Faculty & Class Files / Notices',
+      'My Class Tasks',
+      'Period Notifications',
+      'Quiz History',
+      'Take Quiz',
+      'Timetable',
     ]);
   });
 
   it('opens the same class timetable and OCR flow for Admin and Faculty', () => {
     for (const route of ['/admin', '/faculty']) {
       const { container, unmount } = renderRoute(route);
-      const classTimetableAction = [...container.querySelectorAll('aside nav .sidebar-nav-link')]
-        .find((button) => button.textContent.includes('Class Timetable (View, Edit & OCR)'));
+      const classTimetableAction = route === '/admin'
+        ? container.querySelector('#adminControlPanelContainer [data-bs-target="#adminViewEditTimetableModal"]')
+        : [...container.querySelectorAll('aside nav .sidebar-nav-link')]
+            .find((button) => button.textContent.includes('Class Timetable (View, Edit & OCR)'));
 
+      expect(classTimetableAction).not.toBeNull();
       expect(classTimetableAction).not.toBeUndefined();
       expect(classTimetableAction.getAttribute('data-bs-target')).toBe('#adminViewEditTimetableModal');
+      if (route === '/admin') {
+        expect([...container.querySelectorAll('aside nav .sidebar-nav-link')]
+          .some((button) => button.textContent.includes('Class Timetable'))).toBe(false);
+      }
       const uploadInput = container.querySelector('#avtOcrFileInput');
       const selectionForm = container.querySelector('#adminViewEditTimetableForm');
       const openEditorButton = selectionForm.querySelector('button[type="submit"]');
@@ -185,7 +230,7 @@ describe('DashboardLayout login and admin navigation', () => {
 
   it('renders Coverage History controls in Admin and Faculty views and hides from Student view', () => {
     const adminView = renderRoute('/admin');
-    expect(adminView.container.querySelector('#adminCoverageHistoryNavBtn')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminCoverageHistoryNavBtn')).toBeNull();
     expect(adminView.container.querySelector('#adminCoverageHistoryCard')).not.toBeNull();
     expect(adminView.container.querySelector('#facultyCoverageHistoryModal')).not.toBeNull();
     expect(adminView.container.querySelector('#covHistFacultyFilter')).not.toBeNull();
@@ -299,7 +344,29 @@ describe('DashboardLayout login and admin navigation', () => {
   it('renders Academic Calendar upload controls only in Admin View and read-only calendar viewer for Faculty & Students', () => {
     const adminView = renderRoute('/admin');
     expect(adminView.container.querySelector('#adminAcademicCalendarNavBtn')).not.toBeNull();
-    expect(adminView.container.querySelector('#adminAcademicCalendarCard')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminAcademicCalendarCard')).toBeNull();
+    const ctrlText = adminView.container.querySelector('#adminControlPanelContainer')?.textContent || '';
+    expect(ctrlText).not.toContain('Faculty Details');
+    expect(ctrlText).not.toContain('Sections & Students');
+    expect(ctrlText).not.toContain('Academic Calendar');
+    const ctrlGrid = adminView.container.querySelector('#adminControlPanelContainer .row');
+    expect(ctrlGrid.classList.contains('row-cols-lg-3')).toBe(true);
+    const ctrlCardTitles = [...adminView.container.querySelectorAll('#adminControlPanelContainer .card h5')]
+      .map((el) => el.textContent.trim());
+    expect(ctrlCardTitles).toEqual([
+      'Add Students',
+      'Class Timetable',
+      'Coverage History',
+      'Manage Classes',
+      'Manage Faculty',
+      'Manage Subjects',
+      'Manage Venues',
+      'View Sections',
+      'View Usernames / Passwords',
+    ]);
+    expect(adminView.container.querySelector('#adminViewFacultyModal')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminFacultyDetailsModal')).not.toBeNull();
+    expect(adminView.container.querySelector('#manageRosterModal')).not.toBeNull();
     expect(adminView.container.querySelector('#academicCalendarModal')).not.toBeNull();
     expect(adminView.container.querySelector('#adminAcademicCalendarUploadPanel')).not.toBeNull();
     expect(adminView.container.querySelector('#acadCalFileInput')).not.toBeNull();
@@ -326,5 +393,14 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(studentView.container.querySelector('#academicCalendarModal')).not.toBeNull();
     expect(studentView.container.querySelector('#adminAcademicCalendarUploadPanel')).toBeNull();
     expect(studentView.container.querySelector('#acadCalFileInput')).toBeNull();
+  });
+
+  it('renders Dept, Class, Year, and Section filters in Manage Students Roster modal', () => {
+    const adminView = renderRoute('/admin');
+    expect(adminView.container.querySelector('#rosterFilterDept')).not.toBeNull();
+    expect(adminView.container.querySelector('#rosterFilterClass')).not.toBeNull();
+    expect(adminView.container.querySelector('#rosterFilterYear')).not.toBeNull();
+    expect(adminView.container.querySelector('#rosterFilterSection')).not.toBeNull();
+    expect(adminView.container.querySelector('#rosterFilterClearBtn')).not.toBeNull();
   });
 });

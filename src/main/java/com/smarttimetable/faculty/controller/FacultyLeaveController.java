@@ -128,6 +128,11 @@ public class FacultyLeaveController {
                     .body(Map.of("error", "Faculty can only submit leave for their own account."));
         }
 
+        if (actor.getRole() == Role.ROLE_FACULTY && date.isBefore(LocalDate.now())) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "Past finished dates cannot be selected for leave. Faculty can only apply for leave on today or future working dates."));
+        }
+
         String holidayReason = getAcademicHolidayReason(date);
         if (holidayReason != null) {
             return ResponseEntity.badRequest()
@@ -162,6 +167,7 @@ public class FacultyLeaveController {
                     .body(Map.of("error", "Faculty can only submit leave for their own account."));
         }
 
+        LocalDate today = LocalDate.now();
         java.util.Set<LocalDate> targetDates = new java.util.LinkedHashSet<>();
         java.util.List<String> skippedHolidayReasons = new java.util.ArrayList<>();
         Object datesObj = payload.get("dates");
@@ -169,6 +175,10 @@ public class FacultyLeaveController {
             for (Object d : rawDates) {
                 try {
                     LocalDate parsed = LocalDate.parse(String.valueOf(d).trim());
+                    if (actor.getRole() == Role.ROLE_FACULTY && parsed.isBefore(today)) {
+                        return ResponseEntity.badRequest()
+                                .body(Map.of("error", "Past finished dates cannot be selected for leave. Faculty can only apply for leave on today or future working dates."));
+                    }
                     String holReason = getAcademicHolidayReason(parsed);
                     if (holReason != null) {
                         skippedHolidayReasons.add(parsed + ": " + holReason);
@@ -192,6 +202,10 @@ public class FacultyLeaveController {
             }
             if (toDate.isBefore(fromDate)) {
                 return ResponseEntity.badRequest().body(Map.of("error", "To Date cannot be earlier than From Date."));
+            }
+            if (actor.getRole() == Role.ROLE_FACULTY && fromDate.isBefore(today)) {
+                return ResponseEntity.badRequest()
+                        .body(Map.of("error", "Past finished dates cannot be selected for leave. Faculty can only apply for leave on today or future working dates."));
             }
             if (java.time.temporal.ChronoUnit.DAYS.between(fromDate, toDate) > 60) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Leave range cannot exceed 60 days at once."));

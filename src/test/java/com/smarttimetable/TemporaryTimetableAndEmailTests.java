@@ -2592,11 +2592,26 @@ class TemporaryTimetableAndEmailTests {
                         .content(String.format("{\"teacherId\":%d,\"fromDate\":\"2026-12-27\",\"toDate\":\"2026-12-28\",\"reason\":\"Vacation\"}", fac1.getId())))
                 .andExpect(status().isBadRequest());
 
-        // Multi-day batch spanning working + holiday skips holiday cleanly and saves only working day (2026-12-04)
+        // Faculty cannot apply for leave on past finished dates (single-day or batch)
+        String pastDateStr = java.time.LocalDate.now().minusDays(1).toString();
+        mockMvc.perform(post("/api/faculty-leaves")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format("{\"teacherId\":%d,\"date\":\"%s\",\"reason\":\"Past Test\"}", fac1.getId(), pastDateStr)))
+                .andExpect(status().isBadRequest());
+
         mockMvc.perform(post("/api/faculty-leaves/batch")
                         .header("Authorization", "Bearer " + fac1Jwt)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(String.format("{\"teacherId\":%d,\"fromDate\":\"2026-12-04\",\"toDate\":\"2026-12-06\",\"reason\":\"Personal Work\"}", fac1.getId())))
+                        .content(String.format("{\"teacherId\":%d,\"fromDate\":\"%s\",\"toDate\":\"%s\",\"reason\":\"Past Batch\"}",
+                                fac1.getId(), pastDateStr, java.time.LocalDate.now().plusDays(1))))
+                .andExpect(status().isBadRequest());
+
+        // Multi-day batch spanning working + holiday skips holiday cleanly and saves only working day (2027-01-15 Fri; 2027-01-16 3rd Sat; 2027-01-17 Sun)
+        mockMvc.perform(post("/api/faculty-leaves/batch")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format("{\"teacherId\":%d,\"fromDate\":\"2027-01-15\",\"toDate\":\"2027-01-17\",\"reason\":\"Personal Work\"}", fac1.getId())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.count").value(1));
 
@@ -2720,6 +2735,124 @@ class TemporaryTimetableAndEmailTests {
                         .header("Authorization", "Bearer " + adminJwt))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.username == '" + username + "')]").isEmpty());
+    }
+
+    @Test
+    void testClassAdvisorTutorUniquenessAndSemesterCarryover() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        // Assign fac1 as Class Advisor and fac2 as Class Tutor for secA ("II ZZC A") in Sem 3
+        String assignMentorPayload = String.format(
+                "{\"sectionName\":\"%s\",\"advisorId\":%d,\"tutor1Id\":%d}",
+                secA.getSectionName(), fac1.getId(), fac2.getId());
+        mockMvc.perform(put("/api/teachers/class-mentors")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(assignMentorPayload))
+                .andExpect(status().isOk());
+
+        // Attempting to assign fac1 as Class Advisor OR Tutor for ANOTHER section (secB) must fail (400 Bad Request)
+        mockMvc.perform(put("/api/teachers/class-mentors")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format("{\"sectionName\":\"%s\",\"advisorId\":%d}", secB.getSectionName(), fac1.getId())))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/teachers/" + fac1.getId() + "/class-advisor")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format("{\"sectionName\":\"%s\"}", secB.getSectionName())))
+                .andExpect(status().isBadRequest());
+
+        // Attempting to assign fac1 as Tutor for another section must also fail (400 Bad Request)
+        mockMvc.perform(put("/api/teachers/class-mentors")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format("{\"sectionName\":\"%s\",\"advisorId\":%d,\"tutor1Id\":%d}", secB.getSectionName(), fac2.getId(), fac1.getId())))
+                .andExpect(status().isBadRequest());
+
+        // Assign a new Semester 4 timetable for secA without passing advisor -> existing Class Advisor & Tutor stay unchanged
+        String nextSemSavePayload = String.format(
+                "{\"section\":\"%s\",\"semester\":4,\"grid\":{\"Monday\":{\"P1\":\"DAA, Dr. A. Tester, SF 04\"}}}",
+                secA.getSectionName());
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(nextSemSavePayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.semester").value(4));
+
+        Teacher reloadedAdv = teacherRepo.findById(fac1.getId()).orElseThrow();
+        Teacher reloadedTut = teacherRepo.findById(fac2.getId()).orElseThrow();
+        assertThat(reloadedAdv.getClassAdvisorFor()).isEqualTo(secA.getSectionName());
+        assertThat(reloadedTut.getTutorFor()).isEqualTo(secA.getSectionName());
+    }
+
+    @Test
+    void testTimetableFacultyDeduplicationAndExistingDbNotice() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+        long initialTeacherCount = teacherRepo.count();
+
+        // 1. Direct creation of a duplicate faculty name via POST /api/teachers is rejected cleanly
+        String dupCreateJson = """
+                {
+                  "employeeId": "FAC_DUP_999",
+                  "firstName": "Kumar",
+                  "lastName": "R",
+                  "displayName": "Mr. Kumar",
+                  "collegeEmail": "dup.kumar@sece.ac.in",
+                  "department": { "code": "ZZC" }
+                }
+                """;
+        mockMvc.perform(post("/api/teachers")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(dupCreateJson))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("already stored in DB")));
+
+        // 2. Saving a timetable containing an existing DB faculty ("Mr. Kumar") AND a new faculty ("Dr.K.Meenakshi")
+        // creates only the new faculty, prevents duplicate creation of existing faculty, and reports both cleanly
+        String payload = String.format("""
+                {
+                  "section": "%s",
+                  "semester": 4,
+                  "grid": {
+                    "Monday": { "P1": "DAA, Mr. Kumar, SF 04", "P2": "AI, Dr.K.Meenakshi, SF 05" }
+                  },
+                  "courseCatalog": [
+                    { "shortName": "DAA", "subjectCode": "CS401", "courseTitle": "Algorithms", "faculty": "Mr. Kumar", "venue": "SF 04" },
+                    { "shortName": "AI", "subjectCode": "CS402", "courseTitle": "Artificial Intelligence", "faculty": "Dr.K.Meenakshi", "venue": "SF 05" }
+                  ]
+                }
+                """, secA.getSectionName());
+
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.newlyCreatedFaculty[0]").value("Dr.K.Meenakshi"))
+                .andExpect(jsonPath("$.alreadyInDbFaculty[0]").value("Mr. Kumar"))
+                .andExpect(jsonPath("$.facultySyncNotice").value(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("Added new faculty"),
+                        org.hamcrest.Matchers.containsString("Already stored in DB"))));
+
+        assertThat(teacherRepo.count()).isEqualTo(initialTeacherCount + 1);
+
+        // 3. Startup/hygiene deduplication removes any pre-existing duplicate teacher rows matching same canonical name
+        Teacher strayDup = new Teacher();
+        strayDup.setEmployeeId("FAC_STRAY_KUMAR");
+        strayDup.setFirstName("Kumar");
+        strayDup.setLastName("R");
+        strayDup.setDisplayName("R Kumar");
+        strayDup.setCollegeEmail("stray.kumar@sece.ac.in");
+        strayDup.setDepartment(fac1.getDepartment());
+        teacherRepo.save(strayDup);
+
+        Map<String, Object> cleanupSummary = teacherService.purgeMisplacedStudentTeachers();
+        assertThat(((Number) cleanupSummary.get("removedDuplicateTeachers")).intValue()).isGreaterThanOrEqualTo(1);
+        assertThat(teacherRepo.count()).isEqualTo(initialTeacherCount + 1);
     }
 
 }

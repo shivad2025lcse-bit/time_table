@@ -458,11 +458,18 @@ export default function DashboardLayout() {
                         <nav className="d-flex flex-column gap-2 flex-shrink-0">
                             {isAdmin && (
                                 <>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageStudentsModal" onClick={() => { window.openManageStudentsModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-users fa-fw me-3" style={{ color: '#a855f7' }}></i> Add Students
+                                    <button id="adminAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageAnnouncementsModal" onClick={() => { window.renderManageAnnouncementsList && window.renderManageAnnouncementsList(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-bullhorn fa-fw me-3 text-success"></i> Announcements
+                                    </button>
+                                    <button id="adminApproveLeavesNavBtn" className="sidebar-nav-link" onClick={() => { window.openAdminLeaveApprovalModal && window.openAdminLeaveApprovalModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-clipboard-check fa-fw me-3 text-success"></i> Approve Faculty Leaves{' '}
+                                        <span id="adminPendingLeaveNavBadge" className="badge bg-danger ms-auto d-none">0</span>
+                                    </button>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-info"></i> Email Alerts (OTP)
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageClassAdvisorsModal" onClick={() => { window.renderManageClassAdvisors && window.renderManageClassAdvisors(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-user-tie fa-fw me-3 text-warning"></i> Manage Class Advisors
@@ -473,42 +480,29 @@ export default function DashboardLayout() {
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminAbsentNotifModal" onClick={() => { window.renderAdminLeaveNotifications?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-bell fa-fw me-3 text-warning"></i> Notifications
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewFacultyModal" onClick={() => window.innerWidth <= 992 && setIsSidebarOpen(false)}>
-                                        <i className="fa-solid fa-address-card fa-fw me-3 text-info"></i> View Faculty Details
-                                    </button>
-                                    <button id="adminCoverageHistoryNavBtn" className="sidebar-nav-link" onClick={() => { window.openCoverageHistoryModal && window.openCoverageHistoryModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-clock-rotate-left fa-fw me-3 text-warning"></i> Coverage History
-                                    </button>
-                                    <button id="adminApproveLeavesNavBtn" className="sidebar-nav-link" onClick={() => { window.openAdminLeaveApprovalModal && window.openAdminLeaveApprovalModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-clipboard-check fa-fw me-3 text-success"></i> Approve Faculty Leaves{' '}
-                                        <span id="adminPendingLeaveNavBadge" className="badge bg-danger ms-auto d-none">0</span>
-                                    </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminFacultyTimetableModal" onClick={() => { if (typeof window.openAdminFacultyTimetableModal === 'function') { window.openAdminFacultyTimetableModal(); } else { window.location.reload(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-calendar-week fa-fw me-3 text-primary"></i> View Faculty Timetable
-                                    </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewEditTimetableModal" onClick={() => { window.initAdminViewEditTimetableModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-table-list fa-fw me-3 text-primary"></i> Class Timetable (View, Edit &amp; OCR)
-                                    </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewStudentTtModal" onClick={() => { if (typeof window.openAdminViewStudentTtModal === 'function') { window.openAdminViewStudentTtModal(); } else { window.location.reload(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-table-cells fa-fw me-3 text-success"></i> View Student Timetable
-                                    </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-info"></i> Email Alerts (OTP)
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#publishClassFilesModal" onClick={() => { window.openPublishClassFilesModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-file-arrow-up fa-fw me-3 text-info"></i> Publish Files to Students
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminQuizAccessModal" onClick={() => { window.openAdminQuizAccessModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-toggle-on fa-fw me-3 text-warning"></i> Quiz Access Control
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#publishClassFilesModal" onClick={() => { window.openPublishClassFilesModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-file-arrow-up fa-fw me-3 text-info"></i> Publish Files to Students
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewFacultyModal" onClick={() => window.innerWidth <= 992 && setIsSidebarOpen(false)}>
+                                        <i className="fa-solid fa-address-card fa-fw me-3 text-info"></i> View Faculty Details
                                     </button>
-                                    <button id="adminAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminFacultyTimetableModal" onClick={() => { if (typeof window.openAdminFacultyTimetableModal === 'function') { window.openAdminFacultyTimetableModal(); } else { window.location.reload(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-calendar-week fa-fw me-3 text-primary"></i> View Faculty Timetable
+                                    </button>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewStudentTtModal" onClick={() => { if (typeof window.openAdminViewStudentTtModal === 'function') { window.openAdminViewStudentTtModal(); } else { window.location.reload(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-table-cells fa-fw me-3 text-success"></i> View Student Timetable
                                     </button>
                                 </>
                             )}
 
                             {isFaculty && (
                                 <>
+                                    <button id="facultyAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
+                                    </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageStudentsModal" onClick={() => { window.openManageStudentsModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-users fa-fw me-3" style={{ color: '#a855f7' }}></i> Add Students
                                     </button>
@@ -521,14 +515,23 @@ export default function DashboardLayout() {
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#substitutionModal" onClick={() => { window.initSubstitutionModal && window.initSubstitutionModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-people-arrows fa-fw me-3 text-info"></i> Availability / Sub
                                     </button>
-                                    <button id="facultyLeaveSubFormNavBtn" className="sidebar-nav-link" onClick={() => { window.openFacultyLeaveSubFormModal && window.openFacultyLeaveSubFormModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-file-contract fa-fw me-3 text-warning"></i> Leave / Sub Form
+                                    <button type="button" className="sidebar-nav-link text-warning" onClick={() => { window.openClassAdvisorViewEntry?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-user-tie fa-fw me-3 text-warning"></i> Class Advisor View
+                                    </button>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewEditTimetableModal" onClick={() => { window.initAdminViewEditTimetableModal && window.initAdminViewEditTimetableModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-table-list fa-fw me-3 text-primary"></i> Class Timetable (View, Edit &amp; OCR)
+                                    </button>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#viewSectionsModal" onClick={() => { window.renderSectionsList && window.renderSectionsList(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-school fa-fw me-3 text-success"></i> Classes
                                     </button>
                                     <button id="facultyCoverageHistoryNavBtn" className="sidebar-nav-link" onClick={() => { window.openCoverageHistoryModal && window.openCoverageHistoryModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-clock-rotate-left fa-fw me-3 text-info"></i> Coverage History
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#viewSectionsModal" onClick={() => { window.renderSectionsList && window.renderSectionsList(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-school fa-fw me-3 text-success"></i> Classes
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-info"></i> Email Alerts (OTP)
+                                    </button>
+                                    <button id="facultyLeaveSubFormNavBtn" className="sidebar-nav-link" onClick={() => { window.openFacultyLeaveSubFormModal && window.openFacultyLeaveSubFormModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-file-contract fa-fw me-3 text-warning"></i> Leave / Sub Form
                                     </button>
                                     <button className="sidebar-nav-link" onClick={() => { window.openFacultyQuizModal && window.openFacultyQuizModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-clipboard-question fa-fw me-3 text-danger"></i> Manage Quizzes
@@ -536,32 +539,26 @@ export default function DashboardLayout() {
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminAbsentNotifModal" onClick={() => { window.renderAdminLeaveNotifications?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-bell fa-fw me-3 text-warning"></i> Notifications
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#myTimetableModal" onClick={() => { window.renderMyTimetable && window.renderMyTimetable(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-regular fa-calendar fa-fw me-3 text-primary"></i> Timetable
-                                    </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewEditTimetableModal" onClick={() => { window.initAdminViewEditTimetableModal && window.initAdminViewEditTimetableModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-table-list fa-fw me-3 text-primary"></i> Class Timetable (View, Edit &amp; OCR)
-                                    </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-info"></i> Email Alerts (OTP)
-                                    </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#publishClassFilesModal" onClick={() => { window.openPublishClassFilesModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-file-arrow-up fa-fw me-3 text-info"></i> Publish Files to Students
                                     </button>
-                                    <button id="facultyAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#myTimetableModal" onClick={() => { window.renderMyTimetable && window.renderMyTimetable(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-regular fa-calendar fa-fw me-3 text-primary"></i> Timetable
                                     </button>
-
-                                    <div className="mt-2 pt-2 border-top border-secondary">
-                                        <button type="button" className="sidebar-nav-link text-warning" onClick={() => { window.openClassAdvisorViewEntry?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                            <i className="fa-solid fa-user-tie fa-fw me-3 text-warning"></i> Class Advisor View
-                                        </button>
-                                    </div>
                                 </>
                             )}
 
                             {isStudent && (
                                 <>
+                                    <button id="studentAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
+                                    </button>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-success"></i> Email Alerts (OTP)
+                                    </button>
+                                    <button className="sidebar-nav-link" onClick={() => { window.loadStudentClassDocuments && window.loadStudentClassDocuments(); document.getElementById('studentClassDocsArea')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-file-pdf fa-fw me-3 text-info"></i> Faculty &amp; Class Files / Notices
+                                    </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#studentTasksModal" onClick={() => { window.renderStudentTasks && window.renderStudentTasks(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-list-check fa-fw me-3 text-warning"></i> My Class Tasks
                                     </button>
@@ -576,15 +573,6 @@ export default function DashboardLayout() {
                                     </button>
                                     <button className="sidebar-nav-link" onClick={() => { window.showTtPopup && window.showTtPopup(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-regular fa-calendar fa-fw me-3 text-primary"></i> Timetable
-                                    </button>
-                                    <button id="studentAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
-                                    </button>
-                                    <button className="sidebar-nav-link" onClick={() => { window.loadStudentClassDocuments && window.loadStudentClassDocuments(); document.getElementById('studentClassDocsArea')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-file-pdf fa-fw me-3 text-info"></i> Faculty &amp; Class Files / Notices
-                                    </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-success"></i> Email Alerts (OTP)
                                     </button>
                                     <div id="studentDownloadTtWrap" className="dropdown">
                                         <button className="btn btn-sm btn-success dropdown-toggle fw-bold d-flex align-items-center justify-content-center gap-2 w-100" type="button" data-bs-toggle="dropdown">
@@ -845,123 +833,90 @@ export default function DashboardLayout() {
 
 
                                             {isAdmin && (
-                                                <div className="mt-4 px-2" id="adminControlPanelContainer">
-                                                    <h4 className="text-info fw-bold mb-4"><i className="fa-solid fa-shield-halved me-2"></i> {isAdmin ? 'Admin Control Panel' : 'Faculty Control Panel'}</h4>
-                                                    <div className="row g-4">
-                                                        {isAdmin && (
-                                                            <div className="col-lg-4 col-md-6 col-sm-12">
-                                                                <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#adminFacultyDetailsModal" onClick={() => window.renderAdminFacultyDetails && window.renderAdminFacultyDetails()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(255,193,7,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
-                                                                    <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
-                                                                        <i className="fa-solid fa-address-card text-warning mb-3" style={{ fontSize: "2.5rem" }}></i>
-                                                                        <h5 className="text-light fw-bold mb-2">Faculty Details</h5>
-                                                                        <p className="text-muted small mb-0">View complete details of enrolled faculty members.</p>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                        )}
-                                                        {isAdmin && (
-                                                            <div className="col-lg-4 col-md-6 col-sm-12">
-                                                                <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#manageSectionsModal" onClick={() => { window.renderSectionsList && window.renderSectionsList(); }} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(40,167,69,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
-                                                                    <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
-                                                                        <i className="fa-solid fa-school text-success mb-3" style={{ fontSize: "2.5rem" }}></i>
-                                                                        <h5 className="text-light fw-bold mb-2">Manage Classes</h5>
-                                                                        <p className="text-muted small mb-0">Create and manage departments, years, and sections.</p>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                        )}
-                                                        {isAdmin && (
-                                                            <div className="col-lg-4 col-md-6 col-sm-12">
-                                                                <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#manageFacultyModal" onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(220,53,69,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
-                                                                    <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
-                                                                        <i className="fa-solid fa-chalkboard-user text-danger mb-3" style={{ fontSize: "2.5rem" }}></i>
-                                                                        <h5 className="text-light fw-bold mb-2">Manage Faculty</h5>
-                                                                        <p className="text-muted small mb-0">Register and manage faculty members.</p>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                        )}
-                                                        {isAdmin && (
-                                                            <div className="col-lg-4 col-md-6 col-sm-12">
-                                                                <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#adminResourcesModal" onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(0,188,255,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
-                                                                    <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
-                                                                        <i className="fa-solid fa-database text-info mb-3" style={{ fontSize: "2.5rem" }}></i>
-                                                                        <h5 className="text-light fw-bold mb-2">Manage Subjects</h5>
-                                                                        <p className="text-muted small mb-0">Add, edit, or remove subjects and timetable defaults.</p>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                        )}
-                                                        {isAdmin && (
-                                                            <div className="col-lg-4 col-md-6 col-sm-12">
-                                                                <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#adminVenuesModal" onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(25,200,100,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
-                                                                    <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
-                                                                        <i className="fa-solid fa-map-location-dot text-success mb-3" style={{ fontSize: "2.5rem" }}></i>
-                                                                        <h5 className="text-light fw-bold mb-2">Manage Venues</h5>
-                                                                        <p className="text-muted small mb-0">Configure classrooms, laboratories, and lecture halls.</p>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                        )}
-                                                        <div className="col-lg-4 col-md-6 col-sm-12">
-                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#manageRosterModal" onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(130,100,255,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
-                                                                <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
-                                                                    <i className="fa-solid fa-users-gear mb-3" style={{ fontSize: "2.5rem", color: "var(--sece-indigo, #7c6fe0)" }}></i>
-                                                                    <h5 className="text-light fw-bold mb-2">Sections &amp; Students</h5>
-                                                                    <p className="text-muted small mb-0">Manage section rosters and student data.</p>
+                                                <div className="mt-2 px-2" id="adminControlPanelContainer">
+                                                    <h4 className="text-info fw-bold mb-3"><i className="fa-solid fa-shield-halved me-2"></i> Admin Control Panel</h4>
+                                                    <div className="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-3">
+                                                        <div className="col">
+                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "152px" }} data-bs-toggle="modal" data-bs-target="#manageStudentsModal" onClick={() => { window.openManageStudentsModal?.(); }} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(168,85,247,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                                <div className="card-body p-3 text-center d-flex flex-column align-items-center justify-content-center">
+                                                                    <i className="fa-solid fa-users mb-2" style={{ fontSize: "2.95rem", color: "#a855f7" }}></i>
+                                                                    <h5 className="text-light fw-bold mb-1">Add Students</h5>
+                                                                    <p className="text-muted small mb-0" style={{ lineHeight: 1.25 }}>Enroll new students, import rosters, and assign sections.</p>
                                                                 </div>
                                                             </div>
                                                         </div>
-                                                        <div className="col-lg-4 col-md-6 col-sm-12">
-                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#adminViewEditTimetableModal" onClick={() => window.initAdminViewEditTimetableModal && window.initAdminViewEditTimetableModal()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(255,100,200,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
-                                                                <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
-                                                                    <i className="fa-solid fa-table-list text-pink mb-3" style={{ fontSize: "2.5rem", color: "var(--bs-pink, #d63384)" }}></i>
-                                                                    <h5 className="text-light fw-bold mb-2">Class Timetable</h5>
-                                                                    <p className="text-muted small mb-0">View, edit, or upload a timetable image for OCR extraction.</p>
+                                                        <div className="col">
+                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "152px" }} data-bs-toggle="modal" data-bs-target="#adminViewEditTimetableModal" onClick={() => window.initAdminViewEditTimetableModal && window.initAdminViewEditTimetableModal()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(255,100,200,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                                <div className="card-body p-3 text-center d-flex flex-column align-items-center justify-content-center">
+                                                                    <i className="fa-solid fa-table-list text-pink mb-2" style={{ fontSize: "2.95rem", color: "var(--bs-pink, #d63384)" }}></i>
+                                                                    <h5 className="text-light fw-bold mb-1">Class Timetable</h5>
+                                                                    <p className="text-muted small mb-0" style={{ lineHeight: 1.25 }}>View, edit, or upload a timetable image for OCR extraction.</p>
                                                                 </div>
                                                             </div>
                                                         </div>
-
-                                                        <div className="col-lg-4 col-md-6 col-sm-12">
-                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#viewSectionsModal" onClick={() => window.renderSectionsList && window.renderSectionsList()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(230,100,50,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
-                                                                <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
-                                                                    <i className="fa-solid fa-folder-tree text-danger mb-3" style={{ fontSize: "2.5rem" }}></i>
-                                                                    <h5 className="text-light fw-bold mb-2">View Sections</h5>
-                                                                    <p className="text-muted small mb-0">View and manage all academic sections created.</p>
+                                                        <div className="col">
+                                                            <div id="adminCoverageHistoryCard" className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "152px" }} onClick={() => window.openCoverageHistoryModal && window.openCoverageHistoryModal()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(255,193,7,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                                <div className="card-body p-3 text-center d-flex flex-column align-items-center justify-content-center">
+                                                                    <i className="fa-solid fa-clock-rotate-left text-warning mb-2" style={{ fontSize: "2.95rem" }}></i>
+                                                                    <h5 className="text-light fw-bold mb-1">Coverage History</h5>
+                                                                    <p className="text-muted small mb-0" style={{ lineHeight: 1.25 }}>Total periods covered per faculty and substitution history.</p>
                                                                 </div>
                                                             </div>
                                                         </div>
-                                                        <div className="col-lg-4 col-md-6 col-sm-12">
-                                                            <div id="adminCoverageHistoryCard" className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} onClick={() => window.openCoverageHistoryModal && window.openCoverageHistoryModal()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(255,193,7,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
-                                                                <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
-                                                                    <i className="fa-solid fa-clock-rotate-left text-warning mb-3" style={{ fontSize: "2.5rem" }}></i>
-                                                                    <h5 className="text-light fw-bold mb-2">Coverage History</h5>
-                                                                    <p className="text-muted small mb-0">Total periods covered per faculty and substitution history.</p>
+                                                        <div className="col">
+                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "152px" }} data-bs-toggle="modal" data-bs-target="#manageSectionsModal" onClick={() => { window.renderSectionsList && window.renderSectionsList(); }} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(40,167,69,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                                <div className="card-body p-3 text-center d-flex flex-column align-items-center justify-content-center">
+                                                                    <i className="fa-solid fa-school text-success mb-2" style={{ fontSize: "2.95rem" }}></i>
+                                                                    <h5 className="text-light fw-bold mb-1">Manage Classes</h5>
+                                                                    <p className="text-muted small mb-0" style={{ lineHeight: 1.25 }}>Create and manage departments, years, and sections.</p>
                                                                 </div>
                                                             </div>
                                                         </div>
-                                                        {isAdmin && (
-                                                            <div className="col-lg-4 col-md-6 col-sm-12">
-                                                                <div id="adminAcademicCalendarCard" className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} onClick={() => window.openAcademicCalendarModal && window.openAcademicCalendarModal()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(13,202,240,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
-                                                                    <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
-                                                                        <i className="fa-solid fa-calendar-days text-info mb-3" style={{ fontSize: "2.5rem" }}></i>
-                                                                        <h5 className="text-light fw-bold mb-2">Academic Calendar</h5>
-                                                                        <p className="text-muted small mb-0">Upload semester calendar (PDF/Image) &amp; holidays for faculty &amp; students.</p>
-                                                                    </div>
+                                                        <div className="col">
+                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "152px" }} data-bs-toggle="modal" data-bs-target="#manageFacultyModal" onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(220,53,69,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                                <div className="card-body p-3 text-center d-flex flex-column align-items-center justify-content-center">
+                                                                    <i className="fa-solid fa-chalkboard-user text-danger mb-2" style={{ fontSize: "2.95rem" }}></i>
+                                                                    <h5 className="text-light fw-bold mb-1">Manage Faculty</h5>
+                                                                    <p className="text-muted small mb-0" style={{ lineHeight: 1.25 }}>Register and manage faculty members.</p>
                                                                 </div>
                                                             </div>
-                                                        )}
-                                                        {isAdmin && (
-                                                            <div className="col-lg-4 col-md-6 col-sm-12">
-                                                                <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#viewCredentialsModal" onClick={() => window.renderCredentialsList && window.renderCredentialsList()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(0,255,150,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
-                                                                    <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
-                                                                        <i className="fa-solid fa-key text-success mb-3" style={{ fontSize: "2.5rem" }}></i>
-                                                                        <h5 className="text-light fw-bold mb-2">View Usernames / Passwords</h5>
-                                                                        <p className="text-muted small mb-0">View all Enrolled Student and Faculty Credentials.</p>
-                                                                    </div>
+                                                        </div>
+                                                        <div className="col">
+                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "152px" }} data-bs-toggle="modal" data-bs-target="#adminResourcesModal" onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(0,188,255,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                                <div className="card-body p-3 text-center d-flex flex-column align-items-center justify-content-center">
+                                                                    <i className="fa-solid fa-database text-info mb-2" style={{ fontSize: "2.95rem" }}></i>
+                                                                    <h5 className="text-light fw-bold mb-1">Manage Subjects</h5>
+                                                                    <p className="text-muted small mb-0" style={{ lineHeight: 1.25 }}>Add, edit, or remove subjects and timetable defaults.</p>
                                                                 </div>
                                                             </div>
-                                                        )}
+                                                        </div>
+                                                        <div className="col">
+                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "152px" }} data-bs-toggle="modal" data-bs-target="#adminVenuesModal" onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(25,200,100,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                                <div className="card-body p-3 text-center d-flex flex-column align-items-center justify-content-center">
+                                                                    <i className="fa-solid fa-map-location-dot text-success mb-2" style={{ fontSize: "2.95rem" }}></i>
+                                                                    <h5 className="text-light fw-bold mb-1">Manage Venues</h5>
+                                                                    <p className="text-muted small mb-0" style={{ lineHeight: 1.25 }}>Configure classrooms, laboratories, and lecture halls.</p>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <div className="col">
+                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "152px" }} data-bs-toggle="modal" data-bs-target="#viewSectionsModal" onClick={() => window.renderSectionsList && window.renderSectionsList()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(230,100,50,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                                <div className="card-body p-3 text-center d-flex flex-column align-items-center justify-content-center">
+                                                                    <i className="fa-solid fa-folder-tree text-danger mb-2" style={{ fontSize: "2.95rem" }}></i>
+                                                                    <h5 className="text-light fw-bold mb-1">View Sections</h5>
+                                                                    <p className="text-muted small mb-0" style={{ lineHeight: 1.25 }}>View and manage all academic sections created.</p>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <div className="col">
+                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "152px" }} data-bs-toggle="modal" data-bs-target="#viewCredentialsModal" onClick={() => window.renderCredentialsList && window.renderCredentialsList()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(0,255,150,0.2)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                                <div className="card-body p-3 text-center d-flex flex-column align-items-center justify-content-center">
+                                                                    <i className="fa-solid fa-key text-success mb-2" style={{ fontSize: "2.95rem" }}></i>
+                                                                    <h5 className="text-light fw-bold mb-1">View Usernames / Passwords</h5>
+                                                                    <p className="text-muted small mb-0" style={{ lineHeight: 1.25 }}>View all Enrolled Student and Faculty Credentials.</p>
+                                                                </div>
+                                                            </div>
+                                                        </div>
                                                     </div>
                                                 </div>
                                             )}
@@ -1289,8 +1244,41 @@ export default function DashboardLayout() {
                                                 <p id="sectionsAdminOnlyNote" className="small text-muted d-none mb-2"><i className="fa-solid fa-lock me-1"></i> Section management is restricted to Admin accounts.</p>
 
                                                 <div>
+                                                    <div className="row g-2 mb-2 align-items-end">
+                                                        <div className="col-6 col-md-3">
+                                                            <label htmlFor="rosterFilterDept" className="form-label small text-muted mb-1">Department</label>
+                                                            <select id="rosterFilterDept" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.onRosterFilterChange?.('dept')}>
+                                                                <option value="">All Departments</option>
+                                                            </select>
+                                                        </div>
+                                                        <div className="col-6 col-md-3">
+                                                            <label htmlFor="rosterFilterClass" className="form-label small text-muted mb-1">Class</label>
+                                                            <select id="rosterFilterClass" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.onRosterFilterChange?.('class')}>
+                                                                <option value="">All Classes</option>
+                                                            </select>
+                                                        </div>
+                                                        <div className="col-6 col-md-2">
+                                                            <label htmlFor="rosterFilterYear" className="form-label small text-muted mb-1">Year</label>
+                                                            <select id="rosterFilterYear" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.onRosterFilterChange?.('year')}>
+                                                                <option value="">All Years</option>
+                                                                <option value="I">I</option>
+                                                                <option value="II">II</option>
+                                                                <option value="III">III</option>
+                                                                <option value="IV">IV</option>
+                                                            </select>
+                                                        </div>
+                                                        <div className="col-6 col-md-3">
+                                                            <label htmlFor="rosterFilterSection" className="form-label small text-muted mb-1">Section</label>
+                                                            <select id="rosterFilterSection" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.onRosterFilterChange?.('section')}>
+                                                                <option value="">All Sections</option>
+                                                            </select>
+                                                        </div>
+                                                        <div className="col-12 col-md-1 d-grid">
+                                                            <button type="button" id="rosterFilterClearBtn" className="btn btn-sm btn-outline-secondary" onClick={() => window.resetRosterFilters?.()} title="Reset filters (All Students)">Clear</button>
+                                                        </div>
+                                                    </div>
                                                     <div className="row g-2 mb-3 align-items-end">
-                                                        <div className="col-md-12 d-flex gap-2 justify-content-end align-items-end">
+                                                        <div className="col-md-12 d-flex flex-wrap gap-2 justify-content-end align-items-end">
                                                             <div className="input-group input-group-sm" style={{ maxWidth: '200px' }}>
                                                                 <input type="text" id="rosterSearchRegNo" className="form-control bg-dark text-white border-secondary" placeholder="Reg No..." />
                                                                 <button type="button" className="btn btn-outline-info" onClick={() => window.searchStudentInRoster()} title="Search Details"><i className="fa-solid fa-search"></i></button>
@@ -2071,16 +2059,16 @@ export default function DashboardLayout() {
                                                                 <option value="">-- Select your name --</option>
 
                                                             </select>
-                                                            <div className="form-text text-muted">{isFaculty ? 'Locked to your account — submit single-day, earlier, or long leave and optionally arrange substitutions for your own periods.' : 'Remembered for next time you log in.'}</div>
+                                                            <div className="form-text text-muted">{isFaculty ? 'Locked to your account — submit leave for today or future dates and optionally arrange substitutions for your own periods.' : 'Remembered for next time you log in.'}</div>
                                                         </div>
                                                         <div className="row g-2 mb-2 align-items-end">
                                                             <div className="col-md-4">
                                                                 <label className="form-label small mb-1">Leave From Date</label>
-                                                                <input type="date" id="leaveFromDateInput" className="form-control form-control-sm bg-dark text-white border-secondary" onChange={() => window.onLeaveDateRangeChange?.('from')} />
+                                                                <input type="date" id="leaveFromDateInput" min={isFaculty ? (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })() : undefined} className="form-control form-control-sm bg-dark text-white border-secondary" onChange={() => window.onLeaveDateRangeChange?.('from')} onBlur={() => window.onLeaveDateRangeChange?.('blur')} />
                                                             </div>
                                                             <div className="col-md-4">
                                                                 <label className="form-label small mb-1">Leave To Date <span className="text-muted">(same date for 1 day, or later for long leave)</span></label>
-                                                                <input type="date" id="leaveToDateInput" className="form-control form-control-sm bg-dark text-white border-secondary" onChange={() => window.onLeaveDateRangeChange?.('to')} />
+                                                                <input type="date" id="leaveToDateInput" min={isFaculty ? (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })() : undefined} className="form-control form-control-sm bg-dark text-white border-secondary" onChange={() => window.onLeaveDateRangeChange?.('to')} onBlur={() => window.onLeaveDateRangeChange?.('blur')} />
                                                             </div>
                                                             <div className="col-md-4 d-flex gap-2 align-items-center flex-wrap">
                                                                 <button type="button" className="btn btn-sm btn-outline-info" onClick={() => window.setLeavePlannerToday?.()}>
@@ -3328,12 +3316,14 @@ export default function DashboardLayout() {
                                                 <form id="timetableBuilderForm" onSubmit={(e) => { e.preventDefault(); if (window.saveTimetableBuilder) window.saveTimetableBuilder(); }}>
                                                     <div className="row g-3 mb-4">
                                                         <div className="col-md-6">
-                                                            <label className="form-label small text-muted">Class Advisor</label>
-                                                            <input type="text" id="ttBuildAdvisor" className="form-control bg-dark text-white border-secondary" placeholder="e.g. Ms.J.Keerthika, AP/CSE" />
+                                                            <label className="form-label small text-muted">Class Advisor <span className="text-info">(1 Faculty)</span></label>
+                                                            <input type="text" id="ttBuildAdvisor" autoComplete="off" className="form-control bg-dark text-white border-secondary" placeholder="Click to pick Class Advisor (unassigned faculty only)" />
+                                                            <div className="form-text text-muted" style={{ fontSize: "0.72rem" }}>Already-assigned Class Advisors &amp; Tutors for other classes are excluded automatically.</div>
                                                         </div>
                                                         <div className="col-md-6">
-                                                            <label className="form-label small text-muted">Class Tutors</label>
-                                                            <input type="text" id="ttBuildTutors" className="form-control bg-dark text-white border-secondary" placeholder="e.g. Ms.B.Gomathi, Mr.K.Sabarigirivason" />
+                                                            <label className="form-label small text-muted">Class Tutors <span className="text-info">(Up to 2)</span></label>
+                                                            <input type="text" id="ttBuildTutors" autoComplete="off" className="form-control bg-dark text-white border-secondary" placeholder="Click to pick up to 2 Class Tutors (comma-separated)" />
+                                                            <div className="form-text text-muted" style={{ fontSize: "0.72rem" }}>Automatically carried over across semesters unless changed here.</div>
                                                         </div>
                                                     </div>
                                                     <p className="small text-muted mb-2">Enter Subject / Staff / Venue. Format: <code>Subject, Staff, Venue</code> or just type it in. Leave blank for FREE.</p>

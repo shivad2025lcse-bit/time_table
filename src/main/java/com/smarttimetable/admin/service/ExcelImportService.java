@@ -511,16 +511,21 @@ public class ExcelImportService {
         if (!conflicts.isEmpty()) {
             throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
         }
-        syncTimetableResourcesToDb(section, semester, gridData, courseCatalog);
+        Map<String, Object> syncSummary = syncTimetableResourcesToDb(section, semester, gridData, courseCatalog);
         int savedCount = replaceSectionTimetableFromGrid(section, semester, gridData);
 
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("message", "Timetable saved successfully to Database (" + savedCount + " periods for " + section.getSectionName() + ", Sem " + semester + ").");
+        String syncNotice = String.valueOf(syncSummary.getOrDefault("facultySyncNotice", "")).trim();
+        String baseMsg = "Timetable saved successfully to Database (" + savedCount + " periods for " + section.getSectionName() + ", Sem " + semester + ").";
+        response.put("message", syncNotice.isEmpty() ? baseMsg : (baseMsg + " " + syncNotice));
         response.put("sectionName", section.getSectionName());
         response.put("sectionId", section.getId());
         response.put("semester", semester);
         response.put("entriesSaved", savedCount);
         response.put("timetableLayoutJson", section.getTimetableLayoutJson());
+        response.put("newlyCreatedFaculty", syncSummary.getOrDefault("newlyCreatedFaculty", List.of()));
+        response.put("alreadyInDbFaculty", syncSummary.getOrDefault("alreadyInDbFaculty", List.of()));
+        response.put("facultySyncNotice", syncNotice);
         return response;
     }
 
@@ -643,6 +648,15 @@ public class ExcelImportService {
                     .findFirst().orElse(null);
 
             if (matchedAdvisor != null) {
+                if (matchedAdvisor.getTutorFor() != null && !matchedAdvisor.getTutorFor().trim().isEmpty()) {
+                    throw new IllegalArgumentException(
+                            matchedAdvisor.getName() + " is already assigned as a Tutor for " + matchedAdvisor.getTutorFor() + " and cannot be assigned as Class Advisor.");
+                }
+                if (matchedAdvisor.getClassAdvisorFor() != null && !matchedAdvisor.getClassAdvisorFor().trim().isEmpty()
+                        && !targetSectionName.equalsIgnoreCase(matchedAdvisor.getClassAdvisorFor().trim())) {
+                    throw new IllegalArgumentException(
+                            matchedAdvisor.getName() + " is already Class Advisor for " + matchedAdvisor.getClassAdvisorFor() + " and cannot be assigned to another class.");
+                }
                 for (Teacher t : allTeachers) {
                     if (targetSectionName.equalsIgnoreCase(t.getClassAdvisorFor()) && !t.getId().equals(matchedAdvisor.getId())) {
                         t.setClassAdvisorFor("");
@@ -661,16 +675,21 @@ public class ExcelImportService {
         if (!conflicts.isEmpty()) {
             throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
         }
-        syncTimetableResourcesToDb(section, semester, gridData, courseCatalog);
+        Map<String, Object> syncSummary = syncTimetableResourcesToDb(section, semester, gridData, courseCatalog);
         int savedCount = replaceSectionTimetableFromGrid(section, semester, gridData);
 
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("message", "Assigned timetable (" + savedCount + " periods, Sem " + semester + ") to " + targetSectionName + ".");
+        String syncNotice = String.valueOf(syncSummary.getOrDefault("facultySyncNotice", "")).trim();
+        String baseMsg = "Assigned timetable (" + savedCount + " periods, Sem " + semester + ") to " + targetSectionName + ".";
+        response.put("message", syncNotice.isEmpty() ? baseMsg : (baseMsg + " " + syncNotice));
         response.put("sectionName", targetSectionName);
         response.put("sectionId", section.getId());
         response.put("semester", semester);
         response.put("entriesSaved", savedCount);
         response.put("classAdvisor", assignedAdvisorName);
+        response.put("newlyCreatedFaculty", syncSummary.getOrDefault("newlyCreatedFaculty", List.of()));
+        response.put("alreadyInDbFaculty", syncSummary.getOrDefault("alreadyInDbFaculty", List.of()));
+        response.put("facultySyncNotice", syncNotice);
         return response;
     }
 
@@ -929,12 +948,16 @@ public class ExcelImportService {
                 && !low.matches(".*\\b(?:courses?|hours?|elective|mandatory|additional)\\b.*");
     }
 
-    private void syncTimetableResourcesToDb(
+    private Map<String, Object> syncTimetableResourcesToDb(
             Section section,
             int semester,
             Map<String, Map<String, String>> gridData,
             List<Map<String, Object>> courseCatalog) {
-        if (section == null) return;
+        Map<String, Object> syncResult = new LinkedHashMap<>();
+        syncResult.put("newlyCreatedFaculty", List.of());
+        syncResult.put("alreadyInDbFaculty", List.of());
+        syncResult.put("facultySyncNotice", "");
+        if (section == null) return syncResult;
         Department dept = (section.getCourse() != null && section.getCourse().getDepartment() != null)
                 ? section.getCourse().getDepartment()
                 : departmentRepository.findAll().stream().findFirst().orElse(null);
@@ -1043,6 +1066,10 @@ public class ExcelImportService {
             }
         }
 
+        Set<String> alreadyInDbFaculty = new LinkedHashSet<>();
+        Set<String> newlyCreatedFaculty = new LinkedHashSet<>();
+        Set<Long> seenExistingTeacherIds = new HashSet<>();
+
         for (Map<String, String> c : uniqueCourses.values()) {
             String shortName = c.get("shortName");
             String subjectCode = c.get("subjectCode");
@@ -1136,7 +1163,8 @@ public class ExcelImportService {
 
             // 4. Upsert Teacher & subjectHandling for new faculty names
             if (!facultyStr.isEmpty()) {
-                for (String rawFac : facultyStr.split("/")) {
+                String sanitizedFacLine = facultyStr.replaceAll("(?i),?\\s*\\b(?:AP|ASP|Prof|Asst|Assoc|Assistant\\s*Professor|Associate\\s*Professor|Professor|Soft\\s*skill(?:\\s*Trainer)?)\\b(?:/[A-Za-z]+)?", "");
+                for (String rawFac : sanitizedFacLine.split("[/&+,\\n]+")) {
                     String fac = rawFac.replaceAll("(?i),?\\s*\\b(?:AP|ASP|Prof|Asst|Assoc|Soft\\s*skill)\\b.*$", "").trim();
                     String lettersOnly = fac.replaceAll("[^A-Za-z]", "");
                     if (fac.length() < 3 || "-".equals(fac) || "TBA".equalsIgnoreCase(fac)
@@ -1149,7 +1177,18 @@ public class ExcelImportService {
                         continue;
                     }
                     Teacher matched = facultyTimetableSyncService.matchBestTeacher(fac, allTeachers);
+                    if (matched == null && teacherService != null) {
+                        Teacher probe = new Teacher();
+                        probe.setDisplayName(fac);
+                        probe.setFirstName(fac);
+                        matched = teacherService.findDuplicateTeacher(probe).orElse(null);
+                    }
                     if (matched != null) {
+                        String existingDisp = (matched.getDisplayName() != null && !matched.getDisplayName().isBlank())
+                                ? matched.getDisplayName().trim() : matched.getName().trim();
+                        if (matched.getId() == null || seenExistingTeacherIds.add(matched.getId())) {
+                            if (!existingDisp.isEmpty()) alreadyInDbFaculty.add(existingDisp);
+                        }
                         String curHandling = matched.getSubjectHandling() != null ? matched.getSubjectHandling().trim() : "";
                         boolean alreadyListed = Arrays.stream(curHandling.split("[,/|]+"))
                                 .map(String::trim)
@@ -1171,7 +1210,15 @@ public class ExcelImportService {
                         String empId = ("FAC_" + cleanAlpha).toUpperCase(Locale.ROOT);
                         if (empId.length() > 20) empId = empId.substring(0, 20);
                         final String targetEmpId = empId;
-                        if (allTeachers.stream().anyMatch(t -> targetEmpId.equalsIgnoreCase(t.getEmployeeId()))) continue;
+                        Teacher empMatched = allTeachers.stream().filter(t -> targetEmpId.equalsIgnoreCase(t.getEmployeeId())).findFirst().orElse(null);
+                        if (empMatched != null) {
+                            String existingDisp = (empMatched.getDisplayName() != null && !empMatched.getDisplayName().isBlank())
+                                    ? empMatched.getDisplayName().trim() : empMatched.getName().trim();
+                            if (empMatched.getId() == null || seenExistingTeacherIds.add(empMatched.getId())) {
+                                if (!existingDisp.isEmpty()) alreadyInDbFaculty.add(existingDisp);
+                            }
+                            continue;
+                        }
 
                         Teacher nt = new Teacher();
                         nt.setEmployeeId(targetEmpId);
@@ -1185,9 +1232,25 @@ public class ExcelImportService {
                         nt.setSubjectHandling(shortName);
                         Teacher savedNt = teacherService != null ? teacherService.saveTeacher(nt) : teacherRepository.save(nt);
                         allTeachers.add(savedNt);
+                        if (savedNt.getId() != null) seenExistingTeacherIds.add(savedNt.getId());
+                        newlyCreatedFaculty.add(fac);
                     }
                 }
             }
         }
+        StringBuilder notice = new StringBuilder();
+        if (!newlyCreatedFaculty.isEmpty()) {
+            notice.append("Added new faculty to DB with login credentials: ")
+                    .append(String.join(", ", newlyCreatedFaculty)).append(".");
+        }
+        if (!alreadyInDbFaculty.isEmpty()) {
+            if (notice.length() > 0) notice.append(" ");
+            notice.append("Already stored in DB (duplicate entries skipped): ")
+                    .append(String.join(", ", alreadyInDbFaculty)).append(".");
+        }
+        syncResult.put("newlyCreatedFaculty", new ArrayList<>(newlyCreatedFaculty));
+        syncResult.put("alreadyInDbFaculty", new ArrayList<>(alreadyInDbFaculty));
+        syncResult.put("facultySyncNotice", notice.toString());
+        return syncResult;
     }
 }

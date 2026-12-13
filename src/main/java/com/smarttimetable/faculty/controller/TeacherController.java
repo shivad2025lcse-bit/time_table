@@ -119,6 +119,13 @@ public class TeacherController {
         }
 
         String assignedSection = sectionName.trim();
+        if (advisor.getClassAdvisorFor() != null && !advisor.getClassAdvisorFor().trim().isEmpty()
+                && !assignedSection.equalsIgnoreCase(advisor.getClassAdvisorFor().trim())) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error",
+                    advisor.getName() + " is already Class Advisor for " + advisor.getClassAdvisorFor() + " and cannot be assigned to another class."
+            ));
+        }
         for (Teacher teacher : teacherRepository.findAll()) {
             if (!id.equals(teacher.getId())
                     && teacher.getClassAdvisorFor() != null
@@ -163,6 +170,13 @@ public class TeacherController {
             return ResponseEntity.badRequest().body(Map.of(
                     "error",
                     advisor.getName() + " is already assigned as a Tutor for " + advisor.getTutorFor() + " and cannot be both Class Advisor and Tutor."
+            ));
+        }
+        if (advisor.getClassAdvisorFor() != null && !advisor.getClassAdvisorFor().trim().isEmpty()
+                && !sectionName.equalsIgnoreCase(advisor.getClassAdvisorFor().trim())) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error",
+                    advisor.getName() + " is already Class Advisor for " + advisor.getClassAdvisorFor() + " and cannot be assigned to another class."
             ));
         }
 

@@ -388,6 +388,16 @@
         }
 
         /* Light Theme: Student Faculty Availability Table */
+        #studentFacultyAvailabilityArea .table-responsive {
+            padding: 0.25rem 0.5rem !important;
+        }
+        #studentFacultyAvailabilityArea .ref-table th {
+            padding: 0.3rem 0.6rem;
+        }
+        #studentFacultyAvailabilityArea .ref-table td {
+            padding: 0.22rem 0.6rem;
+            line-height: 1.15;
+        }
         body[data-theme="light"] #studentFacultyAvailabilityArea {
             --student-avail-text: #0f172a;
             background: #ffffff;

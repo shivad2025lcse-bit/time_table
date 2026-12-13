@@ -218,7 +218,6 @@ async function handleRoleLogin(e) {
     const loginBtn = document.getElementById('roleLoginBtn');
 
     if (!usernameInputRaw || !password) {
-        alert('Please enter your username and password.');
         showRepaintedLoginAlert('Please enter your username and password.');
         return;
     }
@@ -228,13 +227,22 @@ async function handleRoleLogin(e) {
     if (loginBtn) { loginBtn.disabled = true; loginBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Logging in...'; }
 
     // Step 1: Try backend API authentication first (preserve exact case so both 25cs315 and 25CS315 work)
+    // Retry briefly on 502/503/504 so brief backend warmups succeed cleanly without interrupting login.
     let backendResponded = false;
     try {
-        const res = await fetch('/api/auth/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: usernameInputRaw, password })
-        });
+        let res = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            res = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: usernameInputRaw, password })
+            });
+            if (res.status < 502 || res.status > 504 || attempt === 2) break;
+            if (loginBtn) {
+                loginBtn.innerHTML = `<span class="spinner-border spinner-border-sm me-2"></span>Connecting (${attempt + 2}/3)...`;
+            }
+            await new Promise(resolve => setTimeout(resolve, 1200));
+        }
         backendResponded = true;
 
         if (res.ok) {
@@ -242,7 +250,7 @@ async function handleRoleLogin(e) {
             const actualRole = (data.role || '').replace('ROLE_', '');
             if (actualRole && actualRole !== role) {
                 if (loginBtn) { loginBtn.disabled = false; loginBtn.innerHTML = '<i class="fa-solid fa-right-to-bracket me-1"></i> Login'; }
-                alert(`This account has ${actualRole} access. Please use the ${actualRole} login card.`);
+                showRepaintedLoginAlert(`This account has ${actualRole} access. Please use the ${actualRole} login card.`);
                 return;
             }
             // Backend login success - store token and user info
@@ -282,7 +290,6 @@ async function handleRoleLogin(e) {
         // Handle server/proxy errors distinctly from invalid credentials
         if (loginBtn) { loginBtn.disabled = false; loginBtn.innerHTML = '<i class="fa-solid fa-right-to-bracket me-1"></i> Login'; }
         if (res.status >= 500) {
-            setTimeout(() => alert('Backend server is starting up or temporarily unavailable (HTTP ' + res.status + '). Please wait a few seconds and try again.'), 0);
             showRepaintedLoginAlert('Backend server is starting up or temporarily unavailable (HTTP ' + res.status + '). Please wait a few seconds and try again.');
         } else {
             let errText = 'Invalid username or password.';
@@ -291,7 +298,6 @@ async function handleRoleLogin(e) {
                 if (errJson && errJson.message) errText = errJson.message;
                 else if (errJson && errJson.error) errText = errJson.error;
             } catch (_) { }
-            setTimeout(() => alert(errText), 0);
             const roleHint = role === 'FACULTY'
                 ? ' Check Caps Lock or click the eye icon to clear browser autofill (initial faculty password is password123).'
                 : (role === 'STUDENT'
@@ -967,13 +973,14 @@ async function syncStaffDirectoryFromBackend() {
             dept: teacher.department?.code || teacher.department?.name || '',
             status: 'Available',
             collegeEmail: teacher.collegeEmail || old?.collegeEmail || '',
-            classAdvisorFor: teacher.classAdvisorFor || old?.classAdvisorFor || '',
-            tutorFor: teacher.tutorFor || old?.tutorFor || ''
+            classAdvisorFor: String(teacher.classAdvisorFor || '').trim(),
+            tutorFor: String(teacher.tutorFor || '').trim()
         };
     }).filter(staff => {
         const nm = String(staff.displayName || staff.name || '').trim();
         return nm && !/^\[/.test(nm) && !/^activity\s*hour$/i.test(nm) && nm.replace(/[^a-zA-Z]/g, '').length >= 3;
     });
+    window.staffDirectory = staffDirectory;
     saveStaffDirectory();
 }
 
@@ -1419,6 +1426,35 @@ function _getClassHandlingFacultyForSection(targetSec) {
         if (secMeta && secMeta.semester) detectedSem = String(secMeta.semester);
     }
 
+    if (Array.isArray(staffDirectory)) {
+        staffDirectory.forEach(st => {
+            const advMatch = st.classAdvisorFor && normalizeSectionCompare(st.classAdvisorFor) === secNorm;
+            const tutMatch = st.tutorFor && String(st.tutorFor).split(/[,;|]+/).some(s => normalizeSectionCompare(s) === secNorm);
+            if (!advMatch && !tutMatch) return;
+            const roleTag = advMatch ? 'Class Advisor' : 'Class Tutor';
+            const existingKey = Array.from(facMap.keys()).find(k => {
+                const r = facMap.get(k);
+                return (st.id && k === `ID:${st.id}`) || isMatchingFaculty(r.displayName || r.name, st);
+            });
+            if (existingKey) {
+                const r = facMap.get(existingKey);
+                if (r.subjects.length === 0) r.subjects.push(roleTag);
+            } else {
+                const display = st.displayName || st.name;
+                const key = st.id ? `ID:${st.id}` : (canonicalFacultyKey(display) || String(st.name || '').toLowerCase());
+                if (!key) return;
+                facMap.set(key, {
+                    name: st.name || display,
+                    displayName: display,
+                    dept: st.dept || secDeptFallback || '',
+                    status: st.status || 'Available',
+                    subjects: [roleTag],
+                    aliases: new Set([st.name, st.displayName].filter(Boolean))
+                });
+            }
+        });
+    }
+
     return {
         semester: detectedSem,
         rows: Array.from(facMap.values()).map(r => ({
@@ -1613,12 +1649,12 @@ function renderStaffAvailability() {
 
                 const tr2 = document.createElement('tr');
                 tr2.innerHTML = `
-                    <td class="align-middle">
-                        <div class="fw-semibold">${esc(staff.displayName || staff.name)}</div>
-                        ${staff.subjects && staff.subjects.length ? `<div class="small text-muted" style="font-size:0.75rem;">${esc(staff.subjects.join(', '))}</div>` : ''}
+                    <td class="align-middle py-1">
+                        <div class="fw-semibold" style="font-size:0.82rem;line-height:1.15;">${esc(staff.displayName || staff.name)}</div>
+                        ${staff.subjects && staff.subjects.length ? `<div class="text-muted" style="font-size:0.71rem;line-height:1.15;">${esc(staff.subjects.join(', '))}</div>` : ''}
                     </td>
-                    <td class="align-middle">${esc(staff.dept || '-')}</td>
-                    <td class="align-middle">${statusBadge}</td>
+                    <td class="align-middle py-1" style="font-size:0.8rem;">${esc(staff.dept || '-')}</td>
+                    <td class="align-middle py-1">${statusBadge}</td>
                 `;
                 studentTbody.appendChild(tr2);
             });
@@ -3210,45 +3246,68 @@ window.setLeavePlannerToday = function () {
     window.onLeaveDateRangeChange?.('today');
 };
 
-window.onLeaveDateRangeChange = function (changedField) {
+function _applyLeaveDateRangeEvaluation(changedField) {
     const fromEl = document.getElementById('leaveFromDateInput');
     const toEl = document.getElementById('leaveToDateInput');
     const badge = document.getElementById('leaveDateRangeSummaryBadge');
     const today = todayDateStr();
     if (!fromEl || !toEl) return;
 
-    if (!fromEl.value) fromEl.value = today;
-    if (!toEl.value || changedField === 'from' && toEl.value < fromEl.value) {
-        toEl.value = fromEl.value;
-    }
-    if (toEl.value < fromEl.value) {
-        toEl.value = fromEl.value;
+    const fromFocused = document.activeElement === fromEl;
+    const toFocused = document.activeElement === toEl;
+
+    // Never mutate .min or .value on a focused <input type="date"> while typing (it resets browser multi-digit segment buffer like 14 -> 04)
+    if (currentUserRole === 'FACULTY') {
+        if (!fromFocused && fromEl.getAttribute('min') !== today) fromEl.setAttribute('min', today);
+        const expectedToMin = (fromEl.value && fromEl.value >= today) ? fromEl.value : today;
+        if (!toFocused && toEl.getAttribute('min') !== expectedToMin) toEl.setAttribute('min', expectedToMin);
+    } else {
+        if (!fromFocused && fromEl.hasAttribute('min')) fromEl.removeAttribute('min');
+        if (!toFocused && toEl.hasAttribute('min')) toEl.removeAttribute('min');
     }
 
-    const dates = _enumerateLeaveDates(fromEl.value, toEl.value);
-    const singleCalEval = fromEl.value === toEl.value ? _evaluateTodayOrDateCalendar(fromEl.value) : null;
-    const isHolidayBlocked = dates.length === 0 || Boolean(singleCalEval && !singleCalEval.workingDay);
+    if (!fromFocused && !fromEl.value) fromEl.value = today;
+    if (!toFocused && fromEl.value && (fromEl.value >= today || currentUserRole !== 'FACULTY')) {
+        if (!toEl.value || ((changedField === 'from' || changedField === 'blur' || changedField === 'init' || changedField === 'today') && toEl.value < fromEl.value)) {
+            toEl.value = fromEl.value;
+        }
+    }
+
+    const fromVal = fromEl.value || today;
+    const toVal = toEl.value || fromVal;
+    const isPastDateBlocked = currentUserRole === 'FACULTY' && Boolean((fromEl.value && fromEl.value < today) || (toEl.value && toEl.value < today));
+    const dates = isPastDateBlocked ? [] : _enumerateLeaveDates(fromVal, toVal);
+    const singleCalEval = !isPastDateBlocked && fromVal === toVal ? _evaluateTodayOrDateCalendar(fromVal) : null;
+    const isHolidayBlocked = !isPastDateBlocked && (dates.length === 0 || Boolean(singleCalEval && !singleCalEval.workingDay));
+    const isActionBlocked = isPastDateBlocked || isHolidayBlocked;
 
     const saveLeaveOnlyBtn = document.getElementById('saveLeaveOnlyAndFormBtn');
     const saveLeaveSubsBtn = document.getElementById('saveLeaveWithSubsAndFormBtn');
     if (saveLeaveOnlyBtn) {
-        saveLeaveOnlyBtn.disabled = isHolidayBlocked;
-        saveLeaveOnlyBtn.title = isHolidayBlocked ? `Disabled per Academic Calendar (${singleCalEval?.reason || 'Holiday'})` : '';
+        saveLeaveOnlyBtn.disabled = isActionBlocked;
+        saveLeaveOnlyBtn.title = isPastDateBlocked
+            ? 'Past dates cannot be selected for leave. Choose today or a future working date.'
+            : (isHolidayBlocked ? `Disabled per Academic Calendar (${singleCalEval?.reason || 'Holiday'})` : '');
     }
     if (saveLeaveSubsBtn) {
-        saveLeaveSubsBtn.disabled = isHolidayBlocked;
-        saveLeaveSubsBtn.title = isHolidayBlocked ? `Disabled per Academic Calendar (${singleCalEval?.reason || 'Holiday'})` : '';
+        saveLeaveSubsBtn.disabled = isActionBlocked;
+        saveLeaveSubsBtn.title = isPastDateBlocked
+            ? 'Past dates cannot be selected for leave. Choose today or a future working date.'
+            : (isHolidayBlocked ? `Disabled per Academic Calendar (${singleCalEval?.reason || 'Holiday'})` : '');
     }
 
     if (badge) {
-        if (singleCalEval && !singleCalEval.workingDay) {
+        if (isPastDateBlocked) {
+            badge.className = 'badge bg-danger text-white';
+            badge.innerText = 'Past Date — Not Allowed';
+        } else if (singleCalEval && !singleCalEval.workingDay) {
             badge.className = 'badge bg-secondary text-white';
             badge.innerText = `Holiday (${singleCalEval.reason}) — Disabled`;
         } else if (dates.length === 0) {
             badge.className = 'badge bg-secondary text-white';
             badge.innerText = '0 Working Days (Holidays Only)';
-        } else if (fromEl.value === toEl.value) {
-            const wd = _weekdayNameFromDateStr(fromEl.value);
+        } else if (fromVal === toVal) {
+            const wd = _weekdayNameFromDateStr(fromVal);
             badge.className = 'badge bg-info text-dark';
             badge.innerText = `1 Working Day (${wd || 'Selected'})`;
         } else {
@@ -3257,6 +3316,26 @@ window.onLeaveDateRangeChange = function (changedField) {
         }
     }
     window.renderLeaveDatePeriodsPreview?.();
+}
+
+window.onLeaveDateRangeChange = function (changedField) {
+    if (window._leaveDateRangeDebounce) {
+        clearTimeout(window._leaveDateRangeDebounce);
+        window._leaveDateRangeDebounce = null;
+    }
+    const fromEl = document.getElementById('leaveFromDateInput');
+    const toEl = document.getElementById('leaveToDateInput');
+    const isTypingInDate = (changedField === 'from' && document.activeElement === fromEl)
+        || (changedField === 'to' && document.activeElement === toEl);
+    if (isTypingInDate) {
+        // Defer preview evaluation slightly so 2-digit keyboard date entry (e.g. typing "1" then "4") completes cleanly
+        window._leaveDateRangeDebounce = setTimeout(() => {
+            window._leaveDateRangeDebounce = null;
+            _applyLeaveDateRangeEvaluation(changedField);
+        }, 350);
+        return;
+    }
+    _applyLeaveDateRangeEvaluation(changedField);
 };
 
 window.onLeavePlannerSubModeChange = async function (modeSel) {
@@ -3313,10 +3392,16 @@ window.renderLeaveDatePeriodsPreview = function () {
 
     const fromEl = document.getElementById('leaveFromDateInput');
     const toEl = document.getElementById('leaveToDateInput');
-    const fromStr = fromEl?.value || todayDateStr();
+    const today = todayDateStr();
+    const fromStr = fromEl?.value || today;
     const toStr = (toEl?.value && toEl.value >= fromStr) ? toEl.value : fromStr;
-    if (fromEl && !fromEl.value) fromEl.value = fromStr;
-    if (toEl && !toEl.value) toEl.value = toStr;
+    if (fromEl && !fromEl.value && document.activeElement !== fromEl) fromEl.value = fromStr;
+    if (toEl && !toEl.value && document.activeElement !== toEl) toEl.value = toStr;
+
+    if (currentUserRole === 'FACULTY' && (fromStr < today || toStr < today)) {
+        container.innerHTML = `<div class="alert alert-danger py-2 px-3 small mb-0"><i class="fa-solid fa-ban me-2"></i><strong>Past Finished Date Not Allowed:</strong> Faculty can only apply for leave on today (<strong>${escapeHtml(today)}</strong>) or future working dates.</div>`;
+        return;
+    }
 
     const singleHolidayEval = fromStr === toStr ? _evaluateTodayOrDateCalendar(fromStr) : null;
     const dates = _enumerateLeaveDates(fromStr, toStr);
@@ -3453,7 +3538,7 @@ window.renderMyUpcomingLeavesList = function () {
         .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
 
     if (myLeaves.length === 0) {
-        listEl.innerHTML = '<li class="list-group-item bg-dark text-muted small">No saved leave dates yet. Use the date picker above to apply for Today, Earlier, or Long Leave.</li>';
+        listEl.innerHTML = '<li class="list-group-item bg-dark text-muted small">No saved leave dates yet. Use the date picker above to apply for Today or Future / Long Leave.</li>';
         return;
     }
 
@@ -3577,9 +3662,15 @@ window.submitPlannedFacultyLeave = async function (withSubstitutions = true) {
     const fromEl = document.getElementById('leaveFromDateInput');
     const toEl = document.getElementById('leaveToDateInput');
     const reasonEl = document.getElementById('leaveReasonInput');
-    const fromDate = fromEl?.value || todayDateStr();
+    const today = todayDateStr();
+    const fromDate = fromEl?.value || today;
     const toDate = (toEl?.value && toEl.value >= fromDate) ? toEl.value : fromDate;
     const reason = (reasonEl?.value || '').trim() || 'On Leave';
+
+    if (currentUserRole === 'FACULTY' && (fromDate < today || toDate < today)) {
+        alert('Past finished dates cannot be selected for leave. Faculty can only apply for leave on today or future working dates.');
+        return;
+    }
 
     const targetDates = _enumerateLeaveDates(fromDate, toDate);
     if (targetDates.length === 0) {
@@ -4236,8 +4327,19 @@ async function initSubstitutionModal() {
     const today = todayDateStr();
     const fromEl = document.getElementById('leaveFromDateInput');
     const toEl = document.getElementById('leaveToDateInput');
-    if (fromEl && !fromEl.value) fromEl.value = today;
-    if (toEl && !toEl.value) toEl.value = fromEl?.value || today;
+    if (currentUserRole === 'FACULTY') {
+        if (fromEl) {
+            fromEl.min = today;
+            if (!fromEl.value || fromEl.value < today) fromEl.value = today;
+        }
+        if (toEl) {
+            toEl.min = today;
+            if (!toEl.value || toEl.value < today) toEl.value = fromEl?.value || today;
+        }
+    } else {
+        if (fromEl && !fromEl.value) fromEl.value = today;
+        if (toEl && !toEl.value) toEl.value = fromEl?.value || today;
+    }
     window.onLeaveDateRangeChange?.('init');
     window.renderMyUpcomingLeavesList?.();
 
@@ -5639,6 +5741,9 @@ async function initSubstitutionModal() {
                     window.loadTimetableData().then(() => {
                         renderTimetableGrid();
                         renderCourseRefTable();
+                        if (typeof populateRosterFilterOptions === 'function') {
+                            populateRosterFilterOptions(studentsRoster);
+                        }
                         renderStudentsRoster();
                     });
                 } else {
@@ -7740,6 +7845,103 @@ async function initSubstitutionModal() {
             return !/^(team|class\s*advisor|placement\s*team|domain\s*experts|respective|tba|nil|free|none)$/i.test(clean);
         }
 
+        function _canonicalSortedFacultyKey(rawName) {
+            const cleaned = String(rawName || '')
+                .replace(/,.*$/, '')
+                .replace(/\s*\b(?:AP|ASP|Prof|Asst|Assoc|Assistant\s*Professor|Associate\s*Professor|Professor|Soft\s*skill(?:\s*Trainer)?)\b.*$/i, '')
+                .replace(/^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\.?\s*/i, '')
+                .toLowerCase()
+                .trim();
+            if (!cleaned) return '';
+            return cleaned.split(/[^a-z0-9]+/).filter(Boolean).sort().join('|');
+        }
+
+        function _findExistingDbStaffForToken(token, extraList) {
+            const qKey = _canonicalSortedFacultyKey(token);
+            if (!qKey) return null;
+            const pool = [
+                ...(typeof staffDirectory !== 'undefined' && Array.isArray(staffDirectory) ? staffDirectory : []),
+                ...(Array.isArray(extraList) ? extraList : [])
+            ];
+            return pool.find(st => {
+                if (!st) return false;
+                if (typeof isMatchingFaculty === 'function' && isMatchingFaculty(token, st)) return true;
+                const k1 = _canonicalSortedFacultyKey(st.displayName || '');
+                const k2 = _canonicalSortedFacultyKey(st.name || '');
+                return (k1 && k1 === qKey) || (k2 && k2 === qKey);
+            }) || null;
+        }
+
+        function _deduplicateFacultyString(rawFacStr, extraList) {
+            const seenKeys = new Set();
+            const outTokens = [];
+            String(rawFacStr || '').split(/[/&+,\n]+/).map(s => s.trim()).forEach(tok => {
+                if (!tok || /^[-]+$/.test(tok) || /^(tba|free|nil|none)$/i.test(tok)) return;
+                const k = _canonicalSortedFacultyKey(tok);
+                if (!k || seenKeys.has(k)) return;
+                seenKeys.add(k);
+                const dbMatch = _findExistingDbStaffForToken(tok, extraList);
+                outTokens.push((dbMatch && (dbMatch.displayName || dbMatch.name)) || tok);
+            });
+            return outTokens.join(' / ');
+        }
+
+        window._analyzeAndDeduplicateExtractedFaculty = function (ttData, extraTeachersList) {
+            const alreadyInDb = new Map();
+            const newlyExtracted = new Map();
+            if (!ttData || typeof ttData !== 'object') {
+                return { alreadyInDb: [], newlyExtracted: [], notice: '' };
+            }
+            const considerFacStr = (rawFac) => {
+                const deduped = _deduplicateFacultyString(rawFac, extraTeachersList);
+                if (!deduped) return '';
+                deduped.split(/\s*\/\s*/).forEach(tok => {
+                    const clean = String(tok || '').trim();
+                    if (!clean || clean.replace(/[^a-zA-Z]/g, '').length < 3) return;
+                    if (/^(activity\s*hour|placement\s*team|domain\s*experts|class\s*advisor|respective.*|tba|free|nil|none)$/i.test(clean)) return;
+                    const k = _canonicalSortedFacultyKey(clean);
+                    if (!k) return;
+                    const matched = _findExistingDbStaffForToken(clean, extraTeachersList);
+                    if (matched) {
+                        if (!alreadyInDb.has(k)) {
+                            alreadyInDb.set(k, matched.displayName || matched.name || clean);
+                        }
+                    } else if (!newlyExtracted.has(k)) {
+                        newlyExtracted.set(k, clean);
+                    }
+                });
+                return deduped;
+            };
+
+            if (Array.isArray(ttData.__courseCatalog)) {
+                ttData.__courseCatalog.forEach(item => {
+                    if (item && item.faculty) item.faculty = considerFacStr(item.faculty);
+                });
+            }
+            ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].forEach(day => {
+                const slots = ttData[day];
+                if (!Array.isArray(slots)) return;
+                slots.forEach(cell => {
+                    if (cell && cell.faculty) cell.faculty = considerFacStr(cell.faculty);
+                });
+            });
+
+            const existingList = Array.from(alreadyInDb.values());
+            const newList = Array.from(newlyExtracted.values());
+            const parts = [];
+            if (existingList.length > 0) {
+                parts.push(`Already stored in DB (duplicate entry removed/skipped): ${existingList.join(', ')}.`);
+            }
+            if (newList.length > 0) {
+                parts.push(`New faculty detected (will be added to DB on save): ${newList.join(', ')}.`);
+            }
+            return {
+                alreadyInDb: existingList,
+                newlyExtracted: newList,
+                notice: parts.join(' ')
+            };
+        };
+
         window._syncAdminResourcesFromSavedTimetable = function (gridData, courseCatalog, deptCode, semesterVal) {
             const dept = String(deptCode || '').trim().toUpperCase();
             const semNum = parseInt(semesterVal, 10);
@@ -7810,13 +8012,10 @@ async function initSubstitutionModal() {
             const upsertFacultyRec = (facStr, subjLabel) => {
                 if (!facStr || typeof staffDirectory === 'undefined' || !Array.isArray(staffDirectory)) return;
                 let staffAdded = false;
-                String(facStr).split(/[/&+]/).map(s => s.trim()).filter(_isRealFacultyToken).forEach(facName => {
-                    const normTarget = facName.toLowerCase().replace(/^(dr|ms|mr|mrs)\.?\s*/i, '').replace(/[^a-z]/g, '');
-                    if (!normTarget || normTarget.length < 3) return;
-                    const existing = staffDirectory.find(st => {
-                        const sn = String(st.name || '').toLowerCase().replace(/^(dr|ms|mr|mrs)\.?\s*/i, '').replace(/[^a-z]/g, '');
-                        return sn && (sn === normTarget || sn.includes(normTarget) || normTarget.includes(sn));
-                    });
+                String(facStr).split(/[/&+,\n]+/).map(s => s.trim()).filter(_isRealFacultyToken).forEach(facName => {
+                    const normTarget = _canonicalSortedFacultyKey(facName);
+                    if (!normTarget || normTarget.replace(/\|/g, '').length < 3) return;
+                    const existing = _findExistingDbStaffForToken(facName);
                     if (existing) {
                         if (subjLabel && !String(existing.subjectHandling || '').toUpperCase().includes(subjLabel.toUpperCase())) {
                             existing.subjectHandling = existing.subjectHandling ? `${existing.subjectHandling}, ${subjLabel}` : subjLabel;
@@ -7825,6 +8024,7 @@ async function initSubstitutionModal() {
                     } else {
                         staffDirectory.push({
                             name: facName,
+                            displayName: facName,
                             empId: '',
                             dept: dept || 'CSE',
                             designation: 'Faculty',
@@ -10040,6 +10240,9 @@ async function initSubstitutionModal() {
                             saveStudents();
                         }
 
+                        if (typeof populateRosterFilterOptions === 'function') {
+                            populateRosterFilterOptions(studentsRoster);
+                        }
                         renderStudentsRoster();
                         if (typeof window.refreshPublishClassFilesCatalog === 'function') {
                             window.refreshPublishClassFilesCatalog();
@@ -10609,8 +10812,11 @@ async function initSubstitutionModal() {
                 populateStudentFormDataLists();
             });
 
-            document.getElementById('manageRosterModal')?.addEventListener('show.bs.modal', () => {
-                loadRecentStudents();
+            document.getElementById('manageRosterModal')?.addEventListener('show.bs.modal', async () => {
+                await loadRecentStudents();
+                if (typeof populateRosterFilterOptions === 'function') {
+                    await populateRosterFilterOptions(typeof studentsRoster !== 'undefined' ? studentsRoster : []);
+                }
             });
 
             // Populate Department, Course & Section datalists from the API
@@ -10841,7 +11047,10 @@ async function initSubstitutionModal() {
                                 studentsRoster.splice(idx, 1);
                                 saveStudents();
                             }
-                            renderStudentsRoster();
+                            if (typeof populateRosterFilterOptions === 'function') {
+                            populateRosterFilterOptions(studentsRoster);
+                        }
+                        renderStudentsRoster();
                             // Refresh Class Advisor Modal if open
                             if (document.getElementById('studentDetailsOnlyBody')) {
                                 const sec = document.getElementById('classAdvisorClassSelect')?.value;
@@ -11028,7 +11237,154 @@ async function initSubstitutionModal() {
                 }
             });
 
+            function _extractStudentRosterMeta(s) {
+                const secFull = String((s.section && (s.section.sectionName || s.section.name)) || (typeof s.section === 'string' ? s.section : '') || s.sec || '').trim().replace(/\s+/g, ' ');
+                const parsed = typeof _parseSectionToClassSelectors === 'function'
+                    ? _parseSectionToClassSelectors(secFull)
+                    : { year: '', dept: '', sec: '' };
+                const dept = String((s.department && (s.department.code || s.department.name)) || (typeof s.department === 'string' ? s.department : '') || s.dept || parsed.dept || '').trim().toUpperCase();
+                const cls = String((s.course && (s.course.code || s.course.name)) || (typeof s.course === 'string' ? s.course : '') || s.courseCode || s.class || (dept ? `BTECH-${dept}` : '')).trim().toUpperCase();
+                const year = String(typeof _romanYearFromVal === 'function'
+                    ? _romanYearFromVal(s.year || (s.section && s.section.year), s.semester || s.sem || (s.section && s.section.semester), parsed.year || '')
+                    : (parsed.year || '')).trim().toUpperCase();
+                return { dept, cls, year, secFull, secLetter: String(parsed.sec || '').trim().toUpperCase() };
+            }
+
+            function _getActiveRosterFilters() {
+                return {
+                    dept: String(document.getElementById('rosterFilterDept')?.value || '').trim().toUpperCase(),
+                    cls: String(document.getElementById('rosterFilterClass')?.value || '').trim().toUpperCase(),
+                    year: String(document.getElementById('rosterFilterYear')?.value || '').trim().toUpperCase(),
+                    section: String(document.getElementById('rosterFilterSection')?.value || '').trim().replace(/\s+/g, ' ')
+                };
+            }
+
+            function _getFilteredEnrolledRosterStudents(sourceList) {
+                const list = Array.isArray(sourceList) ? sourceList : [];
+                const f = _getActiveRosterFilters();
+                const hasFilter = Boolean(f.dept || f.cls || f.year || f.section);
+                if (!hasFilter) {
+                    return { students: list, hasFilter: false, fileSuffix: 'students_list', label: '' };
+                }
+                const filtered = list.filter(s => {
+                    const meta = _extractStudentRosterMeta(s);
+                    if (f.dept && meta.dept !== f.dept) return false;
+                    if (f.cls && meta.cls !== f.cls) return false;
+                    if (f.year && meta.year !== f.year) return false;
+                    if (f.section && meta.secFull.toUpperCase() !== f.section.toUpperCase()) return false;
+                    return true;
+                });
+                const tagParts = [f.year, f.dept, f.cls && !f.section ? f.cls : '', f.section].filter(Boolean);
+                const rawTag = (tagParts[tagParts.length - 1] === f.section && f.section) ? f.section : tagParts.join('_');
+                const safeTag = rawTag.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'filtered';
+                return {
+                    students: filtered,
+                    hasFilter: true,
+                    fileSuffix: `students_${safeTag}`,
+                    label: [f.dept, f.cls, f.year ? `Year ${f.year}` : '', f.section].filter(Boolean).join(' • ')
+                };
+            }
+
+            async function populateRosterFilterOptions(sourceList) {
+                const deptEl = document.getElementById('rosterFilterDept');
+                const clsEl = document.getElementById('rosterFilterClass');
+                const yearEl = document.getElementById('rosterFilterYear');
+                const secEl = document.getElementById('rosterFilterSection');
+                if (!deptEl && !clsEl && !yearEl && !secEl) return;
+
+                const cur = _getActiveRosterFilters();
+                const depts = new Set();
+                const classes = new Set();
+                const sections = new Set();
+                const sectionMetaList = [];
+
+                const stuList = Array.isArray(sourceList) && sourceList.length
+                    ? sourceList
+                    : (typeof studentsRoster !== 'undefined' && Array.isArray(studentsRoster) ? studentsRoster : []);
+                stuList.forEach(s => {
+                    const m = _extractStudentRosterMeta(s);
+                    if (m.dept) depts.add(m.dept);
+                    if (m.cls) classes.add(m.cls);
+                    if (m.secFull) {
+                        sections.add(m.secFull);
+                        sectionMetaList.push(m);
+                    }
+                });
+
+                try {
+                    if (typeof apiFetch === 'function' && localStorage.getItem('jwt_token')) {
+                        const [dRes, sRes] = await Promise.all([
+                            apiFetch('/api/departments').catch(() => null),
+                            apiFetch('/api/sections').catch(() => null)
+                        ]);
+                        if (dRes && dRes.ok) {
+                            const dArr = await dRes.json().catch(() => []);
+                            (Array.isArray(dArr) ? dArr : []).forEach(d => {
+                                const code = String(d.code || d.name || '').trim().toUpperCase();
+                                if (code) depts.add(code);
+                            });
+                        }
+                        if (sRes && sRes.ok) {
+                            const sArr = await sRes.json().catch(() => []);
+                            (Array.isArray(sArr) ? sArr : []).forEach(sec => {
+                                const secName = String(sec.sectionName || '').trim().replace(/\s+/g, ' ');
+                                const parsed = typeof _parseSectionToClassSelectors === 'function'
+                                    ? _parseSectionToClassSelectors(secName)
+                                    : { year: '', dept: '', sec: '' };
+                                const dCode = String((sec.course && sec.course.department && (sec.course.department.code || sec.course.department.name)) || parsed.dept || '').trim().toUpperCase();
+                                const cCode = String((sec.course && (sec.course.code || sec.course.name)) || (dCode ? `BTECH-${dCode}` : '')).trim().toUpperCase();
+                                const yrCode = String(typeof _romanYearFromVal === 'function'
+                                    ? _romanYearFromVal(sec.year, sec.semester, parsed.year)
+                                    : (parsed.year || '')).trim().toUpperCase();
+                                if (dCode) depts.add(dCode);
+                                if (cCode) classes.add(cCode);
+                                if (secName) {
+                                    sections.add(secName);
+                                    sectionMetaList.push({ dept: dCode, cls: cCode, year: yrCode, secFull: secName });
+                                }
+                            });
+                        }
+                    }
+                } catch (_) { }
+
+                const fillSelect = (el, defaultLabel, values, currentVal) => {
+                    if (!el) return;
+                    const sorted = Array.from(values).filter(Boolean).sort((a, b) => a.localeCompare(b));
+                    el.innerHTML = `<option value="">${defaultLabel}</option>` +
+                        sorted.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join('');
+                    const hit = sorted.find(v => v.toUpperCase() === String(currentVal || '').toUpperCase());
+                    el.value = hit || '';
+                };
+
+                fillSelect(deptEl, 'All Departments', depts, cur.dept);
+
+                const matchingClasses = new Set();
+                sectionMetaList.forEach(m => {
+                    if ((!cur.dept || m.dept === cur.dept) && m.cls) matchingClasses.add(m.cls);
+                });
+                fillSelect(clsEl, 'All Classes', matchingClasses.size ? matchingClasses : classes, cur.cls);
+
+                const matchingSections = new Set();
+                sectionMetaList.forEach(m => {
+                    if (cur.dept && m.dept !== cur.dept) return;
+                    if (cur.cls && m.cls !== cur.cls) return;
+                    if (cur.year && m.year !== cur.year) return;
+                    if (m.secFull) matchingSections.add(m.secFull);
+                });
+                fillSelect(secEl, 'All Sections', matchingSections.size ? matchingSections : sections, cur.section);
+            }
+
             window.onRosterFilterChange = function () {
+                populateRosterFilterOptions(typeof studentsRoster !== 'undefined' ? studentsRoster : []);
+                renderEnrolledStudentsRoster();
+            };
+
+            window.resetRosterFilters = function () {
+                ['rosterFilterDept', 'rosterFilterClass', 'rosterFilterYear', 'rosterFilterSection'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = '';
+                });
+                populateRosterFilterOptions(typeof studentsRoster !== 'undefined' ? studentsRoster : []);
                 renderEnrolledStudentsRoster();
             };
 
@@ -11036,39 +11392,18 @@ async function initSubstitutionModal() {
                 const tbody = document.getElementById('enrolledStudentsRosterBody');
                 if (!tbody) return;
 
-                const filterDept = document.getElementById('rosterFilterDept')?.value || '';
-                const filterYear = document.getElementById('rosterFilterYear')?.value || '';
-                const filterSection = document.getElementById('rosterFilterSection')?.value || '';
-
-                let visibleStudents = typeof studentsRoster !== 'undefined' ? studentsRoster : [];
-
-                if (filterDept) {
-                    visibleStudents = visibleStudents.filter(s => {
-                        const dept = s.department ? (s.department.code || s.department.name) : (s.dept || '');
-                        return dept.toLowerCase() === filterDept.toLowerCase();
-                    });
-                }
-
-                if (filterYear) {
-                    visibleStudents = visibleStudents.filter(s => {
-                        const sem = String(s.semester || s.sem || '');
-                        if (filterYear === 'I') return sem === '1' || sem === '2';
-                        if (filterYear === 'II') return sem === '3' || sem === '4';
-                        if (filterYear === 'III') return sem === '5' || sem === '6';
-                        if (filterYear === 'IV') return sem === '7' || sem === '8';
-                        return true;
-                    });
-                }
-
-                if (filterSection) {
-                    visibleStudents = visibleStudents.filter(s => {
-                        const sn = (s.section && (s.section.sectionName || s.section.name)) || s.sec || '';
-                        return sn.toLowerCase() === filterSection.toLowerCase();
-                    });
-                }
+                const allStudents = typeof studentsRoster !== 'undefined' && Array.isArray(studentsRoster) ? studentsRoster : [];
+                const { students: visibleStudents, hasFilter, label } = _getFilteredEnrolledRosterStudents(allStudents);
 
                 const countEl = document.getElementById('rosterCount');
                 if (countEl) countEl.innerText = visibleStudents.length;
+
+                const dlBtn = document.querySelector('#manageRosterModal button[onclick*="downloadStudentExcel"]');
+                if (dlBtn) {
+                    dlBtn.title = hasFilter
+                        ? `Download Excel for ${label} (${visibleStudents.length} students)`
+                        : `Download Excel for all enrolled students (${allStudents.length})`;
+                }
 
                 tbody.innerHTML = '';
 
@@ -11712,6 +12047,23 @@ async function initSubstitutionModal() {
                         ttBuilderModalEl.dataset.initialized = 'true';
                         ttBuilderModalEl.addEventListener('show.bs.modal', () => {
                             if (window.refreshTtSuggestionCatalog) window.refreshTtSuggestionCatalog(true);
+                            if (typeof syncStaffDirectoryFromBackend === 'function') {
+                                syncStaffDirectoryFromBackend().then(() => {
+                                    const sec = window.currentTimetableSection;
+                                    const advEl = document.getElementById('ttBuildAdvisor');
+                                    const tutEl = document.getElementById('ttBuildTutors');
+                                    if (sec && advEl && !advEl.dataset.userEdited && typeof window._resolveDbMentorsForSection === 'function') {
+                                        const dbM = window._resolveDbMentorsForSection(sec);
+                                        if (dbM.advisor) advEl.value = dbM.advisor.displayName || dbM.advisor.name || '';
+                                        if (tutEl && !tutEl.dataset.userEdited && dbM.tutors.length > 0) {
+                                            tutEl.value = dbM.tutors.map(t => t.displayName || t.name).filter(Boolean).join(', ');
+                                        }
+                                    }
+                                    if (document.getElementById('smartTtSuggestionPopover')?.style.display === 'block') {
+                                        window._renderSmartTtPopover?.();
+                                    }
+                                }).catch(() => {});
+                            }
                         });
                     }
 
@@ -12144,6 +12496,91 @@ async function initSubstitutionModal() {
                 saveBuilderTtColumns();
             };
 
+            function _getMentorTeacherPool() {
+                const live = Array.isArray(window.classAdvisorFacultyData) && window.classAdvisorFacultyData.length > 0
+                    ? window.classAdvisorFacultyData
+                    : (Array.isArray(staffDirectory) ? staffDirectory : []);
+                const seen = new Set();
+                return live.filter(f => {
+                    if (!f) return false;
+                    const key = f.id != null ? `ID:${f.id}` : `NM:${canonicalFacultyKey(f.displayName || f.name || '')}`;
+                    if (!key || seen.has(key)) return false;
+                    seen.add(key);
+                    const disp = String(f.displayName || f.name || '').trim();
+                    return disp && !/^\[/.test(disp) && !/^activity\s*hour$/i.test(disp);
+                });
+            }
+
+            window._resolveDbMentorsForSection = function (sectionName) {
+                const secNorm = normalizeSectionCompare(sectionName);
+                if (!secNorm) return { advisor: null, tutors: [] };
+                const pool = _getMentorTeacherPool();
+                const advisor = pool.find(f => normalizeSectionCompare(f.classAdvisorFor || '') === secNorm) || null;
+                const tutors = pool.filter(f => normalizeSectionCompare(f.tutorFor || '') === secNorm).slice(0, 2);
+                return { advisor, tutors };
+            };
+
+            function _resolveTeacherFromMentorToken(rawToken) {
+                const cleaned = String(rawToken || '')
+                    .replace(/,\s*(AP|Associate Professor|Assistant Professor|Professor|HOD|Lecturer)\s*\/\s*[A-Za-z0-9 &.-]+$/i, '')
+                    .trim();
+                if (!cleaned) return null;
+                const pool = _getMentorTeacherPool();
+                const lower = cleaned.toLowerCase();
+                return pool.find(f =>
+                    String(f.id || '') === cleaned ||
+                    String(f.employeeId || '').toLowerCase() === lower ||
+                    String(f.userUsername || f.user?.username || '').toLowerCase() === lower ||
+                    String(f.displayName || '').toLowerCase() === lower ||
+                    String(f.name || '').toLowerCase() === lower
+                ) || pool.find(f => isMatchingFaculty(cleaned, f)) || null;
+            }
+
+            function _parseMentorTokenList(rawText) {
+                const parts = String(rawText || '').split(',').map(s => s.trim()).filter(Boolean);
+                const resolved = [];
+                const unresolved = [];
+                const seenIds = new Set();
+                for (let i = 0; i < parts.length; i++) {
+                    const part = parts[i];
+                    if (/^(AP|Associate Professor|Assistant Professor|Professor|HOD|Lecturer)\s*\//i.test(part)) continue;
+                    const rec = _resolveTeacherFromMentorToken(part);
+                    if (rec) {
+                        const key = rec.id != null ? String(rec.id) : String(rec.displayName || rec.name).toLowerCase();
+                        if (!seenIds.has(key)) {
+                            seenIds.add(key);
+                            resolved.push(rec);
+                        }
+                    } else {
+                        unresolved.push(part);
+                    }
+                }
+                return { resolved, unresolved };
+            }
+
+            window._getAvailableMentorCandidates = function (roleKind, sectionName, excludeIds = []) {
+                const secNorm = normalizeSectionCompare(sectionName);
+                const excl = new Set((excludeIds || []).filter(Boolean).map(String));
+                return _getMentorTeacherPool().filter(f => {
+                    const idStr = f.id != null ? String(f.id) : '';
+                    if (idStr && excl.has(idStr)) return false;
+                    const advForNorm = normalizeSectionCompare(f.classAdvisorFor || '');
+                    const tutForNorm = normalizeSectionCompare(f.tutorFor || '');
+                    // If already Class Advisor for ANY other class -> cannot show for other class Advisor or Tutor
+                    if (advForNorm && (!secNorm || advForNorm !== secNorm)) return false;
+                    // If already Tutor for ANY other class -> cannot show for other class Advisor or Tutor
+                    if (tutForNorm && (!secNorm || tutForNorm !== secNorm)) return false;
+                    // Same class role exclusivity: Advisor cannot also be Tutor and vice-versa
+                    if (roleKind === 'ADVISOR' && tutForNorm && tutForNorm === secNorm) return false;
+                    if (roleKind === 'TUTOR' && advForNorm && advForNorm === secNorm) return false;
+                    return true;
+                }).sort((a, b) => {
+                    const aLabel = _getFacultyDisplayName(a) !== '-' ? _getFacultyDisplayName(a) : (a.name || '');
+                    const bLabel = _getFacultyDisplayName(b) !== '-' ? _getFacultyDisplayName(b) : (b.name || '');
+                    return String(aLabel).localeCompare(String(bLabel));
+                });
+            };
+
             window.renderTimetableBuilderGrid = function (section, options = {}) {
                 const thead = document.getElementById('ttBuilderHead');
                 const tbody = document.getElementById('ttBuilderGrid');
@@ -12174,8 +12611,46 @@ async function initSubstitutionModal() {
                     }
                 }
 
-                document.getElementById('ttBuildAdvisor').value = (savedData && savedData.advisor) ? savedData.advisor : '';
-                document.getElementById('ttBuildTutors').value = (savedData && savedData.tutors) ? savedData.tutors : '';
+                // Carry over existing Class Advisor & Tutors from DB when moving across semesters or assigning a new TT
+                const dbMentors = window._resolveDbMentorsForSection(section);
+                const dbAdvLabel = dbMentors.advisor ? (dbMentors.advisor.displayName || dbMentors.advisor.name || '') : '';
+                const dbTutLabel = dbMentors.tutors.map(t => t.displayName || t.name).filter(Boolean).join(', ');
+
+                let resolvedAdvVal = dbAdvLabel;
+                if (!resolvedAdvVal && savedData && savedData.advisor) {
+                    const rec = _resolveTeacherFromMentorToken(savedData.advisor);
+                    const secNorm = normalizeSectionCompare(section);
+                    if (!rec || ((!rec.classAdvisorFor || normalizeSectionCompare(rec.classAdvisorFor) === secNorm) && !rec.tutorFor)) {
+                        resolvedAdvVal = savedData.advisor;
+                    }
+                }
+                let resolvedTutVal = dbTutLabel;
+                if (!resolvedTutVal && savedData && savedData.tutors) {
+                    const parsedT = _parseMentorTokenList(savedData.tutors);
+                    const secNorm = normalizeSectionCompare(section);
+                    const validT = parsedT.resolved.filter(rec =>
+                        (!rec.classAdvisorFor) && (!rec.tutorFor || normalizeSectionCompare(rec.tutorFor) === secNorm)
+                    );
+                    resolvedTutVal = validT.length > 0
+                        ? validT.map(t => t.displayName || t.name).filter(Boolean).join(', ')
+                        : (parsedT.resolved.length === 0 ? savedData.tutors : '');
+                }
+
+                const advEl = document.getElementById('ttBuildAdvisor');
+                const tutEl = document.getElementById('ttBuildTutors');
+                if (advEl) {
+                    delete advEl.dataset.userEdited;
+                    advEl.value = resolvedAdvVal || '';
+                }
+                if (tutEl) {
+                    delete tutEl.dataset.userEdited;
+                    tutEl.value = resolvedTutVal || '';
+                }
+                window._ttBuilderInitialMentors = {
+                    section: String(section || ''),
+                    advisorId: dbMentors.advisor?.id != null ? String(dbMentors.advisor.id) : '',
+                    tutorIds: dbMentors.tutors.map(t => t.id != null ? String(t.id) : '').filter(Boolean)
+                };
 
                 if (Array.isArray(options?.columnsOverride) && options.columnsOverride.length > 0) {
                     builderTtColumns = JSON.parse(JSON.stringify(options.columnsOverride));
@@ -12276,7 +12751,123 @@ async function initSubstitutionModal() {
                     }
                 }
 
+                // Validate & sync Class Advisor / Class Tutors from Timetable Builder cleanly
+                let mentorUpdatePayload = null;
+                let parsedAdv = null;
+                let parsedTuts = [];
+                const advInputVal = String(data.advisor || '').trim();
+                const tutInputVal = String(data.tutors || '').trim();
+                const secNormSave = normalizeSectionCompare(section);
+                const effSaveRole = (typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole || '').toUpperCase();
+
+                if (advInputVal || tutInputVal) {
+                    parsedAdv = advInputVal ? _resolveTeacherFromMentorToken(advInputVal) : null;
+                    if (advInputVal && !parsedAdv) {
+                        const msg = `Class Advisor "${advInputVal}" was not found in Faculty directory. Pick a faculty from the suggestions.`;
+                        if (builderAlertEl) {
+                            builderAlertEl.className = 'alert alert-danger py-2 px-3 small mt-2 mb-0';
+                            builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Invalid Class Advisor:</strong> ${escapeHtml(msg)}`;
+                        }
+                        showToast('Invalid Class Advisor', msg, 'danger');
+                        return;
+                    }
+                    const parsedTutRes = _parseMentorTokenList(tutInputVal);
+                    if (parsedTutRes.unresolved.length > 0) {
+                        const msg = `Class Tutor "${parsedTutRes.unresolved[0]}" was not found in Faculty directory. Pick faculty from the suggestions.`;
+                        if (builderAlertEl) {
+                            builderAlertEl.className = 'alert alert-danger py-2 px-3 small mt-2 mb-0';
+                            builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Invalid Class Tutor:</strong> ${escapeHtml(msg)}`;
+                        }
+                        showToast('Invalid Class Tutor', msg, 'danger');
+                        return;
+                    }
+                    parsedTuts = parsedTutRes.resolved;
+                    if (parsedTuts.length > 2) {
+                        const msg = 'A class can have at most 2 Class Tutors.';
+                        if (builderAlertEl) {
+                            builderAlertEl.className = 'alert alert-danger py-2 px-3 small mt-2 mb-0';
+                            builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i>${msg}`;
+                        }
+                        showToast('Too Many Tutors', msg, 'danger');
+                        return;
+                    }
+                    if (parsedAdv && parsedTuts.some(t => String(t.id) === String(parsedAdv.id))) {
+                        const msg = 'The same faculty member cannot be both Class Advisor and Class Tutor.';
+                        if (builderAlertEl) {
+                            builderAlertEl.className = 'alert alert-danger py-2 px-3 small mt-2 mb-0';
+                            builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i>${msg}`;
+                        }
+                        showToast('Mentor Conflict', msg, 'danger');
+                        return;
+                    }
+                    if (parsedAdv) {
+                        const existingAdvFor = normalizeSectionCompare(parsedAdv.classAdvisorFor || '');
+                        const existingTutFor = normalizeSectionCompare(parsedAdv.tutorFor || '');
+                        if ((existingAdvFor && existingAdvFor !== secNormSave) || existingTutFor) {
+                            const msg = `${_getFacultyDisplayName(parsedAdv)} is already assigned to ${parsedAdv.classAdvisorFor || parsedAdv.tutorFor} and cannot be Class Advisor for ${section}.`;
+                            if (builderAlertEl) {
+                                builderAlertEl.className = 'alert alert-danger py-2 px-3 small mt-2 mb-0';
+                                builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i>${escapeHtml(msg)}`;
+                            }
+                            showToast('Advisor Already Assigned', msg, 'danger');
+                            return;
+                        }
+                    }
+                    for (const t of parsedTuts) {
+                        const tAdvFor = normalizeSectionCompare(t.classAdvisorFor || '');
+                        const tTutFor = normalizeSectionCompare(t.tutorFor || '');
+                        if (tAdvFor || (tTutFor && tTutFor !== secNormSave)) {
+                            const msg = `${_getFacultyDisplayName(t)} is already assigned to ${t.classAdvisorFor || t.tutorFor} and cannot be Tutor for ${section}.`;
+                            if (builderAlertEl) {
+                                builderAlertEl.className = 'alert alert-danger py-2 px-3 small mt-2 mb-0';
+                                builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i>${escapeHtml(msg)}`;
+                            }
+                            showToast('Tutor Already Assigned', msg, 'danger');
+                            return;
+                        }
+                    }
+
+                    const baselineMentors = window._ttBuilderInitialMentors || { section: '', advisorId: '', tutorIds: [] };
+                    const newAdvId = parsedAdv?.id != null ? String(parsedAdv.id) : '';
+                    const newTutIds = parsedTuts.map(t => t.id != null ? String(t.id) : '').filter(Boolean);
+                    const sameSectionBaseline = normalizeSectionCompare(baselineMentors.section) === secNormSave;
+                    const mentorsChanged = !sameSectionBaseline
+                        || newAdvId !== (baselineMentors.advisorId || '')
+                        || JSON.stringify([...newTutIds].sort()) !== JSON.stringify([...(baselineMentors.tutorIds || [])].sort());
+                    if (effSaveRole === 'ADMIN' && mentorsChanged && parsedAdv && parsedAdv.id != null) {
+                        mentorUpdatePayload = {
+                            sectionName: section,
+                            advisorId: parsedAdv.id,
+                            tutor1Id: parsedTuts[0]?.id || null,
+                            tutor2Id: parsedTuts[1]?.id || null
+                        };
+                    }
+                }
+
                 try {
+                    if (mentorUpdatePayload) {
+                        const mentorRes = await apiFetch('/api/teachers/class-mentors', {
+                            method: 'PUT',
+                            body: JSON.stringify(mentorUpdatePayload)
+                        });
+                        if (!mentorRes || !mentorRes.ok) {
+                            const errJson = mentorRes ? await mentorRes.json().catch(() => ({})) : {};
+                            const mErr = errJson.error || 'Could not assign Class Advisor / Tutors.';
+                            if (builderAlertEl) {
+                                builderAlertEl.className = 'alert alert-danger py-2 px-3 small mt-2 mb-0';
+                                builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i>${escapeHtml(mErr)}`;
+                            }
+                            showToast('Advisor / Tutor Conflict', mErr, 'danger');
+                            return;
+                        }
+                        if (typeof syncStaffDirectoryFromBackend === 'function') {
+                            await syncStaffDirectoryFromBackend().catch(() => {});
+                        }
+                        if (typeof window.renderManageClassAdvisors === 'function' && document.getElementById('manageClassAdvisorsModal')?.classList.contains('show')) {
+                            window.renderManageClassAdvisors();
+                        }
+                    }
+
                     const semInt = parseInt(data.metadata.semester, 10) || 3;
                     const catalogPayload = Array.isArray(window._pendingOcrCourseCatalog) ? window._pendingOcrCourseCatalog : [];
                     const res = await apiFetch('/api/timetable/save-manual', {
@@ -12317,6 +12908,13 @@ async function initSubstitutionModal() {
                         if (typeof populateEditVenueSelect === 'function') populateEditVenueSelect();
                         if (typeof window.renderAdminResourcesUI === 'function') window.renderAdminResourcesUI();
                         showToast('Success', resData.message || `Timetable for ${section} saved to database!`);
+                        if (resData.facultySyncNotice) {
+                            showToast(
+                                (resData.alreadyInDbFaculty && resData.alreadyInDbFaculty.length) ? 'Faculty Sync Notice (Duplicates Skipped)' : 'New Faculty Added to DB',
+                                resData.facultySyncNotice,
+                                'info'
+                            );
+                        }
                     } else if (res && res.status === 409) {
                         const errData = await res.json().catch(() => ({}));
                         const errMsg = errData.error || 'Selected faculty is already assigned to another class for this period.';
@@ -12447,6 +13045,9 @@ async function initSubstitutionModal() {
                         }
                     }
 
+                    const facDedupSummary = typeof window._analyzeAndDeduplicateExtractedFaculty === 'function'
+                        ? window._analyzeAndDeduplicateExtractedFaculty(ttData)
+                        : { alreadyInDb: [], newlyExtracted: [], notice: '' };
                     pendingClassTimetableOcr = ttData;
                     window._pendingOcrCourseCatalog = Array.isArray(ttData?.__courseCatalog) ? ttData.__courseCatalog : [];
                     const batch = document.getElementById('avtBatchInput')?.value.trim();
@@ -12454,9 +13055,10 @@ async function initSubstitutionModal() {
                     const section = document.getElementById('avtSectionSelect')?.value;
                     const year = document.getElementById('avtYearSelect')?.value;
                     const semester = document.getElementById('avtSemesterSelect')?.value;
+                    const dedupMsgSuffix = facDedupSummary.notice ? ` ${facDedupSummary.notice}` : '';
                     if (!batch || !dept || !section || !year || !semester) {
-                        setStatus('Timetable extracted. Select the target class above, then click View / Edit Timetable to review the periods.', 'success');
-                        showToast('Timetable Extracted', 'Select the target class and open the editor to review the OCR results.', 'success');
+                        setStatus(`Timetable extracted. Select the target class above, then click View / Edit Timetable to review the periods.${dedupMsgSuffix}`, 'success');
+                        showToast('Timetable Extracted', `Select the target class and open the editor to review the OCR results.${dedupMsgSuffix}`, 'success');
                         return;
                     }
 
@@ -12472,7 +13074,7 @@ async function initSubstitutionModal() {
                     const selectionModal = bootstrap.Modal.getInstance(document.getElementById('adminViewEditTimetableModal'));
                     if (selectionModal) selectionModal.hide();
                     new bootstrap.Modal(document.getElementById('timetableBuilderModal')).show();
-                    showToast('Timetable Extracted', `Review the OCR results for ${section} and save the timetable when ready.`, 'success');
+                    showToast('Timetable Extracted', `Review the OCR results for ${section} and save the timetable when ready.${dedupMsgSuffix}`, 'success');
                 } catch (error) {
                     console.error('Class timetable OCR upload failed:', error);
                     const message = error?.message || _INVALID_TT_FILE_MSG;
@@ -13789,26 +14391,17 @@ async function initSubstitutionModal() {
                     const dept = f.department ? (f.department.code || f.department.name || '-') : (f.dept || '-');
                     const advFor = String(f.classAdvisorFor || '').trim();
                     const tutFor = String(f.tutorFor || '').trim();
+                    const sameSecAdv = advFor && selectedClass && advFor.toLowerCase() === selectedClass.toLowerCase();
+                    const sameSecTut = tutFor && selectedClass && tutFor.toLowerCase() === selectedClass.toLowerCase();
 
-                    let disabled = false;
-                    let note = dept;
-                    if (excludeIds.includes(idStr)) {
-                        disabled = true;
-                        note = `${dept} - Already selected in another role`;
-                    } else if (roleKind === 'ADVISOR' && tutFor) {
-                        disabled = true;
-                        note = `${dept} - Tutor (${tutFor})`;
-                    } else if (roleKind === 'TUTOR' && advFor) {
-                        disabled = true;
-                        note = `${dept} - Class Advisor (${advFor})`;
-                    } else if (roleKind === 'TUTOR' && tutFor && selectedClass && tutFor.toLowerCase() !== selectedClass.toLowerCase()) {
-                        disabled = true;
-                        note = `${dept} - Tutor (${tutFor})`;
-                    } else if (roleKind === 'ADVISOR' && advFor && (!selectedClass || advFor.toLowerCase() !== selectedClass.toLowerCase())) {
-                        note = `${dept} - Advisor (${advFor})`;
-                    }
-                    return `<option value="${escapeHtml(idStr)}"${disabled ? ' disabled' : ''}>${escapeHtml(disp)} (${escapeHtml(note)})</option>`;
-                }).join('');
+                    // Do not show faculty already assigned to another class or selected in an opposing role
+                    if (excludeIds.includes(idStr)) return '';
+                    if (advFor && (!selectedClass || !sameSecAdv || roleKind === 'TUTOR')) return '';
+                    if (tutFor && (!selectedClass || !sameSecTut || roleKind === 'ADVISOR')) return '';
+
+                    const note = sameSecAdv ? `${dept} - Current Advisor` : (sameSecTut ? `${dept} - Current Tutor` : dept);
+                    return `<option value="${escapeHtml(idStr)}">${escapeHtml(disp)} (${escapeHtml(note)})</option>`;
+                }).filter(Boolean).join('');
 
                 const advExcludes = [curT1Id, curT2Id].filter(Boolean);
                 selFac.innerHTML = '<option value="">-- Choose Class Advisor --</option>' + buildOptions('ADVISOR', advExcludes);
@@ -14483,6 +15076,13 @@ async function initSubstitutionModal() {
                         students = window.studentsRoster;
                     }
 
+                    const filterResult = _getFilteredEnrolledRosterStudents(students);
+                    const exportStudents = filterResult.students;
+                    if (filterResult.hasFilter && exportStudents.length === 0) {
+                        showToast('No Matching Students', `No enrolled students found for ${filterResult.label || 'the selected class filters'}.`, 'warning');
+                        return;
+                    }
+
                     const formatMeta = typeof window.formatStudentRecordForDisplay === 'function'
                         ? window.formatStudentRecordForDisplay
                         : (s) => ({
@@ -14500,7 +15100,7 @@ async function initSubstitutionModal() {
                         'Class', 'Section', 'Semester'
                     ];
 
-                    const rows = students.map(s => {
+                    const rows = exportStudents.map(s => {
                         const meta = formatMeta(s);
                         const fullName = _getStudentDisplayName(s);
                         const fullSec = s.section && s.section.sectionName ? s.section.sectionName : (s.sec || meta.secDisplay || '');
@@ -14523,7 +15123,8 @@ async function initSubstitutionModal() {
                         };
                     });
 
-                    window._exportRowsToExcel(headers, rows, 'Students', 'students_list', 'student record(s)');
+                    const scopeNote = filterResult.hasFilter ? `filtered student record(s) (${filterResult.label})` : 'student record(s)';
+                    window._exportRowsToExcel(headers, rows, 'Students', filterResult.fileSuffix, scopeNote);
                 } catch (err) {
                     console.error('Error exporting students Excel:', err);
                     alert('Failed to download student Excel file: ' + (err.message || err));
@@ -16141,7 +16742,7 @@ async function initSubstitutionModal() {
                             facLines.push(f);
                         }
                     });
-                    const faculty = facLines.slice(0, /\bLAB\b/i.test(shortName) ? 2 : 1).join(' / ');
+                    const faculty = facLines.slice(0, 6).join(' / ');
                     if (!venue && !faculty) return;
                     const rawTitle = String(titleRowsText[rowIdx] || '').replace(/^[^A-Za-z0-9]+/, '').trim();
                     const codeMatch = rawTitle.match(/^([A-Z]\d{2}[A-Z0-9]{2,3}[0-9OlI]{2,3}|\d{2}[A-Z0-9]{2,4}[0-9OlI]{2,3})\b\s*(.*)$/i);
@@ -16149,6 +16750,7 @@ async function initSubstitutionModal() {
                         ? codeMatch[1].toUpperCase().replace(/([0-9OlI]{2,3})$/, m => m.replace(/O/g, '0').replace(/[IL]/g, '1'))
                         : shortName;
                     const courseTitle = codeMatch ? (codeMatch[2].trim() || rawTitle) : (rawTitle || shortName);
+                    const isMergedTheoryLab = !/\bLAB\b/i.test(shortName) && /\blaboratory\b/i.test(rawTitle) && facLines.length > 1;
                     out.push({
                         shortName,
                         subjectCode,
@@ -16157,6 +16759,8 @@ async function initSubstitutionModal() {
                         exactKey: shortName.toUpperCase().replace(/[^A-Z0-9]/g, ''),
                         normKey: _normalizeOcrCodeKey(shortName),
                         faculty,
+                        theoryFaculty: isMergedTheoryLab ? facLines[0] : faculty,
+                        isMergedTheoryLab,
                         venue
                     });
                 });
@@ -16518,7 +17122,10 @@ async function initSubstitutionModal() {
                     const refHit = _matchCourseRefEntry(subName, refMap);
                     if (refHit) {
                         subName = refHit.shortName;
-                        if (!faculty && refHit.faculty) faculty = refHit.faculty;
+                        if (!faculty && refHit.faculty) {
+                            const wantsLabFac = /\bLAB\b/i.test(raw) || !refHit.isMergedTheoryLab;
+                            faculty = wantsLabFac ? refHit.faculty : (refHit.theoryFaculty || refHit.faculty);
+                        }
                         if (!venue && refHit.venue) venue = refHit.venue;
                     }
                     if (cell.isAct) {
@@ -16919,6 +17526,9 @@ async function initSubstitutionModal() {
                             ttData.__courseCatalog = payload.courseCatalog;
                         }
                     }
+                    const uatFacDedup = typeof window._analyzeAndDeduplicateExtractedFaculty === 'function'
+                        ? window._analyzeAndDeduplicateExtractedFaculty(ttData, window._uatTeachersCache)
+                        : { alreadyInDb: [], newlyExtracted: [], notice: '' };
                     window._uatPendingColumns = Array.isArray(ttData?.__columns) && ttData.__columns.length ? ttData.__columns : null;
                     window._uatPendingHeaders = ttData?.__headers || {};
                     window._uatPendingCourseCatalog = Array.isArray(ttData?.__courseCatalog) ? ttData.__courseCatalog : [];
@@ -16966,7 +17576,11 @@ async function initSubstitutionModal() {
 
                     if (statusEl) {
                         statusEl.className = 'small mt-2 text-success fw-semibold';
-                        statusEl.innerHTML = `<i class="fa-solid fa-circle-check me-1"></i>${modeNote || 'File extracted successfully! Select Class, Year, Section, and Class Advisor below.'}`;
+                        const noticeHtml = uatFacDedup.notice ? `<div class="mt-1 text-info">${escapeHtml(uatFacDedup.notice)}</div>` : '';
+                        statusEl.innerHTML = `<i class="fa-solid fa-circle-check me-1"></i>${modeNote || 'File extracted successfully! Select Class, Year, Section, and Class Advisor below.'}${noticeHtml}`;
+                    }
+                    if (uatFacDedup.notice) {
+                        showToast('Faculty Extraction Check', uatFacDedup.notice, 'info');
                     }
                 } catch (err) {
                     console.error('Upload & Extract error:', err);
@@ -17094,6 +17708,13 @@ async function initSubstitutionModal() {
                         alertEl.innerText = data.message || `Timetable assigned to ${fullSectionName}!`;
                     }
                     showToast('Class Timetable Assigned', `Timetable assigned to ${fullSectionName}${data.classAdvisor ? ` (Advisor: ${data.classAdvisor})` : ''}.`);
+                    if (data.facultySyncNotice) {
+                        showToast(
+                            (data.alreadyInDbFaculty && data.alreadyInDbFaculty.length) ? 'Faculty Already Stored in DB' : 'New Faculty Added to DB',
+                            data.facultySyncNotice,
+                            'info'
+                        );
+                    }
                 } catch (err) {
                     if (alertEl) {
                         alertEl.className = 'alert alert-danger small py-2 mt-2 mb-0';
@@ -18859,6 +19480,9 @@ async function initSubstitutionModal() {
                 let targetDept = '';
                 let targetSem = '';
 
+                if (mode === 'MENTOR_ADVISOR' || mode === 'MENTOR_TUTOR') {
+                    return { dept: '', sem: '' };
+                }
                 if (mode === 'CLASS') {
                     if (input && input.closest('#uatGridBody')) {
                         targetDept = String(document.getElementById('uatDeptSelect')?.value || '').trim().toUpperCase();
@@ -18978,15 +19602,53 @@ async function initSubstitutionModal() {
                         } else {
                             _commitSmartTtStateToInput(true);
                         }
+                    } else if (kind === 'mentor_advisor' && st.activeInput) {
+                        window._smartTtInternalSync = true;
+                        try {
+                            st.activeInput.dataset.userEdited = '1';
+                            st.activeInput.value = val;
+                            st.activeInput.dispatchEvent(new Event('input', { bubbles: true }));
+                            st.activeInput.dispatchEvent(new Event('change', { bubbles: true }));
+                        } finally {
+                            window._smartTtInternalSync = false;
+                        }
+                        window.closeSmartTtPopover();
+                    } else if (kind === 'mentor_tutor' && st.activeInput) {
+                        const tutorId = pickBtn.getAttribute('data-teacher-id') || '';
+                        const currentParsed = _parseMentorTokenList(st.activeInput.value || '');
+                        const curIds = currentParsed.resolved.map(r => String(r.id));
+                        const existsIdx = curIds.indexOf(String(tutorId));
+                        let nextNames = currentParsed.resolved.map(r => r.displayName || r.name).filter(Boolean);
+                        if (existsIdx >= 0) {
+                            nextNames.splice(existsIdx, 1);
+                        } else if (nextNames.length >= 2) {
+                            showToast('Maximum 2 Tutors', 'A class can have at most 2 Class Tutors. Deselect one or click Done.', 'warning');
+                            return;
+                        } else {
+                            nextNames.push(val);
+                        }
+                        window._smartTtInternalSync = true;
+                        try {
+                            st.activeInput.dataset.userEdited = '1';
+                            st.activeInput.value = nextNames.join(', ');
+                            st.activeInput.dispatchEvent(new Event('input', { bubbles: true }));
+                            st.activeInput.dispatchEvent(new Event('change', { bubbles: true }));
+                        } finally {
+                            window._smartTtInternalSync = false;
+                        }
+                        window._renderSmartTtPopover();
                     }
                     return;
                 }
                 const actionBtn = e.target.closest('[data-tt-action]');
                 if (actionBtn) {
                     const action = actionBtn.getAttribute('data-tt-action');
-                    if (action === 'free' && st.activeInput) {
+                    if ((action === 'free' || action === 'clear_mentor') && st.activeInput) {
                         window._smartTtInternalSync = true;
                         try {
+                            if (st.mode === 'MENTOR_ADVISOR' || st.mode === 'MENTOR_TUTOR') {
+                                st.activeInput.dataset.userEdited = '1';
+                            }
                             st.activeInput.value = '';
                             st.activeInput.dispatchEvent(new Event('input', { bubbles: true }));
                             st.activeInput.dispatchEvent(new Event('change', { bubbles: true }));
@@ -19024,6 +19686,17 @@ async function initSubstitutionModal() {
                 st.mode = mode;
                 st.filterText = '';
                 st.searchQuery = '';
+                if (mode === 'MENTOR_ADVISOR' || mode === 'MENTOR_TUTOR') {
+                    st.step = 'mentor';
+                    st.subject = '';
+                    st.staff = '';
+                    st.venue = '';
+                    st.dept = '';
+                    st.year = '';
+                    st.section = '';
+                    st.classStr = '';
+                    return;
+                }
                 if (mode === 'CLASS') {
                     st.subject = parts[0] || '';
                     st.staff = parts[1] || '';
@@ -19130,19 +19803,22 @@ async function initSubstitutionModal() {
                 const esc = (v) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
                 const q = String(st.searchQuery || st.filterText || '').trim().toLowerCase();
 
-                const steps = st.mode === 'CLASS'
-                    ? [
-                        { id: 'subject', label: '1. Subject', val: st.subject },
-                        { id: 'staff', label: '2. Staff', val: st.staff },
-                        { id: 'venue', label: '3. Venue', val: st.venue }
-                    ]
-                    : [
-                        { id: 'subject', label: '1. Subject', val: st.subject },
-                        { id: 'dept', label: '2. Dept', val: st.dept },
-                        { id: 'year', label: '3. Year', val: st.year },
-                        { id: 'section', label: '4. Sec', val: st.section },
-                        { id: 'venue', label: '5. Venue', val: st.venue }
-                    ];
+                const isMentorMode = st.mode === 'MENTOR_ADVISOR' || st.mode === 'MENTOR_TUTOR';
+                const steps = isMentorMode
+                    ? []
+                    : (st.mode === 'CLASS'
+                        ? [
+                            { id: 'subject', label: '1. Subject', val: st.subject },
+                            { id: 'staff', label: '2. Staff', val: st.staff },
+                            { id: 'venue', label: '3. Venue', val: st.venue }
+                        ]
+                        : [
+                            { id: 'subject', label: '1. Subject', val: st.subject },
+                            { id: 'dept', label: '2. Dept', val: st.dept },
+                            { id: 'year', label: '3. Year', val: st.year },
+                            { id: 'section', label: '4. Sec', val: st.section },
+                            { id: 'venue', label: '5. Venue', val: st.venue }
+                        ]);
 
                 const tabsHtml = steps.map(s => {
                     const active = st.step === s.id;
@@ -19158,7 +19834,50 @@ async function initSubstitutionModal() {
                 let itemsHtml = '';
                 let hintText = '';
 
-                if (st.step === 'subject') {
+                if (isMentorMode) {
+                    const secName = window.currentTimetableSection || '';
+                    const isAdvPicker = st.mode === 'MENTOR_ADVISOR';
+                    const advEl = document.getElementById('ttBuildAdvisor');
+                    const tutEl = document.getElementById('ttBuildTutors');
+                    const curAdvRec = advEl?.value ? _resolveTeacherFromMentorToken(advEl.value) : null;
+                    const curTutParsed = _parseMentorTokenList(tutEl?.value || '');
+                    const curTutIds = curTutParsed.resolved.map(r => String(r.id));
+                    const excludeIds = isAdvPicker
+                        ? curTutIds
+                        : (curAdvRec?.id != null ? [String(curAdvRec.id)] : []);
+                    const roleKind = isAdvPicker ? 'ADVISOR' : 'TUTOR';
+                    const candidates = window._getAvailableMentorCandidates(roleKind, secName, excludeIds)
+                        .filter(f => {
+                            const disp = _getFacultyDisplayName(f) !== '-' ? _getFacultyDisplayName(f) : (f.name || '');
+                            const dept = f.department ? (f.department.code || f.department.name || '') : (f.dept || '');
+                            const subs = f.subjectHandling || '';
+                            const emp = f.employeeId || '';
+                            return !q || disp.toLowerCase().includes(q) || dept.toLowerCase().includes(q) || subs.toLowerCase().includes(q) || emp.toLowerCase().includes(q);
+                        });
+
+                    hintText = isAdvPicker
+                        ? `Select Class Advisor for <strong>${esc(secName || 'this class')}</strong> (already-assigned faculty for other classes are hidden):`
+                        : `Pick up to 2 Class Tutors for <strong>${esc(secName || 'this class')}</strong> (${curTutIds.length}/2 selected; click to toggle):`;
+
+                    const secNormNow = normalizeSectionCompare(secName);
+                    itemsHtml = candidates.length ? candidates.map(f => {
+                        const disp = _getFacultyDisplayName(f) !== '-' ? _getFacultyDisplayName(f) : (f.name || '');
+                        const dept = f.department ? (f.department.code || f.department.name || '') : (f.dept || '');
+                        const isSelected = isAdvPicker
+                            ? (curAdvRec && String(curAdvRec.id) === String(f.id))
+                            : curTutIds.includes(String(f.id));
+                        const isDbCurrent = isAdvPicker
+                            ? (normalizeSectionCompare(f.classAdvisorFor || '') === secNormNow && secNormNow)
+                            : (normalizeSectionCompare(f.tutorFor || '') === secNormNow && secNormNow);
+                        const meta = [dept, isDbCurrent ? (isAdvPicker ? 'Current Advisor' : 'Current Tutor') : '', f.subjectHandling].filter(Boolean).join(' • ');
+                        const pickKind = isAdvPicker ? 'mentor_advisor' : 'mentor_tutor';
+                        const btnTone = isSelected ? 'btn-success text-white' : (isAdvPicker ? 'btn-outline-info' : 'btn-outline-warning');
+                        return `<button type="button" class="btn btn-sm ${btnTone} tt-pop-item text-start d-flex flex-column py-1 px-2" data-tt-pick="${pickKind}" data-teacher-id="${esc(f.id)}" data-val="${esc(disp)}">
+                <span class="fw-semibold tt-pop-item-title" style="font-size:0.76rem;">${esc(disp)}${isSelected ? ' <i class="fa-solid fa-check ms-1"></i>' : ''}</span>
+                ${meta ? `<span class="tt-pop-item-meta text-truncate" style="font-size:0.66rem; max-width:165px;">${esc(meta)}</span>` : ''}
+            </button>`;
+                    }).join('') : '<div class="text-muted small py-2">No eligible unassigned faculty available.</div>';
+                } else if (st.step === 'subject') {
                     const deptOptions = [{ code: '', name: 'All Depts' }, ...(cat.departments || [])];
                     const activeDept = String(st.subjectDeptFilter || '').trim().toUpperCase();
                     const activeSem = String(st.subjectSemFilter || '').trim();
@@ -19375,19 +20094,29 @@ async function initSubstitutionModal() {
                     itemsHtml = buttons.length ? buttons.join('') : '<div class="text-muted small py-2">No sections stored for this Dept & Year yet. Create a section in Manage Sections to see it here.</div>';
                 }
 
-                const searchPlaceholder = st.step === 'subject'
-                    ? 'Search subject, code, title...'
-                    : (st.step === 'staff' ? 'Search faculty name or dept...' : (st.step === 'venue' ? 'Search venue, room or lab...' : `Search ${st.step}...`));
+                const searchPlaceholder = isMentorMode
+                    ? 'Search available faculty by name or dept...'
+                    : (st.step === 'subject'
+                        ? 'Search subject, code, title...'
+                        : (st.step === 'staff' ? 'Search faculty name or dept...' : (st.step === 'venue' ? 'Search venue, room or lab...' : `Search ${st.step}...`)));
+
+                const popTitleText = st.mode === 'MENTOR_ADVISOR'
+                    ? 'Class Advisor Suggestions'
+                    : (st.mode === 'MENTOR_TUTOR'
+                        ? 'Class Tutors Suggestions (Max 2)'
+                        : (st.mode === 'FACULTY' ? 'Faculty TT Quick Assign' : 'Period Quick Assign'));
+                const clearBtnLabel = isMentorMode ? 'Clear' : 'Set FREE';
+                const clearBtnAction = isMentorMode ? 'clear_mentor' : 'free';
 
                 const existingSearchEl = pop.querySelector('#smartTtSearchInput');
                 if (!existingSearchEl) {
                     pop.innerHTML = `
         <div class="d-flex justify-content-between align-items-center mb-2 pb-1 border-bottom border-secondary">
-            <span class="fw-bold text-info" style="font-size:0.75rem;">
-                <i class="fa-solid fa-wand-magic-sparkles me-1"></i>${st.mode === 'FACULTY' ? 'Faculty TT Quick Assign' : 'Period Quick Assign'}
+            <span id="smartTtPopoverTitle" class="fw-bold text-info" style="font-size:0.75rem;">
+                <i class="fa-solid fa-wand-magic-sparkles me-1"></i>${popTitleText}
             </span>
             <div class="d-flex gap-1">
-                <button type="button" class="btn btn-xs tt-pop-done-btn py-0 px-2" style="font-size:0.68rem;" data-tt-action="free">Set FREE</button>
+                <button id="smartTtFreeActionBtn" type="button" class="btn btn-xs tt-pop-done-btn py-0 px-2" style="font-size:0.68rem;" data-tt-action="${clearBtnAction}">${clearBtnLabel}</button>
                 <button type="button" class="btn btn-xs tt-pop-done-btn py-0 px-2" style="font-size:0.68rem;" data-tt-action="close">Done</button>
             </div>
         </div>
@@ -19431,6 +20160,13 @@ async function initSubstitutionModal() {
                     }
                 }
 
+                const titleEl = pop.querySelector('#smartTtPopoverTitle');
+                if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles me-1"></i>${popTitleText}`;
+                const freeBtnEl = pop.querySelector('#smartTtFreeActionBtn');
+                if (freeBtnEl) {
+                    freeBtnEl.textContent = clearBtnLabel;
+                    freeBtnEl.setAttribute('data-tt-action', clearBtnAction);
+                }
                 const liveSearch = pop.querySelector('#smartTtSearchInput');
                 if (liveSearch) {
                     liveSearch.placeholder = searchPlaceholder;
@@ -19457,6 +20193,8 @@ async function initSubstitutionModal() {
 
             function _detectTtCellMode(el) {
                 if (!el || el.tagName !== 'INPUT' || el.type !== 'text') return null;
+                if (el.id === 'ttBuildAdvisor') return 'MENTOR_ADVISOR';
+                if (el.id === 'ttBuildTutors') return 'MENTOR_TUTOR';
                 if (el.closest('#ttBuilderGrid') || el.closest('#uatGridBody')) return 'CLASS';
                 if (el.closest('#myTimetableBody') || el.closest('#adminFacTtBody')) return 'FACULTY';
                 return null;
@@ -19509,10 +20247,28 @@ async function initSubstitutionModal() {
                     const mode = _detectTtCellMode(el);
                     if (!mode || window._smartTtState.activeInput !== el) return;
                     const val = String(el.value || '');
+                    if (mode === 'MENTOR_ADVISOR' || mode === 'MENTOR_TUTOR') {
+                        el.dataset.userEdited = '1';
+                        const parts = val.split(',');
+                        window._smartTtState.filterText = (mode === 'MENTOR_TUTOR' ? (parts[parts.length - 1] || '') : val).trim();
+                        window._renderSmartTtPopover();
+                        return;
+                    }
                     const segs = val.split(',');
                     const segIdx = Math.min(segs.length - 1, 2);
                     window._smartTtState.filterText = (segs[segIdx] || '').trim();
-                    if (mode === 'CLASS') {
+                    if (mode === 'MENTOR_ADVISOR' || mode === 'MENTOR_TUTOR') {
+                    st.step = 'mentor';
+                    st.subject = '';
+                    st.staff = '';
+                    st.venue = '';
+                    st.dept = '';
+                    st.year = '';
+                    st.section = '';
+                    st.classStr = '';
+                    return;
+                }
+                if (mode === 'CLASS') {
                         window._smartTtState.subject = (segs[0] || '').trim();
                         window._smartTtState.staff = (segs[1] || '').trim();
                         window._smartTtState.venue = (segs[2] || '').trim();

@@ -260,6 +260,67 @@ public class TeacherService {
                 .trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
     }
 
+    public static String canonicalPersonKey(Teacher t) {
+        if (t == null) return "";
+        String candidate = (t.getDisplayName() != null && !t.getDisplayName().isBlank())
+                ? t.getDisplayName()
+                : ((t.getFirstName() != null ? t.getFirstName() : "") + " " + (t.getLastName() != null ? t.getLastName() : ""));
+        return canonicalPersonKeyFromText(candidate);
+    }
+
+    public static String canonicalPersonKeyFromText(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String cleaned = raw.replaceAll("(?i),?\\s*\\b(?:AP|ASP|Prof|Asst|Assoc|Assistant\\s*Professor|Associate\\s*Professor|Professor|Soft\\s*skill(?:\\s*Trainer)?)\\b.*$", "")
+                .replaceAll("(?i)^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s*", "")
+                .toLowerCase(Locale.ROOT)
+                .trim();
+        if (cleaned.isEmpty()) return "";
+        String[] parts = cleaned.split("[^a-z0-9]+");
+        List<String> tokens = new ArrayList<>();
+        for (String p : parts) {
+            if (!p.isEmpty()) tokens.add(p);
+        }
+        Collections.sort(tokens);
+        return String.join("|", tokens);
+    }
+
+    public static Set<String> canonicalPersonKeys(Teacher t) {
+        Set<String> keys = new LinkedHashSet<>();
+        if (t == null) return keys;
+        if (t.getDisplayName() != null && !t.getDisplayName().isBlank()) {
+            String k = canonicalPersonKeyFromText(t.getDisplayName());
+            if (!k.isEmpty()) keys.add(k);
+        }
+        String fl = ((t.getFirstName() != null ? t.getFirstName() : "") + " " + (t.getLastName() != null ? t.getLastName() : "")).trim();
+        if (!fl.isEmpty()) {
+            String k = canonicalPersonKeyFromText(fl);
+            if (!k.isEmpty()) keys.add(k);
+        }
+        return keys;
+    }
+
+    public Optional<Teacher> findDuplicateTeacher(Teacher candidate) {
+        if (candidate == null) return Optional.empty();
+        String candEmp = candidate.getEmployeeId() != null ? candidate.getEmployeeId().trim() : "";
+        Set<String> candKeys = canonicalPersonKeys(candidate);
+        String candName = normPersonName(candidate.getFirstName(), candidate.getLastName());
+        for (Teacher existing : teacherRepository.findAll()) {
+            if (candidate.getId() != null && Objects.equals(candidate.getId(), existing.getId())) continue;
+            if (!candEmp.isEmpty() && existing.getEmployeeId() != null
+                    && candEmp.equalsIgnoreCase(existing.getEmployeeId().trim())) {
+                return Optional.of(existing);
+            }
+            Set<String> existingKeys = canonicalPersonKeys(existing);
+            if (!candKeys.isEmpty() && existingKeys.stream().anyMatch(candKeys::contains)) {
+                return Optional.of(existing);
+            }
+            if (!candName.isEmpty() && candName.equals(normPersonName(existing.getFirstName(), existing.getLastName()))) {
+                return Optional.of(existing);
+            }
+        }
+        return Optional.empty();
+    }
+
     private void assertNotStudentAccount(Teacher teacher) {
         if (teacher == null) return;
         String empId = teacher.getEmployeeId() != null ? teacher.getEmployeeId().trim() : "";
@@ -303,6 +364,18 @@ public class TeacherService {
             if (!full.isEmpty()) teacher.setDisplayName(full);
         }
         assertNotStudentAccount(teacher);
+        if (teacher.getId() == null) {
+            Optional<Teacher> dupOpt = findDuplicateTeacher(teacher);
+            if (dupOpt.isPresent()) {
+                Teacher dup = dupOpt.get();
+                String candName = teacher.getDisplayName() != null && !teacher.getDisplayName().isBlank()
+                        ? teacher.getDisplayName() : teacher.getName();
+                String dupName = dup.getDisplayName() != null && !dup.getDisplayName().isBlank()
+                        ? dup.getDisplayName() : dup.getName();
+                throw new IllegalArgumentException(
+                        "Faculty '" + candName + "' is already stored in DB as '" + dupName + "' (duplicate entry prevented).");
+            }
+        }
         Department resolvedDept = resolveOrCreateDepartment(teacher.getDepartment());
         if (resolvedDept != null) {
             teacher.setDepartment(resolvedDept);
@@ -427,6 +500,43 @@ public class TeacherService {
             } catch (Exception ignored) { }
         }
 
+        // Merge/remove any duplicate faculty records sharing any canonical person name key
+        int removedDuplicateTeachers = 0;
+        List<Teacher> currentTeachers = new ArrayList<>(teacherRepository.findAll());
+        Set<Long> consumedDupIds = new HashSet<>();
+        for (Teacher anchor : currentTeachers) {
+            if (anchor.getId() == null || consumedDupIds.contains(anchor.getId())) continue;
+            Set<String> anchorKeys = canonicalPersonKeys(anchor);
+            if (anchorKeys.isEmpty()) continue;
+            List<Teacher> group = new ArrayList<>();
+            group.add(anchor);
+            for (Teacher other : currentTeachers) {
+                if (other.getId() == null || Objects.equals(other.getId(), anchor.getId()) || consumedDupIds.contains(other.getId())) {
+                    continue;
+                }
+                Set<String> otherKeys = canonicalPersonKeys(other);
+                if (otherKeys.stream().anyMatch(anchorKeys::contains)) {
+                    group.add(other);
+                }
+            }
+            if (group.size() <= 1) continue;
+            group.sort((a, b) -> {
+                int sa = scorePrimaryTeacher(a);
+                int sb = scorePrimaryTeacher(b);
+                if (sa != sb) return Integer.compare(sb, sa);
+                return Long.compare(a.getId() != null ? a.getId() : Long.MAX_VALUE, b.getId() != null ? b.getId() : Long.MAX_VALUE);
+            });
+            Teacher primary = group.get(0);
+            for (int gi = 1; gi < group.size(); gi++) {
+                Teacher dup = group.get(gi);
+                if (dup.getId() == null || Objects.equals(dup.getId(), primary.getId())) continue;
+                consumedDupIds.add(dup.getId());
+                mergeAndDeleteDuplicateTeacher(primary, dup);
+                removedDuplicateTeachers++;
+            }
+            consumedDupIds.add(primary.getId());
+        }
+
         // Provision login credentials automatically for any existing valid faculty without a User account
         int provisionedFacultyUsers = 0;
         Set<Long> linkedFacultyUserIds = new HashSet<>();
@@ -462,11 +572,72 @@ public class TeacherService {
 
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("removedTeachers", removedTeachers);
+        summary.put("removedDuplicateTeachers", removedDuplicateTeachers);
         summary.put("removedFacultyTimetables", removedFacultyTimetables);
         summary.put("removedInvalidVenues", removedInvalidVenues);
         summary.put("provisionedFacultyUsers", provisionedFacultyUsers);
         summary.put("removedOrphanFacultyUsers", removedOrphanFacultyUsers);
         return summary;
+    }
+
+    private int scorePrimaryTeacher(Teacher t) {
+        int score = 0;
+        String emp = t.getEmployeeId() != null ? t.getEmployeeId().trim() : "";
+        if (emp.startsWith("EMP_")) score += 100;
+        else if (emp.matches("^[a-z]+\\d+$")) score += 40;
+        if (t.getClassAdvisorFor() != null && !t.getClassAdvisorFor().isBlank()) score += 25;
+        if (t.getTutorFor() != null && !t.getTutorFor().isBlank()) score += 20;
+        if (t.getId() != null && !timetableRepository.findByTeacherId(t.getId()).isEmpty()) score += 15;
+        if (t.getCollegeEmail() != null && !t.getCollegeEmail().isBlank()) score += 5;
+        return score;
+    }
+
+    private void mergeAndDeleteDuplicateTeacher(Teacher primary, Teacher dup) {
+        boolean primaryDirty = false;
+        if ((primary.getClassAdvisorFor() == null || primary.getClassAdvisorFor().isBlank())
+                && dup.getClassAdvisorFor() != null && !dup.getClassAdvisorFor().isBlank()) {
+            primary.setClassAdvisorFor(dup.getClassAdvisorFor());
+            primaryDirty = true;
+        }
+        if ((primary.getTutorFor() == null || primary.getTutorFor().isBlank())
+                && dup.getTutorFor() != null && !dup.getTutorFor().isBlank()) {
+            primary.setTutorFor(dup.getTutorFor());
+            primaryDirty = true;
+        }
+        if ((primary.getDesignation() == null || primary.getDesignation().isBlank())
+                && dup.getDesignation() != null && !dup.getDesignation().isBlank()) {
+            primary.setDesignation(dup.getDesignation());
+            primaryDirty = true;
+        }
+        if (dup.getSubjectHandling() != null && !dup.getSubjectHandling().isBlank()) {
+            String cur = primary.getSubjectHandling() != null ? primary.getSubjectHandling().trim() : "";
+            Set<String> merged = new LinkedHashSet<>();
+            for (String s : (cur + "," + dup.getSubjectHandling()).split("[,/|]+")) {
+                String clean = s.trim();
+                if (!clean.isEmpty()) merged.add(clean);
+            }
+            String mergedStr = String.join(", ", merged);
+            if (!mergedStr.equals(cur)) {
+                primary.setSubjectHandling(mergedStr);
+                primaryDirty = true;
+            }
+        }
+        if (primaryDirty) {
+            teacherRepository.save(primary);
+        }
+        for (var te : timetableRepository.findByTeacherId(dup.getId())) {
+            te.setTeacher(primary);
+            timetableRepository.save(te);
+        }
+        if (subjectRepository != null) {
+            for (Subject s : subjectRepository.findAll()) {
+                if (s.getAssignedTeacher() != null && Objects.equals(s.getAssignedTeacher().getId(), dup.getId())) {
+                    s.setAssignedTeacher(primary);
+                    subjectRepository.save(s);
+                }
+            }
+        }
+        deleteTeacher(dup.getId());
     }
 
     @Transactional
