@@ -12850,6 +12850,13 @@ async function initSubstitutionModal() {
                         myTtModalEl.dataset.initialized = 'true';
                         myTtModalEl.addEventListener('show.bs.modal', () => {
                             if (window.refreshTtSuggestionCatalog) window.refreshTtSuggestionCatalog(true);
+                            if (typeof window.renderMyTimetable === 'function') window.renderMyTimetable();
+                            const fKey = typeof _getFacultyTTKey === 'function' ? _getFacultyTTKey() : '';
+                            if (fKey && !localStorage.getItem(fKey) && typeof window.syncFacultyPersonalTtFromBackend === 'function') {
+                                window.syncFacultyPersonalTtFromBackend().then(() => {
+                                    if (typeof window.renderMyTimetable === 'function') window.renderMyTimetable();
+                                }).catch(() => {});
+                            }
                         });
                     }
 
@@ -13478,43 +13485,66 @@ async function initSubstitutionModal() {
                 }
 
                 let savedData = null;
+                const _fillBuilderGridFromEntries = (rawEntries) => {
+                    const list = Array.isArray(rawEntries) ? rawEntries : [];
+                    if (list.length === 0) return;
+                    savedData = savedData || { advisor: '', tutors: '', headers: {}, grid: {} };
+                    savedData.grid = savedData.grid || {};
+                    list.forEach(entry => {
+                        if (!entry || !entry.day || !entry.slotNumber) return;
+                        const dayName = days.find(d => d.toLowerCase() === String(entry.day).trim().toLowerCase()) || entry.day;
+                        const dGrid = savedData.grid[dayName] || (savedData.grid[dayName] = {});
+                        const key = entry.slotNumber === 8 ? 'ACT' : ('P' + entry.slotNumber);
+                        const sub = String(entry.subjectName || entry.subjectCode || '').trim();
+                        const rawFac = String(entry.assignedFaculty || entry.teacherName || '').trim();
+                        const rawVen = String(entry.assignedVenue || entry.roomNumber || entry.labName || '').trim();
+                        const fac = (rawFac && rawFac !== '-') ? rawFac : '';
+                        const ven = (rawVen && rawVen !== '-') ? rawVen : '';
+                        if (sub) {
+                            const formatted = [sub, fac, ven].filter(Boolean).join(', ');
+                            dGrid[key] = (dGrid[key] && !dGrid[key].includes(formatted))
+                                ? (dGrid[key] + ' / ' + formatted)
+                                : formatted;
+                        }
+                    });
+                };
+
                 if (options?.gridOverride && typeof options.gridOverride === 'object') {
                     savedData = { advisor: '', tutors: '', headers: options.headersOverride || {}, grid: options.gridOverride };
                 } else if (!options?.skipSavedLoad) {
-                    const scopedKey = _ttBuiltStorageKey(section, targetSem, targetAy);
-                    const savedScopedStr = localStorage.getItem(scopedKey);
-                    if (savedScopedStr) {
-                        try { savedData = JSON.parse(savedScopedStr); } catch (e) { }
-                    }
-                    if (!savedData) {
-                        const fallbackStr = localStorage.getItem(`sece_tt_built_${section}`);
-                        if (fallbackStr) {
-                            try {
-                                const cand = JSON.parse(fallbackStr);
-                                const candSem = cand?.metadata?.semester ? parseInt(cand.metadata.semester, 10) : null;
-                                const candAy = _normalizeAy(cand?.metadata?.academicYear || '');
-                                if ((candSem && candSem === targetSem) && (candAy && _ayMatches(candAy, targetAy))) {
-                                    savedData = cand;
-                                }
-                            } catch (e) { }
+                    if (options?.preferDbEntries) {
+                        if (Array.isArray(options.entriesOverride) && options.entriesOverride.length > 0) {
+                            _fillBuilderGridFromEntries(options.entriesOverride);
                         }
-                    }
-                    if ((!savedData || !savedData.grid) && Array.isArray(window.currentTimetableEntries)) {
-                        const secEntries = _filterSectionEntriesBySemAndAy(
-                            window.currentTimetableEntries, section, targetSem, targetAy
-                        ).entries;
-                        if (secEntries.length > 0) {
-                            savedData = savedData || { advisor: '', tutors: '', headers: {}, grid: {} };
-                            savedData.grid = savedData.grid || {};
-                            secEntries.forEach(entry => {
-                                if (!entry.day || !entry.slotNumber) return;
-                                const dGrid = savedData.grid[entry.day] || (savedData.grid[entry.day] = {});
-                                const key = entry.slotNumber === 8 ? 'ACT' : ('P' + entry.slotNumber);
-                                const sub = entry.subjectName || entry.subjectCode || '';
-                                const fac = entry.assignedFaculty || entry.teacherName || '';
-                                const ven = entry.assignedVenue || entry.roomNumber || entry.labName || '';
-                                if (sub) dGrid[key] = [sub, fac, ven].filter(Boolean).join(', ');
-                            });
+                        // When DB fetch was authoritative (e.g. Faculty viewing a class timetable),
+                        // do not fall back to window.currentTimetableEntries (personal faculty schedule).
+                    } else {
+                        const scopedKey = _ttBuiltStorageKey(section, targetSem, targetAy);
+                        const savedScopedStr = localStorage.getItem(scopedKey);
+                        if (savedScopedStr) {
+                            try { savedData = JSON.parse(savedScopedStr); } catch (e) { }
+                        }
+                        if (!savedData) {
+                            const fallbackStr = localStorage.getItem(`sece_tt_built_${section}`);
+                            if (fallbackStr) {
+                                try {
+                                    const cand = JSON.parse(fallbackStr);
+                                    const candSem = cand?.metadata?.semester ? parseInt(cand.metadata.semester, 10) : null;
+                                    const candAy = _normalizeAy(cand?.metadata?.academicYear || '');
+                                    if ((candSem && candSem === targetSem) && (candAy && _ayMatches(candAy, targetAy))) {
+                                        savedData = cand;
+                                    }
+                                } catch (e) { }
+                            }
+                        }
+                        if ((!savedData || !savedData.grid) && Array.isArray(options?.entriesOverride) && options.entriesOverride.length > 0) {
+                            _fillBuilderGridFromEntries(options.entriesOverride);
+                        }
+                        if ((!savedData || !savedData.grid) && !options?.entriesLoadedFromSectionApi && Array.isArray(window.currentTimetableEntries)) {
+                            const secEntries = _filterSectionEntriesBySemAndAy(
+                                window.currentTimetableEntries, section, targetSem, targetAy
+                            ).entries;
+                            _fillBuilderGridFromEntries(secEntries);
                         }
                     }
                 }
@@ -13894,7 +13924,7 @@ async function initSubstitutionModal() {
                 }
             };
 
-            window.submitAdminViewEditTimetable = function () {
+            window.submitAdminViewEditTimetable = async function () {
                 const batch = document.getElementById('avtBatchInput').value;
                 const dept = document.getElementById('avtDeptSelect').value;
                 const section = document.getElementById('avtSectionSelect').value;
@@ -13912,16 +13942,78 @@ async function initSubstitutionModal() {
                 window.currentTimetableSemester = semester;
                 window.currentTimetableAcademicYear = academicYear;
 
-                window.renderTimetableBuilderGrid(section, { semester, academicYear });
-                if (pendingClassTimetableOcr) {
-                    applyExtractedClassTimetable(pendingClassTimetableOcr);
-                    pendingClassTimetableOcr = null;
-                    showToast('Timetable Extracted', `Review the OCR results for ${section} (Sem ${semester}, AY ${academicYear}) and save the timetable when ready.`, 'success');
+                const roleNow = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+                const avtFormEl = document.getElementById('adminViewEditTimetableForm');
+                const submitBtn = avtFormEl ? avtFormEl.querySelector('button[type="submit"]') : null;
+                const prevBtnText = submitBtn ? submitBtn.textContent : '';
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Loading Timetable...';
                 }
-                const selectionModalEl = bootstrap.Modal.getInstance(document.getElementById('adminViewEditTimetableModal'));
-                if (selectionModalEl) selectionModalEl.hide();
-                const builderModalEl = new bootstrap.Modal(document.getElementById('timetableBuilderModal'));
-                builderModalEl.show();
+
+                let sectionDbEntries = null;
+                let entriesLoadedFromSectionApi = false;
+                try {
+                    if (!pendingClassTimetableOcr && roleNow === 'FACULTY') {
+                        const secNormTarget = normalizeSectionCompare(section);
+                        const findMatchedSec = () => Array.isArray(window.dbSectionsCache)
+                            ? window.dbSectionsCache.find(s => normalizeSectionCompare(s?.sectionName) === secNormTarget)
+                            : null;
+
+                        const [secsRes, layoutsRes] = await Promise.all([
+                            !findMatchedSec() ? apiFetch('/api/sections').catch(() => null) : Promise.resolve(null),
+                            apiFetch('/api/sections/semester-timetables').catch(() => null)
+                        ]);
+                        if (secsRes && secsRes.ok) {
+                            const secList = await secsRes.json().catch(() => null);
+                            if (Array.isArray(secList)) window.dbSectionsCache = secList;
+                        }
+                        if (layoutsRes && layoutsRes.ok) {
+                            const layList = await layoutsRes.json().catch(() => null);
+                            if (Array.isArray(layList)) window.sectionSemesterLayoutsCache = layList;
+                        }
+
+                        const matchedSec = findMatchedSec();
+                        if (matchedSec && matchedSec.id != null) {
+                            const ttRes = await apiFetch(
+                                `/api/timetable/section/${matchedSec.id}?semester=${encodeURIComponent(semester)}&academicYear=${encodeURIComponent(academicYear)}`
+                            ).catch(() => null);
+                            if (ttRes && ttRes.ok) {
+                                const parsed = await ttRes.json().catch(() => null);
+                                if (Array.isArray(parsed)) {
+                                    sectionDbEntries = parsed;
+                                    entriesLoadedFromSectionApi = true;
+                                }
+                            }
+                        }
+                    }
+
+                    window.renderTimetableBuilderGrid(section, {
+                        semester,
+                        academicYear,
+                        entriesOverride: sectionDbEntries,
+                        entriesLoadedFromSectionApi,
+                        preferDbEntries: roleNow === 'FACULTY'
+                    });
+
+                    if (pendingClassTimetableOcr) {
+                        applyExtractedClassTimetable(pendingClassTimetableOcr);
+                        pendingClassTimetableOcr = null;
+                        showToast('Timetable Extracted', `Review the OCR results for ${section} (Sem ${semester}, AY ${academicYear}) and save the timetable when ready.`, 'success');
+                    } else if (roleNow === 'FACULTY' && entriesLoadedFromSectionApi && Array.isArray(sectionDbEntries) && sectionDbEntries.length === 0) {
+                        showToast('No Timetable Found', `No saved student timetable found for ${section} (Sem ${semester}, AY ${academicYear}).`, 'info');
+                    }
+
+                    const selectionModalEl = bootstrap.Modal.getInstance(document.getElementById('adminViewEditTimetableModal'));
+                    if (selectionModalEl) selectionModalEl.hide();
+                    const builderModalEl = new bootstrap.Modal(document.getElementById('timetableBuilderModal'));
+                    builderModalEl.show();
+                } finally {
+                    if (submitBtn) {
+                        submitBtn.disabled = false;
+                        submitBtn.textContent = prevBtnText || 'View / Edit Timetable';
+                    }
+                }
             };
 
             window.importClassTimetableIntoBuilder = async function (event) {
