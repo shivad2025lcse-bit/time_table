@@ -43,6 +43,9 @@ public class Section {
     @Column(name = "timetable_layout_json", columnDefinition = "TEXT")
     private String timetableLayoutJson;
 
+    @Column(name = "active_academic_year", length = 32)
+    private String activeAcademicYear;
+
     public Section() {}
 
     public Section(String sectionName, Course course, Integer semester, Integer studentCount) {
@@ -96,4 +99,7 @@ public class Section {
 
     public String getTimetableLayoutJson() { return timetableLayoutJson; }
     public void setTimetableLayoutJson(String timetableLayoutJson) { this.timetableLayoutJson = timetableLayoutJson; }
+
+    public String getActiveAcademicYear() { return activeAcademicYear; }
+    public void setActiveAcademicYear(String activeAcademicYear) { this.activeAcademicYear = activeAcademicYear; }
 }

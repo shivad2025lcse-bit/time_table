@@ -18,8 +18,11 @@ import com.smarttimetable.advisor.repository.SectionRepository;
 import com.smarttimetable.common.repository.UserRepository;
 import com.smarttimetable.faculty.entity.FacultyTimetable;
 import com.smarttimetable.advisor.entity.Section;
+import com.smarttimetable.advisor.entity.SectionSemesterTimetable;
 import com.smarttimetable.faculty.entity.Teacher;
 import com.smarttimetable.advisor.entity.TimetableEntry;
+import com.smarttimetable.advisor.repository.SectionSemesterTimetableRepository;
+import com.smarttimetable.common.util.AcademicYearUtils;
 import com.smarttimetable.faculty.repository.FacultyTimetableRepository;
 import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.advisor.repository.TimetableRepository;
@@ -97,6 +100,9 @@ public class FacultyTimetableSyncService {
 
     @Autowired(required = false)
     private com.smarttimetable.student.repository.StudentRepository studentRepository;
+
+    @Autowired(required = false)
+    private SectionSemesterTimetableRepository sectionSemesterTimetableRepository;
 
     @Autowired(required = false)
     private ObjectMapper objectMapper;
@@ -281,15 +287,30 @@ public class FacultyTimetableSyncService {
                 changed = true;
             }
 
-            // 3. Synchronize dynamic column order & period timings from active section layout
-            Section layoutSection = null;
+            // 3. Synchronize dynamic column order & period timings from the latest uploaded active section layout
+            String resolvedLayoutJson = null;
+            LocalDateTime bestLayoutTime = null;
             for (Section sec : sectionsByUser.getOrDefault(uname, Collections.emptyList())) {
-                if (sec != null && sec.getTimetableLayoutJson() != null && !sec.getTimetableLayoutJson().isBlank()) {
-                    layoutSection = sec;
+                if (sec == null) continue;
+                AcademicYearUtils.ResolvedSectionTarget latestTarget =
+                        AcademicYearUtils.resolveLatestForSection(sec, sectionSemesterTimetableRepository);
+                String candidateJson = (latestTarget.layoutJson() != null && !latestTarget.layoutJson().isBlank())
+                        ? latestTarget.layoutJson()
+                        : sec.getTimetableLayoutJson();
+                if (candidateJson == null || candidateJson.isBlank()) continue;
+
+                LocalDateTime secUploadedAt = null;
+                if (sectionSemesterTimetableRepository != null && sec.getId() != null) {
+                    List<SectionSemesterTimetable> list = sectionSemesterTimetableRepository.findBySectionIdOrderByLastUploadedAtDesc(sec.getId());
+                    if (!list.isEmpty()) secUploadedAt = list.get(0).getLastUploadedAt();
+                }
+                if (resolvedLayoutJson == null || (secUploadedAt != null && (bestLayoutTime == null || secUploadedAt.isAfter(bestLayoutTime)))) {
+                    resolvedLayoutJson = candidateJson;
+                    bestLayoutTime = secUploadedAt;
                 }
             }
-            if (layoutSection != null) {
-                Map<String, Object> layoutMap = parseJsonMap(layoutSection.getTimetableLayoutJson(), jsonMapper);
+            if (resolvedLayoutJson != null) {
+                Map<String, Object> layoutMap = parseJsonMap(resolvedLayoutJson, jsonMapper);
                 Object colsObj = layoutMap.get("columns");
                 if (colsObj instanceof List<?> rawCols && !rawCols.isEmpty()) {
                     List<Map<String, Object>> normalizedCols = new ArrayList<>();
@@ -653,6 +674,8 @@ public class FacultyTimetableSyncService {
             entry.setLaboratory(lab);
             entry.setAssignedVenue(want.venueText());
             entry.setSemester(semester);
+            String activeAy = AcademicYearUtils.normalizeAcademicYear(section.getActiveAcademicYear());
+            entry.setAcademicYear(!activeAy.isEmpty() ? activeAy : AcademicYearUtils.DEFAULT_ACADEMIC_YEAR);
             timetableRepository.save(entry);
             entriesUpdated++;
             affectedSections.add(section.getSectionName());
@@ -1372,6 +1395,35 @@ public class FacultyTimetableSyncService {
         return Collections.emptyList();
     }
 
+    @Transactional(readOnly = true)
+    public List<TimetableEntry> findActiveEntriesForTeacher(Teacher teacher) {
+        if (teacher == null || teacher.getId() == null) {
+            return Collections.emptyList();
+        }
+        List<Teacher> allTeachers = teacherRepository.findAll();
+        List<TimetableEntry> activeEntries = filterActiveSemesterEntries(timetableRepository.findAll());
+        List<TimetableEntry> out = new ArrayList<>();
+        for (TimetableEntry entry : activeEntries) {
+            String assignedFac = entry.getAssignedFaculty() != null ? entry.getAssignedFaculty().trim() : "";
+            boolean matches;
+            if (!assignedFac.isEmpty()) {
+                if ("-".equals(assignedFac) || "TBA".equalsIgnoreCase(assignedFac) || "UNASSIGNED".equalsIgnoreCase(assignedFac)) {
+                    matches = false;
+                } else {
+                    List<Teacher> resolved = resolveTeachersForEntry(entry, allTeachers);
+                    matches = resolved.stream().anyMatch(t -> Objects.equals(t.getId(), teacher.getId()))
+                            || (resolved.isEmpty() && entry.getTeacher() != null && Objects.equals(entry.getTeacher().getId(), teacher.getId()));
+                }
+            } else {
+                matches = entry.getTeacher() != null && Objects.equals(entry.getTeacher().getId(), teacher.getId());
+            }
+            if (matches) {
+                out.add(entry);
+            }
+        }
+        return out;
+    }
+
     private List<TimetableEntry> filterActiveSemesterEntries(List<TimetableEntry> allEntries) {
         Map<Long, List<TimetableEntry>> bySection = new LinkedHashMap<>();
         List<TimetableEntry> noSection = new ArrayList<>();
@@ -1387,17 +1439,31 @@ public class FacultyTimetableSyncService {
         for (List<TimetableEntry> secEntries : bySection.values()) {
             if (secEntries.isEmpty()) continue;
             Section sec = secEntries.get(0).getSection();
-            Integer activeSem = sec.getSemester();
+            AcademicYearUtils.ResolvedSectionTarget latestTarget =
+                    AcademicYearUtils.resolveLatestForSection(sec, sectionSemesterTimetableRepository);
+            Integer activeSem = latestTarget.semester() != null ? latestTarget.semester() : sec.getSemester();
+            String activeAy = !latestTarget.academicYear().isEmpty()
+                    ? latestTarget.academicYear()
+                    : AcademicYearUtils.normalizeAcademicYear(sec.getActiveAcademicYear());
 
             if (activeSem != null) {
-                List<TimetableEntry> matching = new ArrayList<>();
+                List<TimetableEntry> exactBoth = new ArrayList<>();
+                List<TimetableEntry> semOnly = new ArrayList<>();
                 for (TimetableEntry e : secEntries) {
                     if (e.getSemester() == null || Objects.equals(e.getSemester(), activeSem)) {
-                        matching.add(e);
+                        semOnly.add(e);
+                        String eAy = AcademicYearUtils.normalizeAcademicYear(e.getAcademicYear());
+                        if (activeAy.isEmpty() || eAy.isEmpty() || AcademicYearUtils.academicYearMatches(eAy, activeAy)) {
+                            exactBoth.add(e);
+                        }
                     }
                 }
-                if (!matching.isEmpty()) {
-                    result.addAll(matching);
+                if (!exactBoth.isEmpty()) {
+                    result.addAll(exactBoth);
+                    continue;
+                }
+                if (!semOnly.isEmpty()) {
+                    result.addAll(semOnly);
                     continue;
                 }
             }

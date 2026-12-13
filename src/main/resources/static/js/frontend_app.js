@@ -4945,18 +4945,154 @@ async function initSubstitutionModal() {
             ];
         }
 
-        function _resolveSectionTtLayout(sectionName) {
+        function _normalizeAy(raw) {
+            const s = String(raw || '').trim().replace(/[\u2013\u2014]/g, '-').replace(/\s*-\s*/g, '-').replace(/\s+/g, ' ');
+            if (!s) return '';
+            const m = s.match(/^(\d{4})[-/](\d{2,4})$/);
+            if (m) {
+                const y1 = m[1];
+                let y2 = m[2];
+                if (y2.length === 2) y2 = y1.slice(0, 2) + y2;
+                return `${y1}-${y2}`;
+            }
+            return s;
+        }
+        window._normalizeAy = _normalizeAy;
+
+        function _ayMatches(a, b) {
+            const na = _normalizeAy(a);
+            const nb = _normalizeAy(b);
+            if (!na || !nb) return true;
+            if (na.toLowerCase() === nb.toLowerCase()) return true;
+            if (/^\d{4}$/.test(na) && nb.startsWith(na + '-')) return true;
+            if (/^\d{4}$/.test(nb) && na.startsWith(nb + '-')) return true;
+            return false;
+        }
+
+        function _ttBuiltStorageKey(sectionName, semester, academicYear) {
+            const cleanSec = String(sectionName || '').replace(/_/g, ' ').trim();
+            const semStr = semester ? String(parseInt(semester, 10) || '') : '';
+            const ayStr = _normalizeAy(academicYear || '');
+            if (cleanSec && semStr) {
+                return `sece_tt_built_${cleanSec}__S${semStr}${ayStr ? `__${ayStr}` : ''}`;
+            }
+            return `sece_tt_built_${cleanSec}`;
+        }
+
+        function _filterSectionEntriesBySemAndAy(entries, sectionName, explicitSem = null, explicitAy = null) {
+            const list = Array.isArray(entries) ? entries : [];
+            const secNorm = normalizeSectionCompare(sectionName);
+            const secMatched = list.filter(e => {
+                if (!e || !e.sectionName) return false;
+                if (!secNorm) return true;
+                return normalizeSectionCompare(e.sectionName) === secNorm;
+            });
+            if (secMatched.length === 0) {
+                return { entries: [], semester: explicitSem ? Number(explicitSem) : null, academicYear: _normalizeAy(explicitAy) };
+            }
+            const roleNow = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+            const secObj = Array.isArray(window.dbSectionsCache)
+                ? window.dbSectionsCache.find(s => normalizeSectionCompare(s?.sectionName) === secNorm)
+                : null;
+            const layoutMatch = Array.isArray(window.sectionSemesterLayoutsCache)
+                ? window.sectionSemesterLayoutsCache.find(l => normalizeSectionCompare(l?.sectionName) === secNorm
+                    && (!explicitSem || Number(l.semester) === Number(explicitSem))
+                    && (!explicitAy || _ayMatches(l.academicYear, explicitAy)))
+                : null;
+
+            let targetSem = explicitSem != null && explicitSem !== '' ? Number(explicitSem) : null;
+            let targetAy = explicitAy != null && explicitAy !== '' ? _normalizeAy(explicitAy) : '';
+
+            if (targetSem == null && roleNow === 'STUDENT' && window.currentStudentSemester) {
+                targetSem = Number(window.currentStudentSemester);
+                if (!targetAy && window.currentStudentAcademicYear) targetAy = _normalizeAy(window.currentStudentAcademicYear);
+            }
+            if (targetSem == null && layoutMatch?.semester) {
+                targetSem = Number(layoutMatch.semester);
+                if (!targetAy && layoutMatch.academicYear) targetAy = _normalizeAy(layoutMatch.academicYear);
+            }
+            if (targetSem == null && secObj?.semester) {
+                targetSem = Number(secObj.semester);
+                if (!targetAy && secObj.activeAcademicYear) targetAy = _normalizeAy(secObj.activeAcademicYear);
+            }
+            if (targetSem == null) {
+                const maxS = secMatched.reduce((mx, e) => Math.max(mx, Number(e.semester) || 0), 0);
+                if (maxS > 0) targetSem = maxS;
+            }
+            if (!targetAy) {
+                const semRows = secMatched.filter(e => !targetSem || !e.semester || Number(e.semester) === targetSem);
+                if (layoutMatch?.academicYear && (!targetSem || Number(layoutMatch.semester) === targetSem)) {
+                    targetAy = _normalizeAy(layoutMatch.academicYear);
+                } else {
+                    const lastWithAy = [...semRows].reverse().find(e => e.academicYear);
+                    if (lastWithAy?.academicYear) targetAy = _normalizeAy(lastWithAy.academicYear);
+                }
+            }
+
+            let out = secMatched.filter(e => !targetSem || !e.semester || Number(e.semester) === targetSem);
+            if (targetAy) {
+                const ayFiltered = out.filter(e => !e.academicYear || _ayMatches(e.academicYear, targetAy));
+                if (ayFiltered.length > 0 || explicitAy) {
+                    out = ayFiltered;
+                }
+            }
+            return { entries: out, semester: targetSem, academicYear: targetAy };
+        }
+
+        function _resolveSectionTtLayout(sectionName, targetSemester = null, targetAcademicYear = null) {
             const cleanSec = String(sectionName || '').replace(/_/g, ' ').trim();
             const lowSec = cleanSec.toLowerCase();
-            if (lowSec && window._studentDashboardLayoutBySection[lowSec]?.columns?.length) {
+            const normSem = (targetSemester != null && targetSemester !== '') ? Number(targetSemester) : null;
+            const normAy = _normalizeAy(targetAcademicYear || '');
+            const roleNow = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+
+            // Student dashboard payload already carries exact semester+AY layout for that student
+            if (lowSec && roleNow === 'STUDENT' && (normSem == null || normSem === Number(window.currentStudentSemester || 0))
+                && window._studentDashboardLayoutBySection[lowSec]?.columns?.length) {
                 const hit = window._studentDashboardLayoutBySection[lowSec];
                 return { columns: hit.columns, headers: hit.headers || {} };
             }
+
+            // Per-semester + academic-year DB layout store
+            if (cleanSec && Array.isArray(window.sectionSemesterLayoutsCache) && window.sectionSemesterLayoutsCache.length > 0) {
+                const secNorm = normalizeSectionCompare(cleanSec);
+                const matches = window.sectionSemesterLayoutsCache.filter(l => normalizeSectionCompare(l?.sectionName) === secNorm);
+                const picked = matches.find(l =>
+                    (!normSem || Number(l.semester) === normSem) && (!normAy || _ayMatches(l.academicYear, normAy)) && l.timetableLayoutJson
+                ) || (!normAy ? matches.find(l => (!normSem || Number(l.semester) === normSem) && l.timetableLayoutJson) : null);
+                if (picked?.timetableLayoutJson) {
+                    try {
+                        const parsed = JSON.parse(picked.timetableLayoutJson);
+                        if (Array.isArray(parsed?.columns) && parsed.columns.length > 0) {
+                            return { columns: parsed.columns, headers: parsed.headers || {} };
+                        }
+                    } catch (_) { }
+                }
+            }
+
+            // Check scoped localStorage snapshot
+            if (cleanSec && normSem) {
+                try {
+                    const scopedKey = _ttBuiltStorageKey(cleanSec, normSem, normAy);
+                    const scoped = JSON.parse(localStorage.getItem(scopedKey) || 'null');
+                    if (Array.isArray(scoped?.columns) && scoped.columns.length > 0) {
+                        return { columns: scoped.columns, headers: scoped.headers || {} };
+                    }
+                } catch (_) { }
+            }
+
+            if (lowSec && normSem == null && window._studentDashboardLayoutBySection[lowSec]?.columns?.length) {
+                const hit = window._studentDashboardLayoutBySection[lowSec];
+                return { columns: hit.columns, headers: hit.headers || {} };
+            }
+
             if (cleanSec && Array.isArray(window.dbSectionsCache)) {
                 const secObj = window.dbSectionsCache.find(s =>
                     String(s?.sectionName || '').replace(/_/g, ' ').trim().toLowerCase() === lowSec
                 );
-                if (secObj?.timetableLayoutJson) {
+                const secSemOk = !normSem || !secObj?.semester || Number(secObj.semester) === normSem;
+                const secAyOk = !normAy || !secObj?.activeAcademicYear || _ayMatches(secObj.activeAcademicYear, normAy);
+                if (secObj?.timetableLayoutJson && secSemOk && secAyOk) {
                     try {
                         const parsed = JSON.parse(secObj.timetableLayoutJson);
                         if (Array.isArray(parsed?.columns) && parsed.columns.length > 0) {
@@ -4968,13 +5104,16 @@ async function initSubstitutionModal() {
             if (cleanSec) {
                 try {
                     const localBuilt = JSON.parse(localStorage.getItem(`sece_tt_built_${cleanSec}`) || 'null');
-                    if (Array.isArray(localBuilt?.columns) && localBuilt.columns.length > 0) {
+                    const builtSemOk = !normSem || !localBuilt?.metadata?.semester || Number(localBuilt.metadata.semester) === normSem;
+                    if (Array.isArray(localBuilt?.columns) && localBuilt.columns.length > 0 && builtSemOk) {
                         return { columns: localBuilt.columns, headers: localBuilt.headers || {} };
                     }
-                    const manualCols = JSON.parse(localStorage.getItem('mc_tt_cols_' + cleanSec) || 'null');
-                    const manualData = JSON.parse(localStorage.getItem('class_tt_' + cleanSec) || 'null');
-                    if (Array.isArray(manualCols) && manualCols.length > 0) {
-                        return { columns: manualCols, headers: manualData?._headers || {} };
+                    if (!normSem) {
+                        const manualCols = JSON.parse(localStorage.getItem('mc_tt_cols_' + cleanSec) || 'null');
+                        const manualData = JSON.parse(localStorage.getItem('class_tt_' + cleanSec) || 'null');
+                        if (Array.isArray(manualCols) && manualCols.length > 0) {
+                            return { columns: manualCols, headers: manualData?._headers || {} };
+                        }
                     }
                 } catch (_) { }
             }
@@ -5072,17 +5211,18 @@ async function initSubstitutionModal() {
             // --- End Custom Manual Override ---
 
             let data = null;
+            let activeGridSem = null;
+            let activeGridAy = '';
             if (window.currentTimetableEntries && window.currentTimetableEntries.length > 0) {
-                let filteredEntries = window.currentTimetableEntries;
-                if (typeof currentSection !== 'undefined' && currentSection) {
-                    let q1 = currentSection.toUpperCase();
-                    let q2 = currentSection.replace('_', ' ').toUpperCase();
-                    filteredEntries = filteredEntries.filter(e => {
-                        if (!e.sectionName) return false;
-                        let sName = e.sectionName.toUpperCase();
-                        return sName === q1 || sName === q2 || sName.includes(q1) || sName.includes(q2);
-                    });
-                }
+                const scopedRes = _filterSectionEntriesBySemAndAy(
+                    window.currentTimetableEntries,
+                    typeof currentSection !== 'undefined' ? currentSection : '',
+                    roleForGrid === 'STUDENT' ? window.currentStudentSemester : null,
+                    roleForGrid === 'STUDENT' ? window.currentStudentAcademicYear : null
+                );
+                const filteredEntries = scopedRes.entries;
+                activeGridSem = scopedRes.semester;
+                activeGridAy = scopedRes.academicYear;
                 if (filteredEntries.length > 0) {
                     data = {};
                     days.forEach(day => {
@@ -5129,7 +5269,11 @@ async function initSubstitutionModal() {
                 }
             }
 
-            const layout = _resolveSectionTtLayout(secString || currentSection);
+            if (activeGridSem == null && roleForGrid === 'STUDENT' && window.currentStudentSemester) {
+                activeGridSem = window.currentStudentSemester;
+                activeGridAy = window.currentStudentAcademicYear || '';
+            }
+            const layout = _resolveSectionTtLayout(secString || currentSection, activeGridSem, activeGridAy);
             const gridCols = (Array.isArray(layout.columns) && layout.columns.length > 0)
                 ? layout.columns
                 : _defaultSectionTtColumns();
@@ -5241,15 +5385,20 @@ async function initSubstitutionModal() {
             try {
                 const token = localStorage.getItem('jwt_token');
                 if (!token) return [];
-                const [res, secRes] = await Promise.all([
+                const [res, secRes, semLayoutRes] = await Promise.all([
                     apiFetch('/api/timetable'),
                     (!Array.isArray(window.dbSectionsCache) || window.dbSectionsCache.length === 0)
                         ? apiFetch('/api/sections').catch(() => null)
-                        : Promise.resolve(null)
+                        : Promise.resolve(null),
+                    apiFetch('/api/sections/semester-timetables').catch(() => null)
                 ]);
                 if (secRes && secRes.ok) {
                     const secList = await secRes.json().catch(() => null);
                     if (Array.isArray(secList)) window.dbSectionsCache = secList;
+                }
+                if (semLayoutRes && semLayoutRes.ok) {
+                    const semList = await semLayoutRes.json().catch(() => null);
+                    if (Array.isArray(semList)) window.sectionSemesterLayoutsCache = semList;
                 }
                 if (!res || !res.ok) return [];
                 const entries = await res.json();
@@ -5258,7 +5407,14 @@ async function initSubstitutionModal() {
 
                 if (typeof getEffectiveRole === 'function' && getEffectiveRole() === 'STUDENT') {
                     if (window.currentTimetableEntries.length > 0) {
-                        const firstSec = window.currentTimetableEntries[0].sectionName;
+                        const firstEntry = window.currentTimetableEntries[0];
+                        if (firstEntry.semester && !window.currentStudentSemester) {
+                            window.currentStudentSemester = firstEntry.semester;
+                        }
+                        if (firstEntry.academicYear && !window.currentStudentAcademicYear) {
+                            window.currentStudentAcademicYear = firstEntry.academicYear;
+                        }
+                        const firstSec = firstEntry.sectionName;
                         if (firstSec) {
                             currentSection = firstSec;
                             window.currentSection = firstSec;
@@ -5350,10 +5506,15 @@ async function initSubstitutionModal() {
             // Derive live course rows from DB entries or saved grid for currentSection when available
             const dynamicMap = new Map();
             const activeSec = (typeof window.currentSection !== 'undefined' && window.currentSection) ? window.currentSection : currentSection;
-            const secFilter = activeSec ? String(activeSec).replace('_', ' ').toUpperCase() : '';
+            const roleForRef = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
             if (window.currentTimetableEntries && window.currentTimetableEntries.length > 0) {
-                window.currentTimetableEntries.forEach(e => {
-                    if (secFilter && e.sectionName && e.sectionName.toUpperCase() !== secFilter && !e.sectionName.toUpperCase().includes(secFilter)) return;
+                const scopedRef = _filterSectionEntriesBySemAndAy(
+                    window.currentTimetableEntries,
+                    activeSec,
+                    roleForRef === 'STUDENT' ? window.currentStudentSemester : null,
+                    roleForRef === 'STUDENT' ? window.currentStudentAcademicYear : null
+                );
+                scopedRef.entries.forEach(e => {
                     const sub = e.subjectName || e.subjectCode || '';
                     if (!sub || sub.toUpperCase() === 'FREE') return;
                     const fac = e.teacherName || '-';
@@ -6048,9 +6209,10 @@ async function initSubstitutionModal() {
             if (!grid) return;
             const secObj = (window.dbSectionsCache || []).find(s => String(s.sectionName || '').toLowerCase() === String(sectionName).toLowerCase());
             const sem = (secObj && secObj.semester) ? parseInt(secObj.semester, 10) : (parseInt(window.currentTimetableSemester || '3', 10) || 3);
+            const ay = (secObj && secObj.activeAcademicYear) || window.currentTimetableAcademicYear || '';
             apiFetch('/api/timetable/save-manual', {
                 method: 'POST',
-                body: JSON.stringify({ section: sectionName, semester: sem, grid })
+                body: JSON.stringify({ section: sectionName, semester: sem, academicYear: ay, grid })
             }).then(async res => {
                 if (res && res.ok) {
                     _facultyTimetableBackfillToken = null;
@@ -6062,7 +6224,7 @@ async function initSubstitutionModal() {
                     }
                     window.dbSectionsCache = null;
                     if (typeof syncLeavePlannerSectionTimetables === 'function') {
-                        syncLeavePlannerSectionTimetables([fullSectionName], true).catch(() => {});
+                        syncLeavePlannerSectionTimetables([sectionName], true).catch(() => {});
                     }
                 } else if (res && res.status === 409) {
                     const errBody = await res.json().catch(() => ({}));
@@ -9734,20 +9896,24 @@ async function initSubstitutionModal() {
             }
 
             let detectedSemester = null;
+            let detectedAy = '';
             if (!usedManualOverride) {
                 let loadedFromDb = false;
                 if (Array.isArray(window.currentTimetableEntries) && window.currentTimetableEntries.length > 0) {
-                    const q1 = secString.toUpperCase();
-                    const q2 = secString.replace(/\s+/g, '_').toUpperCase();
-                    const filteredEntries = window.currentTimetableEntries.filter(e => {
-                        if (!e || !e.sectionName) return false;
-                        const sName = String(e.sectionName).replace(/_/g, ' ').trim().toUpperCase();
-                        return !secString || sName === q1 || sName === q2 || normalizeSectionCompare(sName) === normalizeSectionCompare(secString);
-                    });
+                    const scopedExp = _filterSectionEntriesBySemAndAy(
+                        window.currentTimetableEntries,
+                        secString,
+                        roleNow === 'STUDENT' ? window.currentStudentSemester : null,
+                        roleNow === 'STUDENT' ? window.currentStudentAcademicYear : null
+                    );
+                    const filteredEntries = scopedExp.entries;
+                    if (scopedExp.semester) detectedSemester = scopedExp.semester;
+                    if (scopedExp.academicYear) detectedAy = scopedExp.academicYear;
                     if (filteredEntries.length > 0) {
                         loadedFromDb = true;
                         filteredEntries.forEach(entry => {
                             if (!detectedSemester && entry.semester) detectedSemester = entry.semester;
+                            if (!detectedAy && entry.academicYear) detectedAy = entry.academicYear;
                             const day = entry.day;
                             const pIdx = (entry.slotNumber || 1) - 1;
                             if (pIdx >= 0 && pIdx < 8 && gridData[day]) {
@@ -9765,6 +9931,9 @@ async function initSubstitutionModal() {
                             }
                         });
                     }
+                }
+                if (detectedSemester || detectedAy) {
+                    layout = _resolveSectionTtLayout(secString || currentSection, detectedSemester, detectedAy);
                 }
                 if (!loadedFromDb && !(roleNow === 'STUDENT' && window.currentTimetableEntriesLoaded)) {
                     const savedAll = typeof loadSavedTimetable === 'function' ? loadSavedTimetable() : timetableData;
@@ -9818,11 +9987,17 @@ async function initSubstitutionModal() {
             let ayStartYear = 2026;
             const calStart = window._activeAcademicCalendar?.startDate || '';
             if (/^\d{4}/.test(calStart)) ayStartYear = parseInt(calStart.slice(0, 4), 10) || 2026;
+            if (detectedAy && /^\d{4}/.test(detectedAy)) {
+                ayStartYear = parseInt(detectedAy.slice(0, 4), 10) || ayStartYear;
+            }
             const domAy = (document.getElementById('ayTextHeader')?.value || document.getElementById('ayTextHeader')?.innerText || '').trim();
             const batchStart = (secObj?.batchStartYear) || (ayStartYear - (yrNum - 1));
             const batchEnd = (secObj?.batchEndYear) || (batchStart + 4);
             const batchText = `${batchStart} - ${batchEnd}`;
-            const ayText = /^\d{4}\s*-\s*\d{4}$/.test(domAy) ? domAy : `${ayStartYear} - ${ayStartYear + 1}`;
+            const formattedDetectedAy = detectedAy && /^(\d{4})-(\d{4})$/.test(detectedAy)
+                ? `${detectedAy.slice(0, 4)} - ${detectedAy.slice(5, 9)}`
+                : (detectedAy && /^\d{4}$/.test(detectedAy) ? `${detectedAy} - ${parseInt(detectedAy, 10) + 1}` : '');
+            const ayText = formattedDetectedAy || (/^\d{4}\s*-\s*\d{4}$/.test(domAy) ? domAy : `${ayStartYear} - ${ayStartYear + 1}`);
             const wefRaw = window._activeAcademicCalendar?.startDate || todayDateStr();
             const wefFormatted = /^\d{4}-\d{2}-\d{2}$/.test(wefRaw) ? `${wefRaw.slice(8, 10)}.${wefRaw.slice(5, 7)}.${wefRaw.slice(0, 4)}` : wefRaw;
 
@@ -12928,6 +13103,11 @@ async function initSubstitutionModal() {
                     depts.map(d => `<option value="${d}">${d}</option>`).join('');
 
                 document.getElementById('avtSectionSelect').innerHTML = '<option value="">Select Department First...</option>';
+                const ayInput = document.getElementById('avtAcademicYearInput');
+                if (ayInput && !ayInput.value.trim()) {
+                    const domAy = (document.getElementById('ayTextHeader')?.value || document.getElementById('ayTextHeader')?.innerText || '').trim();
+                    ayInput.value = _normalizeAy(domAy) || '2026-2027';
+                }
                 const fileInput = document.getElementById('avtOcrFileInput');
                 if (fileInput) fileInput.value = '';
                 const uploadStatus = document.getElementById('avtOcrStatus');
@@ -12935,7 +13115,69 @@ async function initSubstitutionModal() {
                     uploadStatus.className = 'small mt-2 d-none';
                     uploadStatus.textContent = '';
                 }
+                apiFetch('/api/sections/semester-timetables').then(async r => {
+                    if (r && r.ok) {
+                        const list = await r.json().catch(() => null);
+                        if (Array.isArray(list)) window.sectionSemesterLayoutsCache = list;
+                    }
+                }).catch(() => {});
             };
+
+            function _applyExtractedAvtMetadata(meta) {
+                if (!meta || typeof meta !== 'object') return;
+                const batchEl = document.getElementById('avtBatchInput');
+                const deptEl = document.getElementById('avtDeptSelect');
+                const secEl = document.getElementById('avtSectionSelect');
+                const yearEl = document.getElementById('avtYearSelect');
+                const semEl = document.getElementById('avtSemesterSelect');
+                const ayEl = document.getElementById('avtAcademicYearInput');
+
+                if (batchEl && meta.batchStartYear && /^\d{4}$/.test(String(meta.batchStartYear))) {
+                    batchEl.value = String(meta.batchStartYear);
+                }
+                if (ayEl && meta.academicYear) {
+                    ayEl.value = _normalizeAy(meta.academicYear) || String(meta.academicYear);
+                }
+
+                let targetDept = String(meta.department || '').trim().toUpperCase();
+                if (targetDept === 'AIDS') targetDept = 'AI&DS';
+                if (targetDept === 'AIML') targetDept = 'AI&ML';
+                if (deptEl && targetDept) {
+                    let deptOpt = Array.from(deptEl.options).find(o => o.value.toUpperCase() === targetDept);
+                    if (!deptOpt) {
+                        const opt = document.createElement('option');
+                        opt.value = targetDept;
+                        opt.textContent = targetDept;
+                        deptEl.appendChild(opt);
+                    }
+                    deptEl.value = targetDept;
+                    window.avtDeptChanged(targetDept);
+                }
+
+                const yrRomanMap = { I: '1', II: '2', III: '3', IV: '4', '1': '1', '2': '2', '3': '3', '4': '4' };
+                const yrKey = yrRomanMap[String(meta.year || meta.yearNumber || '').trim().toUpperCase()] || '';
+                if (yearEl && yrKey) {
+                    yearEl.value = yrKey;
+                }
+                if (semEl && meta.semester) {
+                    const semInt = parseInt(meta.semester, 10);
+                    if (semInt >= 1 && semInt <= 8) semEl.value = String(semInt);
+                }
+
+                const secFullName = String(meta.sectionName || (meta.year && targetDept && meta.sectionCode ? `${meta.year} ${targetDept} ${meta.sectionCode}` : '')).trim();
+                if (secEl && secFullName) {
+                    let secOpt = Array.from(secEl.options).find(o => normalizeSectionCompare(o.value) === normalizeSectionCompare(secFullName));
+                    if (!secOpt) {
+                        const opt = document.createElement('option');
+                        opt.value = secFullName;
+                        opt.textContent = secFullName;
+                        secEl.appendChild(opt);
+                    }
+                    secEl.value = secEl.value && normalizeSectionCompare(secEl.value) === normalizeSectionCompare(secFullName)
+                        ? secEl.value
+                        : (Array.from(secEl.options).find(o => normalizeSectionCompare(o.value) === normalizeSectionCompare(secFullName))?.value || secFullName);
+                }
+            }
 
             window.avtDeptChanged = function (deptName) {
                 const sectionSelect = document.getElementById('avtSectionSelect');
@@ -12962,19 +13204,29 @@ async function initSubstitutionModal() {
                 );
             }
 
-            function loadBuilderTtColumns(sectionName) {
+            function loadBuilderTtColumns(sectionName, semester = null, academicYear = null) {
                 const cleanSec = String(sectionName || window.currentTimetableSection || '').trim();
+                const targetSem = semester != null ? semester : (window.currentTimetableSemester || null);
+                const targetAy = academicYear != null ? academicYear : (window.currentTimetableAcademicYear || null);
                 if (cleanSec) {
-                    const resolved = _resolveSectionTtLayout(cleanSec);
+                    const resolved = _resolveSectionTtLayout(cleanSec, targetSem, targetAy);
                     if (Array.isArray(resolved?.columns) && resolved.columns.length > 0 && (resolved.headers && Object.keys(resolved.headers).length > 0)) {
                         builderTtColumns = JSON.parse(JSON.stringify(resolved.columns));
                         return;
                     }
                     try {
-                        const savedSec = JSON.parse(localStorage.getItem(`sece_tt_built_${cleanSec}`) || 'null');
-                        if (Array.isArray(savedSec?.columns) && savedSec.columns.length > 0) {
-                            builderTtColumns = savedSec.columns;
+                        const scopedKey = _ttBuiltStorageKey(cleanSec, targetSem, targetAy);
+                        const savedScoped = JSON.parse(localStorage.getItem(scopedKey) || 'null');
+                        if (Array.isArray(savedScoped?.columns) && savedScoped.columns.length > 0) {
+                            builderTtColumns = savedScoped.columns;
                             return;
+                        }
+                        if (!targetSem) {
+                            const savedSec = JSON.parse(localStorage.getItem(`sece_tt_built_${cleanSec}`) || 'null');
+                            if (Array.isArray(savedSec?.columns) && savedSec.columns.length > 0) {
+                                builderTtColumns = savedSec.columns;
+                                return;
+                            }
                         }
                     } catch (_) { }
                 }
@@ -13001,10 +13253,11 @@ async function initSubstitutionModal() {
                     saveBuilderTtColumns();
                     window.renderTimetableBuilderGrid(targetSec || '', {
                         columnsOverride: builderTtColumns,
-                        headersOverride: ttData.__headers || {}
+                        headersOverride: ttData.__headers || {},
+                        skipSavedLoad: true
                     });
                 } else {
-                    loadBuilderTtColumns(targetSec);
+                    loadBuilderTtColumns(targetSec, window.currentTimetableSemester, window.currentTimetableAcademicYear);
                 }
 
                 if (ttData?.__headers && typeof ttData.__headers === 'object') {
@@ -13175,28 +13428,51 @@ async function initSubstitutionModal() {
                 const tbody = document.getElementById('ttBuilderGrid');
                 if (!tbody || !thead) return;
                 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                const targetSem = parseInt(options?.semester || window.currentTimetableSemester || '3', 10) || 3;
+                const targetAy = _normalizeAy(options?.academicYear || window.currentTimetableAcademicYear || '2026-2027') || '2026-2027';
 
-                const savedDataStr = localStorage.getItem(`sece_tt_built_${section}`);
-                let savedData = null;
-                if (savedDataStr) {
-                    try { savedData = JSON.parse(savedDataStr); } catch (e) { }
+                const badgeEl = document.getElementById('ttBuilderTargetBadge');
+                if (badgeEl) {
+                    badgeEl.textContent = `${section} • Sem ${targetSem} • AY ${targetAy}`;
                 }
-                if ((!savedData || !savedData.grid) && Array.isArray(window.currentTimetableEntries)) {
-                    const secEntries = window.currentTimetableEntries.filter(
-                        e => String(e.sectionName || '').trim().toLowerCase() === String(section).trim().toLowerCase()
-                    );
-                    if (secEntries.length > 0) {
-                        savedData = savedData || { advisor: '', tutors: '', headers: {}, grid: {} };
-                        savedData.grid = savedData.grid || {};
-                        secEntries.forEach(entry => {
-                            if (!entry.day || !entry.slotNumber) return;
-                            const dGrid = savedData.grid[entry.day] || (savedData.grid[entry.day] = {});
-                            const key = entry.slotNumber === 8 ? 'ACT' : ('P' + entry.slotNumber);
-                            const sub = entry.subjectName || entry.subjectCode || '';
-                            const fac = entry.assignedFaculty || entry.teacherName || '';
-                            const ven = entry.assignedVenue || entry.roomNumber || entry.labName || '';
-                            if (sub) dGrid[key] = [sub, fac, ven].filter(Boolean).join(', ');
-                        });
+
+                let savedData = null;
+                if (!options?.skipSavedLoad) {
+                    const scopedKey = _ttBuiltStorageKey(section, targetSem, targetAy);
+                    const savedScopedStr = localStorage.getItem(scopedKey);
+                    if (savedScopedStr) {
+                        try { savedData = JSON.parse(savedScopedStr); } catch (e) { }
+                    }
+                    if (!savedData) {
+                        const fallbackStr = localStorage.getItem(`sece_tt_built_${section}`);
+                        if (fallbackStr) {
+                            try {
+                                const cand = JSON.parse(fallbackStr);
+                                const candSem = cand?.metadata?.semester ? parseInt(cand.metadata.semester, 10) : null;
+                                const candAy = _normalizeAy(cand?.metadata?.academicYear || '');
+                                if ((!candSem || candSem === targetSem) && (!candAy || _ayMatches(candAy, targetAy))) {
+                                    savedData = cand;
+                                }
+                            } catch (e) { }
+                        }
+                    }
+                    if ((!savedData || !savedData.grid) && Array.isArray(window.currentTimetableEntries)) {
+                        const secEntries = _filterSectionEntriesBySemAndAy(
+                            window.currentTimetableEntries, section, targetSem, targetAy
+                        ).entries;
+                        if (secEntries.length > 0) {
+                            savedData = savedData || { advisor: '', tutors: '', headers: {}, grid: {} };
+                            savedData.grid = savedData.grid || {};
+                            secEntries.forEach(entry => {
+                                if (!entry.day || !entry.slotNumber) return;
+                                const dGrid = savedData.grid[entry.day] || (savedData.grid[entry.day] = {});
+                                const key = entry.slotNumber === 8 ? 'ACT' : ('P' + entry.slotNumber);
+                                const sub = entry.subjectName || entry.subjectCode || '';
+                                const fac = entry.assignedFaculty || entry.teacherName || '';
+                                const ven = entry.assignedVenue || entry.roomNumber || entry.labName || '';
+                                if (sub) dGrid[key] = [sub, fac, ven].filter(Boolean).join(', ');
+                            });
+                        }
                     }
                 }
 
@@ -13244,9 +13520,9 @@ async function initSubstitutionModal() {
                 if (Array.isArray(options?.columnsOverride) && options.columnsOverride.length > 0) {
                     builderTtColumns = JSON.parse(JSON.stringify(options.columnsOverride));
                 } else {
-                    loadBuilderTtColumns(section);
+                    loadBuilderTtColumns(section, targetSem, targetAy);
                 }
-                const resolvedSec = (!options?.headersOverride && section) ? _resolveSectionTtLayout(section) : null;
+                const resolvedSec = (!options?.headersOverride && section) ? _resolveSectionTtLayout(section, targetSem, targetAy) : null;
                 const headers = options?.headersOverride || (savedData && savedData.headers) || (resolvedSec && resolvedSec.headers) || {};
 
                 let headHtml = `<tr><th style="width: 90px;">Day</th>`;
@@ -13287,19 +13563,21 @@ async function initSubstitutionModal() {
                 const section = window.currentTimetableSection;
                 if (!section) return;
                 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                const normAySave = _normalizeAy(window.currentTimetableAcademicYear || document.getElementById('avtAcademicYearInput')?.value || '2026-2027') || '2026-2027';
                 const data = {
                     advisor: document.getElementById('ttBuildAdvisor').value.trim(),
                     tutors: document.getElementById('ttBuildTutors').value.trim(),
                     metadata: {
                         batch: window.currentTimetableBatch || '2024',
                         year: window.currentTimetableYear || '2',
-                        semester: window.currentTimetableSemester || '3'
+                        semester: window.currentTimetableSemester || '3',
+                        academicYear: normAySave
                     },
                     headers: {},
                     grid: {}
                 };
 
-                loadBuilderTtColumns(section);
+                loadBuilderTtColumns(section, data.metadata.semester, normAySave);
                 data.columns = JSON.parse(JSON.stringify(builderTtColumns));
                 builderTtColumns.forEach(col => {
                     const hEl = document.getElementById(`ttBuildHdr_${col.key}`);
@@ -13458,12 +13736,17 @@ async function initSubstitutionModal() {
                     }
 
                     const semInt = parseInt(data.metadata.semester, 10) || 3;
+                    const batchInt = parseInt(data.metadata.batch, 10) || null;
+                    const scopedKeySave = _ttBuiltStorageKey(section, semInt, normAySave);
                     const catalogPayload = Array.isArray(window._pendingOcrCourseCatalog) ? window._pendingOcrCourseCatalog : [];
                     const res = await apiFetch('/api/timetable/save-manual', {
                         method: 'POST',
                         body: JSON.stringify({
                             section: section,
                             semester: semInt,
+                            academicYear: normAySave,
+                            year: data.metadata.year,
+                            batchStartYear: batchInt,
                             grid: data.grid,
                             columns: data.columns,
                             headers: data.headers,
@@ -13473,6 +13756,7 @@ async function initSubstitutionModal() {
                     if (res && res.ok) {
                         const resData = await res.json();
                         _facultyTimetableBackfillToken = null;
+                        localStorage.setItem(scopedKeySave, JSON.stringify(data));
                         localStorage.setItem(`sece_tt_built_${section}`, JSON.stringify(data));
                         localStorage.removeItem('class_tt_' + section);
                         window._studentDashboardLayoutBySection[String(section).replace(/_/g, ' ').trim().toLowerCase()] = {
@@ -13551,8 +13835,9 @@ async function initSubstitutionModal() {
                 const section = document.getElementById('avtSectionSelect').value;
                 const year = document.getElementById('avtYearSelect').value;
                 const semester = document.getElementById('avtSemesterSelect').value;
+                const academicYear = _normalizeAy(document.getElementById('avtAcademicYearInput')?.value || '2026-2027') || '2026-2027';
 
-                if (!batch || !dept || !section || !year || !semester) {
+                if (!batch || !dept || !section || !year || !semester || !academicYear) {
                     alert("Please fill all fields."); return;
                 }
                 window.currentTimetableBatch = batch;
@@ -13560,12 +13845,13 @@ async function initSubstitutionModal() {
                 window.currentTimetableSection = section;
                 window.currentTimetableYear = year;
                 window.currentTimetableSemester = semester;
+                window.currentTimetableAcademicYear = academicYear;
 
-                window.renderTimetableBuilderGrid(section);
+                window.renderTimetableBuilderGrid(section, { semester, academicYear });
                 if (pendingClassTimetableOcr) {
                     applyExtractedClassTimetable(pendingClassTimetableOcr);
                     pendingClassTimetableOcr = null;
-                    showToast('Timetable Extracted', `Review the OCR results for ${section} and save the timetable when ready.`, 'success');
+                    showToast('Timetable Extracted', `Review the OCR results for ${section} (Sem ${semester}, AY ${academicYear}) and save the timetable when ready.`, 'success');
                 }
                 const selectionModalEl = bootstrap.Modal.getInstance(document.getElementById('adminViewEditTimetableModal'));
                 if (selectionModalEl) selectionModalEl.hide();
@@ -13632,6 +13918,10 @@ async function initSubstitutionModal() {
                         if ((!Array.isArray(ttData.__courseCatalog) || ttData.__courseCatalog.length === 0) && Array.isArray(payload.courseCatalog)) {
                             ttData.__courseCatalog = payload.courseCatalog;
                         }
+                        const mergedMeta = { ...(ttData.__metadata || {}), ...(payload.metadata || {}) };
+                        if (Object.keys(mergedMeta).length > 0) {
+                            _applyExtractedAvtMetadata(mergedMeta);
+                        }
                     }
 
                     const facDedupSummary = typeof window._analyzeAndDeduplicateExtractedFaculty === 'function'
@@ -13644,8 +13934,9 @@ async function initSubstitutionModal() {
                     const section = document.getElementById('avtSectionSelect')?.value;
                     const year = document.getElementById('avtYearSelect')?.value;
                     const semester = document.getElementById('avtSemesterSelect')?.value;
+                    const academicYear = _normalizeAy(document.getElementById('avtAcademicYearInput')?.value || '2026-2027') || '2026-2027';
                     const dedupMsgSuffix = facDedupSummary.notice ? ` ${facDedupSummary.notice}` : '';
-                    if (!batch || !dept || !section || !year || !semester) {
+                    if (!batch || !dept || !section || !year || !semester || !academicYear) {
                         setStatus(`Timetable extracted. Select the target class above, then click View / Edit Timetable to review the periods.${dedupMsgSuffix}`, 'success');
                         showToast('Timetable Extracted', `Select the target class and open the editor to review the OCR results.${dedupMsgSuffix}`, 'success');
                         return;
@@ -13656,14 +13947,15 @@ async function initSubstitutionModal() {
                     window.currentTimetableSection = section;
                     window.currentTimetableYear = year;
                     window.currentTimetableSemester = semester;
-                    window.renderTimetableBuilderGrid(section);
+                    window.currentTimetableAcademicYear = academicYear;
+                    window.renderTimetableBuilderGrid(section, { semester, academicYear, skipSavedLoad: true });
                     applyExtractedClassTimetable(pendingClassTimetableOcr);
                     pendingClassTimetableOcr = null;
 
                     const selectionModal = bootstrap.Modal.getInstance(document.getElementById('adminViewEditTimetableModal'));
                     if (selectionModal) selectionModal.hide();
                     new bootstrap.Modal(document.getElementById('timetableBuilderModal')).show();
-                    showToast('Timetable Extracted', `Review the OCR results for ${section} and save the timetable when ready.${dedupMsgSuffix}`, 'success');
+                    showToast('Timetable Extracted', `Review the OCR results for ${section} (Sem ${semester}, AY ${academicYear}) and save the timetable when ready.${dedupMsgSuffix}`, 'success');
                 } catch (error) {
                     console.error('Class timetable OCR upload failed:', error);
                     const message = error?.message || _INVALID_TT_FILE_MSG;
@@ -14020,7 +14312,8 @@ async function initSubstitutionModal() {
                     if (nameBox) nameBox.innerText = data.status.replace(/_/g, " ");
                     if (timeBox) timeBox.innerText = "--:--";
 
-                    window.currentStudentSemester = data.student?.semester || null;
+                    window.currentStudentSemester = data.student?.semester || data.semester || null;
+                    window.currentStudentAcademicYear = data.student?.academicYear || data.academicYear || '';
                     window.awaitingStudentTimetable = Boolean(data.awaitingTimetable);
 
                     if (data.awaitingTimetable) {
@@ -17681,9 +17974,46 @@ async function initSubstitutionModal() {
                     sctx.drawImage(crop, gx, gy);
                 });
 
-                const [cellRes, refMap] = await Promise.all([
+                const _extractBannerMetaViaOcr = async () => {
+                    if (headerTopY <= 30) return {};
+                    try {
+                        const metaCrop = _renderSmoothOcrCrop(base, 0, Math.round(headerTopY * 0.15), w, headerTopY, 2.2);
+                        const metaRes = await Tesseract.recognize(metaCrop.toDataURL('image/png'), 'eng');
+                        const mTxt = String(metaRes?.data?.text || '');
+                        const meta = {};
+                        const secM = mTxt.match(/\b(I|II|III|IV)\s+(CSE|IT|AI\s*&\s*DS|AI\s*&\s*ML|AIDS|AIML|ECE|EEE|MECH|CSBS|CIVIL)\s+([A-Z])\b/);
+                        if (secM) {
+                            meta.year = secM[1].trim();
+                            meta.department = secM[2].replace(/\s+/g, '').toUpperCase();
+                            meta.sectionCode = secM[3].trim().toUpperCase();
+                            meta.sectionName = `${meta.year} ${meta.department} ${meta.sectionCode}`;
+                        }
+                        const semM = mTxt.match(/(?:\b(VIII|VII|VI|V|IV|III|II|I|[1-8])(?:st|nd|rd|th)?\s*(?:Semester|Sem\.?)\b|\b(?:Semester|Sem\.?)\s*[:=-]?\s*(VIII|VII|VI|V|IV|III|II|I|[1-8])\b)/i);
+                        if (semM) {
+                            const rawS = (semM[1] || semM[2] || '').trim().toUpperCase();
+                            const semRomMap = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8 };
+                            const sVal = semRomMap[rawS] || parseInt(rawS, 10);
+                            if (sVal >= 1 && sVal <= 8) meta.semester = String(sVal);
+                        }
+                        const ayM = mTxt.match(/Academic\s*Year\s*[:=-]?\s*(\d{4})(?:\s*[-–—/to]+\s*(\d{2,4}))?/i);
+                        if (ayM) {
+                            const y1 = ayM[1];
+                            let y2 = ayM[2] || '';
+                            if (y2.length === 2) y2 = y1.slice(0, 2) + y2;
+                            meta.academicYear = y2 ? `${y1}-${y2}` : y1;
+                        }
+                        const batchM = mTxt.match(/Batch\s*[:=-]?\s*(\d{4})/i);
+                        if (batchM) meta.batchStartYear = batchM[1];
+                        return meta;
+                    } catch (_) {
+                        return {};
+                    }
+                };
+
+                const [cellRes, refMap, ocrMeta] = await Promise.all([
                     Tesseract.recognize(sprite.toDataURL('image/png'), 'eng'),
-                    _extractCourseRefDictFromCanvas(base, lum, hLines, w, h, gridBotY).catch(() => [])
+                    _extractCourseRefDictFromCanvas(base, lum, hLines, w, h, gridBotY).catch(() => []),
+                    _extractBannerMetaViaOcr()
                 ]);
 
                 const cellBuckets = cells.map(() => []);
@@ -17732,6 +18062,9 @@ async function initSubstitutionModal() {
                 if (extractedColumns.length >= 4) {
                     grid.__columns = extractedColumns;
                     grid.__headers = extractedHeaders;
+                }
+                if (ocrMeta && Object.keys(ocrMeta).length > 0) {
+                    grid.__metadata = ocrMeta;
                 }
                 grid.__courseCatalog = Array.isArray(refMap) ? refMap : [];
                 return _validateExtractedTimetableData(grid).valid ? grid : null;
@@ -18345,10 +18678,28 @@ async function initSubstitutionModal() {
 
                 let sections = [];
                 try {
-                    const res = await apiFetch('/api/sections');
+                    const [res, semLayoutsRes] = await Promise.all([
+                        apiFetch('/api/sections'),
+                        apiFetch('/api/sections/semester-timetables').catch(() => null)
+                    ]);
                     if (res && res.ok) {
                         sections = await res.json();
                         if (Array.isArray(sections)) window.dbSectionsCache = sections;
+                    }
+                    if (semLayoutsRes && semLayoutsRes.ok) {
+                        const list = await semLayoutsRes.json().catch(() => null);
+                        if (Array.isArray(list)) {
+                            window.sectionSemesterLayoutsCache = list;
+                            const aySel = document.getElementById('vstAySelect');
+                            if (aySel) {
+                                const prevAy = aySel.value;
+                                const ays = new Set(['2025-2026', '2026-2027', '2027-2028']);
+                                list.forEach(item => { if (item?.academicYear) ays.add(_normalizeAy(item.academicYear)); });
+                                aySel.innerHTML = '<option value="">Latest AY</option>' +
+                                    Array.from(ays).filter(Boolean).sort().map(a => `<option value="${a}">${a}</option>`).join('');
+                                if (prevAy && ays.has(prevAy)) aySel.value = prevAy;
+                            }
+                        }
                     }
                 } catch (e) {
                     console.warn('Could not load sections for View Student TT:', e);
@@ -18432,10 +18783,16 @@ async function initSubstitutionModal() {
                 days.forEach(d => { grid[d] = Array.from({ length: 8 }, () => ({ sub: 'FREE', code: '', faculty: '', venue: '', cat: 'cat-theory' })); });
 
                 const selectedSem = document.getElementById('vstSemSelect')?.value || '';
-                const semQuery = selectedSem ? `?semester=${encodeURIComponent(selectedSem)}` : '';
+                const selectedAy = _normalizeAy(document.getElementById('vstAySelect')?.value || '');
+                const qParams = [];
+                if (selectedSem) qParams.push(`semester=${encodeURIComponent(selectedSem)}`);
+                if (selectedAy) qParams.push(`academicYear=${encodeURIComponent(selectedAy)}`);
+                const semQuery = qParams.length > 0 ? `?${qParams.join('&')}` : '';
 
                 let loadedCount = 0;
                 let sourceLabel = 'Database';
+                let loadedSem = selectedSem ? Number(selectedSem) : null;
+                let loadedAy = selectedAy || '';
 
                 if (secId) {
                     try {
@@ -18444,6 +18801,8 @@ async function initSubstitutionModal() {
                             const entries = await res.json();
                             if (Array.isArray(entries) && entries.length > 0) {
                                 entries.forEach(e => {
+                                    if (!loadedSem && e.semester) loadedSem = e.semester;
+                                    if (!loadedAy && e.academicYear) loadedAy = _normalizeAy(e.academicYear);
                                     const day = e.day;
                                     const pIdx = (e.slotNumber || 1) - 1;
                                     if (grid[day] && pIdx >= 0 && pIdx < 8) {
@@ -18468,7 +18827,7 @@ async function initSubstitutionModal() {
                     }
                 }
 
-                if (loadedCount === 0 && !selectedSem) {
+                if (loadedCount === 0 && !selectedSem && !selectedAy) {
                     const localBuilt = localStorage.getItem(`sece_tt_built_${targetName}`);
                     if (localBuilt) {
                         try {
@@ -18494,7 +18853,8 @@ async function initSubstitutionModal() {
                     }
                 }
 
-                const semLabel = selectedSem ? `Sem ${selectedSem}` : 'Active Sem';
+                const semLabel = (loadedSem ? `Sem ${loadedSem}` : (selectedSem ? `Sem ${selectedSem}` : 'Active Sem'))
+                    + (loadedAy ? ` • AY ${loadedAy}` : '');
                 if (metaBar) {
                     metaBar.innerHTML = `<span><i class="fa-solid fa-graduation-cap me-1"></i>Section: <strong class="text-white">${targetName}</strong> <span class="badge bg-info text-dark ms-1">${semLabel}</span></span>
             <span><span class="badge ${loadedCount > 0 ? 'bg-success' : 'bg-secondary'}">${loadedCount} periods loaded (${sourceLabel})</span></span>`;
@@ -18516,7 +18876,7 @@ async function initSubstitutionModal() {
         </td>`;
                 };
 
-                const vstLayout = _resolveSectionTtLayout(targetName);
+                const vstLayout = _resolveSectionTtLayout(targetName, loadedSem, loadedAy);
                 const vstCols = (Array.isArray(vstLayout?.columns) && vstLayout.columns.length > 0)
                     ? vstLayout.columns
                     : _defaultSectionTtColumns();

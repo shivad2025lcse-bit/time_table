@@ -6,6 +6,8 @@ import com.smarttimetable.admin.entity.Classroom;
 import com.smarttimetable.admin.entity.Department;
 import com.smarttimetable.student.entity.EmailNotificationLog;
 import com.smarttimetable.advisor.entity.Section;
+import com.smarttimetable.advisor.repository.SectionSemesterTimetableRepository;
+import com.smarttimetable.common.util.AcademicYearUtils;
 import com.smarttimetable.admin.entity.Subject;
 import com.smarttimetable.faculty.entity.Teacher;
 import com.smarttimetable.faculty.entity.TemporaryChangeAuditLog;
@@ -59,6 +61,7 @@ public class TemporaryTimetableService {
     @Autowired private ClassroomRepository classroomRepository;
     @Autowired private TimeSlotRepository timeSlotRepository;
     @Autowired private EmailNotificationService emailNotificationService;
+    @Autowired(required = false) private SectionSemesterTimetableRepository sectionSemesterTimetableRepository;
 
     public ZoneId getCollegeZone() {
         try {
@@ -534,11 +537,16 @@ public class TemporaryTimetableService {
 
         Section section = sectionRepository.findById(sectionId)
                 .orElseThrow(() -> new IllegalArgumentException("Section not found: " + sectionId));
-        Integer effectiveSem = targetSemester != null ? targetSemester : section.getSemester();
+        AcademicYearUtils.ResolvedSectionTarget resolved = AcademicYearUtils.resolveForSectionAndSemester(
+                section, targetSemester, null, sectionSemesterTimetableRepository);
+        Integer effectiveSem = resolved.semester();
+        String effectiveAy = resolved.academicYear();
         String dayName = toDayName(date);
 
         List<TimetableEntry> sectionEntries = timetableRepository.findBySectionId(sectionId).stream()
                 .filter(e -> effectiveSem == null || Objects.equals(e.getSemester(), effectiveSem))
+                .filter(e -> effectiveAy.isEmpty() || e.getAcademicYear() == null || e.getAcademicYear().isBlank()
+                        || AcademicYearUtils.academicYearMatches(e.getAcademicYear(), effectiveAy))
                 .filter(e -> dayName.equalsIgnoreCase(e.getDay()))
                 .toList();
 

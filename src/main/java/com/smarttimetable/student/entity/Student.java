@@ -47,6 +47,9 @@ public class Student {
 
     private Integer semester;
 
+    @Column(name = "academic_year", length = 32)
+    private String academicYear;
+
     @Column(name = "phone")
     private String phone;
 
@@ -129,6 +132,9 @@ public class Student {
 
     public Integer getSemester() { return semester; }
     public void setSemester(Integer semester) { this.semester = semester; }
+
+    public String getAcademicYear() { return academicYear; }
+    public void setAcademicYear(String academicYear) { this.academicYear = academicYear; }
 
     public User getUser() { return user; }
     public void setUser(User user) { this.user = user; }

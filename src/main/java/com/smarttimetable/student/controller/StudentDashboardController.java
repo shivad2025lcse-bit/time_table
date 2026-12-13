@@ -1,6 +1,8 @@
 package com.smarttimetable.student.controller;
 
 import com.smarttimetable.advisor.entity.Section;
+import com.smarttimetable.advisor.repository.SectionSemesterTimetableRepository;
+import com.smarttimetable.common.util.AcademicYearUtils;
 import com.smarttimetable.student.entity.Student;
 import com.smarttimetable.admin.entity.TimeSlot;
 import com.smarttimetable.advisor.entity.TimetableEntry;
@@ -45,6 +47,9 @@ public class StudentDashboardController {
     @Autowired(required = false)
     private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
+    @Autowired(required = false)
+    private SectionSemesterTimetableRepository sectionSemesterTimetableRepository;
+
     @GetMapping("/current")
     public ResponseEntity<?> getCurrentTimetable(Authentication authentication) {
         if (authentication == null) {
@@ -75,9 +80,18 @@ public class StudentDashboardController {
 
         List<TimeSlot> rawSlots = timeSlotRepository.findAll();
 
-        Integer targetSem = student.getSemester() != null ? student.getSemester() : section.getSemester();
+        AcademicYearUtils.ResolvedSectionTarget resolvedTarget = AcademicYearUtils.resolveForSectionAndSemester(
+                section,
+                student.getSemester(),
+                student.getAcademicYear(),
+                sectionSemesterTimetableRepository
+        );
+        Integer targetSem = resolvedTarget.semester();
+        String targetAy = resolvedTarget.academicYear();
         List<TimetableEntry> sectionEntries = timetableRepository.findBySectionId(section.getId()).stream()
                 .filter(e -> targetSem == null || Objects.equals(e.getSemester(), targetSem))
+                .filter(e -> targetAy.isEmpty() || e.getAcademicYear() == null || e.getAcademicYear().isBlank()
+                        || AcademicYearUtils.academicYearMatches(e.getAcademicYear(), targetAy))
                 .collect(Collectors.toList());
         List<TimetableEntry> todayEntries = sectionEntries.stream()
                 .filter(e -> e.getDay().equalsIgnoreCase(dayFormatted))
@@ -89,6 +103,7 @@ public class StudentDashboardController {
         studentInfo.put("id", student.getId());
         studentInfo.put("year", resolveYearLabel(student, section));
         studentInfo.put("semester", targetSem);
+        studentInfo.put("academicYear", targetAy);
         String deptCode = (student.getDepartment() != null && student.getDepartment().getCode() != null)
                 ? student.getDepartment().getCode()
                 : (section.getCourse() != null && section.getCourse().getDepartment() != null
@@ -99,6 +114,8 @@ public class StudentDashboardController {
         studentInfo.put("section", secFull.contains(" ") ? secFull.substring(secFull.lastIndexOf(" ") + 1) : secFull);
         studentInfo.put("fullSectionName", secFull);
         response.put("student", studentInfo);
+        response.put("semester", targetSem);
+        response.put("academicYear", targetAy);
         response.put("awaitingTimetable", sectionEntries.isEmpty());
         
         response.put("date", today.toString());
@@ -117,7 +134,7 @@ public class StudentDashboardController {
         response.put("upcomingTemporaryChanges", effectiveToday.getOrDefault("upcomingChanges", List.of()));
         response.put("overrideCount", effectiveToday.getOrDefault("overrideCount", 0));
 
-        Map<String, Object> layoutPayload = parseSectionLayout(section.getTimetableLayoutJson());
+        Map<String, Object> layoutPayload = parseSectionLayout(resolvedTarget.layoutJson());
         if (layoutPayload != null) {
             if (layoutPayload.get("columns") != null) response.put("columns", layoutPayload.get("columns"));
             if (layoutPayload.get("headers") != null) response.put("headers", layoutPayload.get("headers"));

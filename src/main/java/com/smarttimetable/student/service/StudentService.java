@@ -192,6 +192,10 @@ public class StudentService {
             if (studentDetails.getSemester() != null) {
                 existing.setSemester(studentDetails.getSemester());
             }
+            if (studentDetails.getAcademicYear() != null) {
+                String normAy = com.smarttimetable.common.util.AcademicYearUtils.normalizeAcademicYear(studentDetails.getAcademicYear());
+                existing.setAcademicYear(normAy.isEmpty() ? null : normAy);
+            }
             com.smarttimetable.admin.entity.Department resolvedDept = resolveOrCreateDepartment(studentDetails.getDepartment());
             if (resolvedDept != null) existing.setDepartment(resolvedDept);
 
@@ -305,20 +309,30 @@ public class StudentService {
 
     @org.springframework.transaction.annotation.Transactional
     public List<Student> updateStudentsSemester(List<Long> studentIds, Integer newSemester, String note) {
+        return updateStudentsSemester(studentIds, newSemester, null, note);
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public List<Student> updateStudentsSemester(List<Long> studentIds, Integer newSemester, String academicYear, String note) {
         if (studentIds == null || studentIds.isEmpty()) {
             throw new IllegalArgumentException("Please select at least one student.");
         }
         if (newSemester == null || newSemester < 1 || newSemester > 8) {
             throw new IllegalArgumentException("Semester must be between 1 and 8.");
         }
+        String normAy = com.smarttimetable.common.util.AcademicYearUtils.normalizeAcademicYear(academicYear);
         List<Student> targets = studentRepository.findAllById(studentIds);
         String cleanNote = (note != null && !note.trim().isEmpty()) ? (" - " + note.trim()) : "";
         String today = java.time.LocalDate.now().toString();
         for (Student st : targets) {
             Integer prevSem = st.getSemester();
             st.setSemester(newSemester);
+            if (!normAy.isEmpty()) {
+                st.setAcademicYear(normAy);
+            }
             st.setSemesterMarked(true);
             String changeLabel = (prevSem != null ? ("Sem " + prevSem + " -> " + newSemester) : ("Sem " + newSemester))
+                    + (!normAy.isEmpty() ? (" (" + normAy + ")") : "")
                     + " (" + today + ")" + cleanNote;
             st.setSemesterChangeNote(changeLabel);
         }

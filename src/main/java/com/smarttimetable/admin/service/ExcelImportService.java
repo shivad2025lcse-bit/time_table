@@ -9,11 +9,13 @@ import com.smarttimetable.admin.entity.CustomVenue;
 import com.smarttimetable.admin.entity.Department;
 import com.smarttimetable.admin.entity.Laboratory;
 import com.smarttimetable.advisor.entity.Section;
+import com.smarttimetable.advisor.entity.SectionSemesterTimetable;
 import com.smarttimetable.admin.entity.Subject;
 import com.smarttimetable.admin.entity.SubjectType;
 import com.smarttimetable.faculty.entity.Teacher;
 import com.smarttimetable.admin.entity.TimeSlot;
 import com.smarttimetable.advisor.entity.TimetableEntry;
+import com.smarttimetable.admin.repository.AcademicYearRepository;
 import com.smarttimetable.admin.repository.ClassroomRepository;
 import com.smarttimetable.admin.repository.CourseRepository;
 import com.smarttimetable.admin.repository.CustomSubjectRepository;
@@ -21,17 +23,20 @@ import com.smarttimetable.admin.repository.CustomVenueRepository;
 import com.smarttimetable.admin.repository.DepartmentRepository;
 import com.smarttimetable.admin.repository.LaboratoryRepository;
 import com.smarttimetable.advisor.repository.SectionRepository;
+import com.smarttimetable.advisor.repository.SectionSemesterTimetableRepository;
 import com.smarttimetable.admin.repository.SubjectRepository;
 import com.smarttimetable.student.repository.StudentRepository;
 import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.admin.repository.TimeSlotRepository;
 import com.smarttimetable.advisor.repository.TimetableRepository;
+import com.smarttimetable.common.util.AcademicYearUtils;
 import org.apache.poi.ss.usermodel.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDateTime;
 import java.util.*;
 
 @Service
@@ -65,6 +70,59 @@ public class ExcelImportService {
     private CustomVenueRepository customVenueRepository;
     @Autowired(required = false)
     private StudentRepository studentRepository;
+    @Autowired(required = false)
+    private SectionSemesterTimetableRepository sectionSemesterTimetableRepository;
+    @Autowired(required = false)
+    private AcademicYearRepository academicYearRepository;
+
+    private String resolveTargetAcademicYear(String explicitAcademicYear, Section section) {
+        String norm = AcademicYearUtils.normalizeAcademicYear(explicitAcademicYear);
+        if (!norm.isEmpty()) return norm;
+        if (section != null) {
+            String secAy = AcademicYearUtils.normalizeAcademicYear(section.getActiveAcademicYear());
+            if (!secAy.isEmpty()) return secAy;
+        }
+        if (academicYearRepository != null) {
+            String activeAy = academicYearRepository.findAll().stream()
+                    .filter(com.smarttimetable.admin.entity.AcademicYear::isActive)
+                    .map(com.smarttimetable.admin.entity.AcademicYear::getYearName)
+                    .map(AcademicYearUtils::normalizeAcademicYear)
+                    .filter(s -> !s.isEmpty())
+                    .findFirst()
+                    .orElse("");
+            if (!activeAy.isEmpty()) return activeAy;
+        }
+        return AcademicYearUtils.DEFAULT_ACADEMIC_YEAR;
+    }
+
+    private void upsertSectionSemesterSnapshot(
+            Section section,
+            int semester,
+            String academicYear,
+            Integer yearLevel,
+            Integer batchStartYear,
+            String layoutJson) {
+        if (section == null || section.getId() == null || sectionSemesterTimetableRepository == null) return;
+        String normAy = resolveTargetAcademicYear(academicYear, section);
+        SectionSemesterTimetable record = sectionSemesterTimetableRepository
+                .findFirstBySectionIdAndSemesterAndAcademicYearOrderByLastUploadedAtDesc(section.getId(), semester, normAy)
+                .orElseGet(() -> {
+                    SectionSemesterTimetable created = new SectionSemesterTimetable();
+                    created.setSection(section);
+                    created.setSemester(semester);
+                    created.setAcademicYear(normAy);
+                    return created;
+                });
+        if (yearLevel != null) record.setYearLevel(yearLevel);
+        else if (record.getYearLevel() == null) record.setYearLevel((semester + 1) / 2);
+        if (batchStartYear != null) record.setBatchStartYear(batchStartYear);
+        else if (section.getBatchStartYear() != null) record.setBatchStartYear(section.getBatchStartYear());
+        if (layoutJson != null && !layoutJson.isBlank()) {
+            record.setTimetableLayoutJson(layoutJson);
+        }
+        record.setLastUploadedAt(LocalDateTime.now());
+        sectionSemesterTimetableRepository.save(record);
+    }
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importTimetableExcel(MultipartFile file, String sectionName) throws Exception {
@@ -82,6 +140,11 @@ public class ExcelImportService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importTimetableExcel(MultipartFile file, String sectionName, Integer explicitSemester) throws Exception {
+        return importTimetableExcel(file, sectionName, explicitSemester, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> importTimetableExcel(MultipartFile file, String sectionName, Integer explicitSemester, String explicitAcademicYear) throws Exception {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("Excel/CSV file is empty");
         }
@@ -102,6 +165,11 @@ public class ExcelImportService {
         int semester = (explicitSemester != null && explicitSemester >= 1 && explicitSemester <= 8)
                 ? explicitSemester
                 : (section.getSemester() != null ? section.getSemester() : 3);
+        String resolvedAcademicYear = resolveTargetAcademicYear(explicitAcademicYear, section);
+        section.setSemester(semester);
+        section.setActiveAcademicYear(resolvedAcademicYear);
+        section = sectionRepository.save(section);
+        upsertSectionSemesterSnapshot(section, semester, resolvedAcademicYear, section.getYear(), section.getBatchStartYear(), null);
 
         List<List<String>> rows = readTabularRows(file);
         if (rows.isEmpty()) {
@@ -193,9 +261,11 @@ public class ExcelImportService {
             throw new Exception("No valid timetable day/period entries found. Ensure columns include Day and P1..P7 (or Period 1..7).");
         }
 
-        // Skip slots that already exist in DB for this section+semester and upload only remaining new slots
+        // Skip slots that already exist in DB for this section+semester+academicYear and upload only remaining new slots
         List<TimetableEntry> existingForSec = timetableRepository.findBySectionId(section.getId()).stream()
-                .filter(e -> e.getSemester() == null || Objects.equals(e.getSemester(), semester))
+                .filter(e -> (e.getSemester() == null || Objects.equals(e.getSemester(), semester))
+                        && (e.getAcademicYear() == null || e.getAcademicYear().isBlank()
+                            || AcademicYearUtils.academicYearMatches(e.getAcademicYear(), resolvedAcademicYear)))
                 .toList();
         Map<String, TimetableEntry> existingByDaySlot = new LinkedHashMap<>();
         for (TimetableEntry e : existingForSec) {
@@ -244,11 +314,11 @@ public class ExcelImportService {
             }
         }
 
-        int savedCount = insertSectionTimetableFromGrid(section, semester, newOnlyGrid);
+        int savedCount = insertSectionTimetableFromGrid(section, semester, resolvedAcademicYear, newOnlyGrid);
 
         Map<String, Object> response = new LinkedHashMap<>();
         int totalRemoved = skippedDuplicates + skippedExisting;
-        String msg = "Imported " + savedCount + " new period(s) for " + section.getSectionName() + " (Sem " + semester + ") into the database"
+        String msg = "Imported " + savedCount + " new period(s) for " + section.getSectionName() + " (Sem " + semester + ", AY " + resolvedAcademicYear + ") into the database"
                 + (totalRemoved > 0 ? " (removed/skipped " + skippedDuplicates + " duplicate and " + skippedExisting + " already-existing)." : ".");
         response.put("message", msg);
         response.put("entriesSaved", savedCount);
@@ -257,6 +327,7 @@ public class ExcelImportService {
         response.put("sectionName", section.getSectionName());
         response.put("sectionId", section.getId());
         response.put("semester", semester);
+        response.put("academicYear", resolvedAcademicYear);
         response.put("grid", effectiveGrid);
         return response;
     }
@@ -480,6 +551,19 @@ public class ExcelImportService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> saveManualTimetable(String sectionName, Integer explicitSemester, Map<String, Map<String, String>> gridData, String layoutJson, List<Map<String, Object>> courseCatalog) throws Exception {
+        return saveManualTimetable(sectionName, explicitSemester, null, null, null, gridData, layoutJson, courseCatalog);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveManualTimetable(
+            String sectionName,
+            Integer explicitSemester,
+            String explicitAcademicYear,
+            Integer explicitYearLevel,
+            Integer explicitBatchStartYear,
+            Map<String, Map<String, String>> gridData,
+            String layoutJson,
+            List<Map<String, Object>> courseCatalog) throws Exception {
         String cleanSection = (sectionName != null && !sectionName.trim().isEmpty()) ? sectionName.trim() : "II CSE C";
         Section section = sectionRepository.findBySectionName(cleanSection).orElse(null);
 
@@ -488,39 +572,42 @@ public class ExcelImportService {
             String yr = tokens.length >= 1 ? tokens[0] : "II";
             String dp = tokens.length >= 2 ? tokens[1] : "CSE";
             String sc = tokens.length >= 3 ? tokens[2] : "A";
-            return assignUploadedClassTimetable(dp, yr, sc, cleanSection, null, explicitSemester, gridData, layoutJson, courseCatalog);
+            return assignUploadedClassTimetable(dp, yr, sc, cleanSection, null, explicitSemester, explicitAcademicYear, explicitBatchStartYear, gridData, layoutJson, courseCatalog);
         }
 
         int semester = (explicitSemester != null && explicitSemester >= 1 && explicitSemester <= 8)
                 ? explicitSemester
                 : (section.getSemester() != null ? section.getSemester() : 3);
-        boolean dirtySec = false;
-        if (section.getSemester() == null || (explicitSemester != null && !Objects.equals(section.getSemester(), semester))) {
-            section.setSemester(semester);
-            dirtySec = true;
-        }
+        String resolvedAcademicYear = resolveTargetAcademicYear(explicitAcademicYear, section);
+        Integer yearLevel = explicitYearLevel != null ? explicitYearLevel
+                : (section.getYear() != null ? section.getYear() : (semester + 1) / 2);
+
+        section.setSemester(semester);
+        section.setActiveAcademicYear(resolvedAcademicYear);
+        if (explicitYearLevel != null) section.setYear(explicitYearLevel);
+        if (explicitBatchStartYear != null) section.setBatchStartYear(explicitBatchStartYear);
         if (layoutJson != null && !layoutJson.isBlank()) {
             section.setTimetableLayoutJson(layoutJson);
-            dirtySec = true;
         }
-        if (dirtySec) {
-            section = sectionRepository.save(section);
-        }
+        section = sectionRepository.save(section);
+
         List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
                 section.getSectionName(), semester, gridData);
         if (!conflicts.isEmpty()) {
             throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
         }
+        upsertSectionSemesterSnapshot(section, semester, resolvedAcademicYear, yearLevel, explicitBatchStartYear, layoutJson);
         Map<String, Object> syncSummary = syncTimetableResourcesToDb(section, semester, gridData, courseCatalog);
-        int savedCount = replaceSectionTimetableFromGrid(section, semester, gridData);
+        int savedCount = replaceSectionTimetableFromGrid(section, semester, resolvedAcademicYear, gridData);
 
         Map<String, Object> response = new LinkedHashMap<>();
         String syncNotice = String.valueOf(syncSummary.getOrDefault("facultySyncNotice", "")).trim();
-        String baseMsg = "Timetable saved successfully to Database (" + savedCount + " periods for " + section.getSectionName() + ", Sem " + semester + ").";
+        String baseMsg = "Timetable saved successfully to Database (" + savedCount + " periods for " + section.getSectionName() + ", Sem " + semester + ", AY " + resolvedAcademicYear + ").";
         response.put("message", syncNotice.isEmpty() ? baseMsg : (baseMsg + " " + syncNotice));
         response.put("sectionName", section.getSectionName());
         response.put("sectionId", section.getId());
         response.put("semester", semester);
+        response.put("academicYear", resolvedAcademicYear);
         response.put("entriesSaved", savedCount);
         response.put("timetableLayoutJson", section.getTimetableLayoutJson());
         response.put("newlyCreatedFaculty", syncSummary.getOrDefault("newlyCreatedFaculty", List.of()));
@@ -576,6 +663,24 @@ public class ExcelImportService {
             Map<String, Map<String, String>> gridData,
             String layoutJson,
             List<Map<String, Object>> courseCatalog) throws Exception {
+        return assignUploadedClassTimetable(
+                deptCodeOrName, yearRomanOrNum, secCode, sectionName, classAdvisorUsernameOrName,
+                explicitSemester, null, null, gridData, layoutJson, courseCatalog);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> assignUploadedClassTimetable(
+            String deptCodeOrName,
+            String yearRomanOrNum,
+            String secCode,
+            String sectionName,
+            String classAdvisorUsernameOrName,
+            Integer explicitSemester,
+            String explicitAcademicYear,
+            Integer explicitBatchStartYear,
+            Map<String, Map<String, String>> gridData,
+            String layoutJson,
+            List<Map<String, Object>> courseCatalog) throws Exception {
 
         String cleanDept = (deptCodeOrName != null && !deptCodeOrName.trim().isEmpty()) ? deptCodeOrName.trim() : "CSE";
         String cleanYear = (yearRomanOrNum != null && !yearRomanOrNum.trim().isEmpty()) ? yearRomanOrNum.trim() : "II";
@@ -619,21 +724,22 @@ public class ExcelImportService {
             s.setYear(yearInt);
             s.setSectionIdentifier(cleanSec);
             s.setStudentCount(60);
+            if (explicitBatchStartYear != null) s.setBatchStartYear(explicitBatchStartYear);
             return sectionRepository.save(s);
         });
 
-        boolean secDirty = false;
-        if (section.getSemester() == null || (explicitSemester != null && !Objects.equals(section.getSemester(), semester))) {
-            section.setSemester(semester);
-            secDirty = true;
+        String resolvedAcademicYear = resolveTargetAcademicYear(explicitAcademicYear, section);
+        section.setSemester(semester);
+        section.setActiveAcademicYear(resolvedAcademicYear);
+        section.setYear(yearInt);
+        if (explicitBatchStartYear != null) {
+            section.setBatchStartYear(explicitBatchStartYear);
         }
         if (layoutJson != null && !layoutJson.isBlank()) {
             section.setTimetableLayoutJson(layoutJson);
-            secDirty = true;
         }
-        if (secDirty) {
-            section = sectionRepository.save(section);
-        }
+        section = sectionRepository.save(section);
+        upsertSectionSemesterSnapshot(section, semester, resolvedAcademicYear, yearInt, explicitBatchStartYear, layoutJson);
 
         // 4. Update Class Advisor if specified
         String assignedAdvisorName = "";
@@ -676,15 +782,16 @@ public class ExcelImportService {
             throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
         }
         Map<String, Object> syncSummary = syncTimetableResourcesToDb(section, semester, gridData, courseCatalog);
-        int savedCount = replaceSectionTimetableFromGrid(section, semester, gridData);
+        int savedCount = replaceSectionTimetableFromGrid(section, semester, resolvedAcademicYear, gridData);
 
         Map<String, Object> response = new LinkedHashMap<>();
         String syncNotice = String.valueOf(syncSummary.getOrDefault("facultySyncNotice", "")).trim();
-        String baseMsg = "Assigned timetable (" + savedCount + " periods, Sem " + semester + ") to " + targetSectionName + ".";
+        String baseMsg = "Assigned timetable (" + savedCount + " periods, Sem " + semester + ", AY " + resolvedAcademicYear + ") to " + targetSectionName + ".";
         response.put("message", syncNotice.isEmpty() ? baseMsg : (baseMsg + " " + syncNotice));
         response.put("sectionName", targetSectionName);
         response.put("sectionId", section.getId());
         response.put("semester", semester);
+        response.put("academicYear", resolvedAcademicYear);
         response.put("entriesSaved", savedCount);
         response.put("classAdvisor", assignedAdvisorName);
         response.put("newlyCreatedFaculty", syncSummary.getOrDefault("newlyCreatedFaculty", List.of()));
@@ -713,7 +820,7 @@ public class ExcelImportService {
         return String.join(", ", parts);
     }
 
-    private int insertSectionTimetableFromGrid(Section section, int semester, Map<String, Map<String, String>> gridData) {
+    private int insertSectionTimetableFromGrid(Section section, int semester, String academicYear, Map<String, Map<String, String>> gridData) {
         boolean hasNew = gridData != null && gridData.values().stream()
                 .filter(Objects::nonNull)
                 .flatMap(m -> m.values().stream())
@@ -726,26 +833,34 @@ public class ExcelImportService {
         if (!conflicts.isEmpty()) {
             throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
         }
-        return persistGridEntries(section, semester, gridData);
+        return persistGridEntries(section, semester, academicYear, gridData);
     }
 
-    private int replaceSectionTimetableFromGrid(Section section, int semester, Map<String, Map<String, String>> gridData) {
+    private int replaceSectionTimetableFromGrid(Section section, int semester, String academicYear, Map<String, Map<String, String>> gridData) {
         List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
                 section != null ? section.getSectionName() : "", semester, gridData);
         if (!conflicts.isEmpty()) {
             throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
         }
 
+        String normAy = resolveTargetAcademicYear(academicYear, section);
         List<TimetableEntry> existing = timetableRepository.findBySectionId(section.getId()).stream()
-                .filter(e -> e.getSemester() == null || Objects.equals(e.getSemester(), semester))
+                .filter(e -> {
+                    boolean semMatches = Objects.equals(e.getSemester(), semester)
+                            || (e.getSemester() == null && Objects.equals(section.getSemester(), semester));
+                    if (!semMatches) return false;
+                    String eAy = AcademicYearUtils.normalizeAcademicYear(e.getAcademicYear());
+                    return eAy.isEmpty() || AcademicYearUtils.academicYearMatches(eAy, normAy);
+                })
                 .collect(java.util.stream.Collectors.toList());
         if (!existing.isEmpty()) {
             timetableRepository.deleteAll(existing);
         }
-        return persistGridEntries(section, semester, gridData);
+        return persistGridEntries(section, semester, normAy, gridData);
     }
 
-    private int persistGridEntries(Section section, int semester, Map<String, Map<String, String>> gridData) {
+    private int persistGridEntries(Section section, int semester, String academicYear, Map<String, Map<String, String>> gridData) {
+        String normAy = resolveTargetAcademicYear(academicYear, section);
 
         List<TimeSlot> slots = ensureTimeSlots();
         List<Subject> allSubjects = subjectRepository.findAll();
@@ -805,6 +920,7 @@ public class ExcelImportService {
                     entry.setClassroom(room);
                     entry.setLaboratory(lab);
                     entry.setSemester(semester);
+                    entry.setAcademicYear(normAy);
                     entry.setAssignedFaculty(!facText.isEmpty() ? facText : "-");
                     if (!venueText.isEmpty()) entry.setAssignedVenue(venueText);
                     timetableRepository.save(entry);

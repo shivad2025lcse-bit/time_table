@@ -7,9 +7,13 @@ import com.smarttimetable.admin.dto.TimetableResponse;
 import com.smarttimetable.admin.entity.Classroom;
 import com.smarttimetable.admin.entity.Laboratory;
 import com.smarttimetable.faculty.entity.Teacher;
+import com.smarttimetable.advisor.entity.Section;
 import com.smarttimetable.advisor.entity.TimetableEntry;
 import com.smarttimetable.admin.repository.ClassroomRepository;
 import com.smarttimetable.admin.repository.LaboratoryRepository;
+import com.smarttimetable.advisor.repository.SectionRepository;
+import com.smarttimetable.advisor.repository.SectionSemesterTimetableRepository;
+import com.smarttimetable.common.util.AcademicYearUtils;
 import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.advisor.repository.TimetableRepository;
 import com.smarttimetable.admin.service.ConflictService;
@@ -97,6 +101,11 @@ public class TimetableController {
             String sectionName = (String) request.get("sectionName");
             String classAdvisor = (String) request.get("classAdvisor");
             Integer semester = request.get("semester") != null ? Integer.valueOf(request.get("semester").toString()) : null;
+            String academicYear = request.get("academicYear") != null ? request.get("academicYear").toString() : null;
+            Integer batchStartYear = null;
+            if (request.get("batchStartYear") != null && !request.get("batchStartYear").toString().isBlank()) {
+                try { batchStartYear = Integer.valueOf(request.get("batchStartYear").toString().trim()); } catch (NumberFormatException ignored) {}
+            }
             @SuppressWarnings("unchecked")
             java.util.Map<String, java.util.Map<String, String>> gridData =
                     (java.util.Map<String, java.util.Map<String, String>>) request.get("grid");
@@ -106,7 +115,7 @@ public class TimetableController {
                     : null;
             String layoutJson = extractLayoutJson(request);
             return ResponseEntity.ok(excelImportService.assignUploadedClassTimetable(
-                    dept, year, sec, sectionName, classAdvisor, semester, gridData, layoutJson, courseCatalog));
+                    dept, year, sec, sectionName, classAdvisor, semester, academicYear, batchStartYear, gridData, layoutJson, courseCatalog));
         } catch (com.smarttimetable.faculty.service.FacultyTimetableSyncService.FacultyConflictException conflictEx) {
             return ResponseEntity.status(409).body(java.util.Map.of(
                     "error", conflictEx.getMessage(),
@@ -135,6 +144,12 @@ public class TimetableController {
     @Autowired
     private StudentRepository studentRepository;
 
+    @Autowired(required = false)
+    private SectionRepository sectionRepository;
+
+    @Autowired(required = false)
+    private SectionSemesterTimetableRepository sectionSemesterTimetableRepository;
+
     @GetMapping
     public ResponseEntity<List<TimetableEntryDto>> getAllTimetableEntries(Authentication authentication) {
         if (authentication != null && authentication.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"))) {
@@ -143,9 +158,18 @@ public class TimetableController {
             if (user != null) {
                 Student student = studentRepository.findByUserId(user.getId()).orElse(null);
                 if (student != null && student.getSection() != null) {
-                    Integer targetSem = student.getSemester() != null ? student.getSemester() : student.getSection().getSemester();
+                    AcademicYearUtils.ResolvedSectionTarget resolved = AcademicYearUtils.resolveForSectionAndSemester(
+                            student.getSection(),
+                            student.getSemester(),
+                            student.getAcademicYear(),
+                            sectionSemesterTimetableRepository
+                    );
+                    Integer targetSem = resolved.semester();
+                    String targetAy = resolved.academicYear();
                     List<TimetableEntry> entries = timetableRepository.findBySectionId(student.getSection().getId()).stream()
                             .filter(e -> targetSem == null || java.util.Objects.equals(e.getSemester(), targetSem))
+                            .filter(e -> targetAy.isEmpty() || e.getAcademicYear() == null || e.getAcademicYear().isBlank()
+                                    || AcademicYearUtils.academicYearMatches(e.getAcademicYear(), targetAy))
                             .collect(Collectors.toList());
                     return ResponseEntity.ok(entries.stream()
                             .map(timetableGeneratorService::convertToDto)
@@ -161,7 +185,7 @@ public class TimetableController {
             if (user != null) {
                 Teacher teacher = teacherRepository.findByUserId(user.getId()).orElse(null);
                 if (teacher != null) {
-                    List<TimetableEntry> entries = timetableRepository.findByTeacherId(teacher.getId());
+                    List<TimetableEntry> entries = facultyTimetableSyncService.findActiveEntriesForTeacher(teacher);
                     return ResponseEntity.ok(entries.stream()
                             .map(timetableGeneratorService::convertToDto)
                             .collect(Collectors.toList()));
@@ -246,14 +270,10 @@ public class TimetableController {
         if (authentication != null && authentication.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"))) {
             return ResponseEntity.status(403).build();
         }
-        List<TimetableEntry> entries = timetableRepository.findByTeacherId(teacherId).stream()
-                .filter(e -> {
-                    if (e.getSection() == null || e.getSection().getSemester() == null || e.getSemester() == null) {
-                        return true;
-                    }
-                    return java.util.Objects.equals(e.getSection().getSemester(), e.getSemester());
-                })
-                .collect(Collectors.toList());
+        Teacher teacher = teacherRepository.findById(teacherId).orElse(null);
+        List<TimetableEntry> entries = teacher != null
+                ? facultyTimetableSyncService.findActiveEntriesForTeacher(teacher)
+                : java.util.Collections.emptyList();
         return ResponseEntity.ok(entries.stream()
                 .map(timetableGeneratorService::convertToDto)
                 .collect(Collectors.toList()));
@@ -263,8 +283,11 @@ public class TimetableController {
     public ResponseEntity<List<TimetableEntryDto>> getSectionTimetable(
             @PathVariable Long sectionId,
             @RequestParam(required = false) Integer semester,
+            @RequestParam(required = false) String academicYear,
             Authentication authentication) {
+        Section sec = sectionRepository != null ? sectionRepository.findById(sectionId).orElse(null) : null;
         Integer studentSem = null;
+        String studentAy = null;
         if (authentication != null && authentication.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"))) {
             String username = authentication.getName();
             User user = userRepository.findByUsername(username).orElse(null);
@@ -273,14 +296,41 @@ public class TimetableController {
                 if (student == null || student.getSection() == null || !student.getSection().getId().equals(sectionId)) {
                     return ResponseEntity.status(403).build();
                 }
-                studentSem = student.getSemester() != null ? student.getSemester() : student.getSection().getSemester();
+                AcademicYearUtils.ResolvedSectionTarget resolved = AcademicYearUtils.resolveForSectionAndSemester(
+                        student.getSection(), student.getSemester(), student.getAcademicYear(), sectionSemesterTimetableRepository);
+                studentSem = resolved.semester();
+                studentAy = resolved.academicYear();
             }
         }
-        final Integer filterSem = studentSem != null ? studentSem : semester;
+        final Integer filterSem;
+        final String filterAy;
+        if (studentSem != null) {
+            filterSem = studentSem;
+            filterAy = studentAy != null ? studentAy : "";
+        } else if (semester != null || (academicYear != null && !academicYear.isBlank())) {
+            AcademicYearUtils.ResolvedSectionTarget resolved = AcademicYearUtils.resolveForSectionAndSemester(
+                    sec, semester, academicYear, sectionSemesterTimetableRepository);
+            filterSem = resolved.semester();
+            filterAy = academicYear != null && !academicYear.isBlank()
+                    ? AcademicYearUtils.normalizeAcademicYear(academicYear)
+                    : resolved.academicYear();
+        } else {
+            AcademicYearUtils.ResolvedSectionTarget latest = AcademicYearUtils.resolveLatestForSection(
+                    sec, sectionSemesterTimetableRepository);
+            filterSem = latest.semester();
+            filterAy = latest.academicYear();
+        }
+
         List<TimetableEntry> entries = timetableRepository.findBySectionId(sectionId);
         if (filterSem != null) {
             entries = entries.stream()
                     .filter(e -> java.util.Objects.equals(e.getSemester(), filterSem))
+                    .collect(Collectors.toList());
+        }
+        if (filterAy != null && !filterAy.isEmpty()) {
+            entries = entries.stream()
+                    .filter(e -> e.getAcademicYear() == null || e.getAcademicYear().isBlank()
+                            || AcademicYearUtils.academicYearMatches(e.getAcademicYear(), filterAy))
                     .collect(Collectors.toList());
         }
         return ResponseEntity.ok(entries.stream()
@@ -322,9 +372,10 @@ public class TimetableController {
     @PostMapping("/import-excel")
     public ResponseEntity<?> importExcel(@RequestParam("file") MultipartFile file,
                                          @RequestParam("section") String sectionName,
-                                         @RequestParam(value = "semester", required = false) Integer semester) {
+                                         @RequestParam(value = "semester", required = false) Integer semester,
+                                         @RequestParam(value = "academicYear", required = false) String academicYear) {
         try {
-            java.util.Map<String, Object> result = excelImportService.importTimetableExcel(file, sectionName, semester);
+            java.util.Map<String, Object> result = excelImportService.importTimetableExcel(file, sectionName, semester, academicYear);
             return ResponseEntity.ok(result);
         } catch (com.smarttimetable.faculty.service.FacultyTimetableSyncService.FacultyConflictException conflictEx) {
             return ResponseEntity.status(409).body(java.util.Map.of(
@@ -354,6 +405,12 @@ public class TimetableController {
         try {
             String sectionName = (String) request.get("section");
             Integer semester = request.get("semester") != null ? Integer.valueOf(request.get("semester").toString()) : null;
+            String academicYear = request.get("academicYear") != null ? request.get("academicYear").toString() : null;
+            Integer yearLevel = request.get("year") != null ? AcademicYearUtils.parseYearToInt(request.get("year").toString()) : null;
+            Integer batchStartYear = null;
+            if (request.get("batchStartYear") != null && !request.get("batchStartYear").toString().isBlank()) {
+                try { batchStartYear = Integer.valueOf(request.get("batchStartYear").toString().trim()); } catch (NumberFormatException ignored) {}
+            }
             @SuppressWarnings("unchecked")
             java.util.Map<String, java.util.Map<String, String>> gridData = (java.util.Map<String, java.util.Map<String, String>>) request.get("grid");
             @SuppressWarnings("unchecked")
@@ -361,7 +418,8 @@ public class TimetableController {
                     ? (List<java.util.Map<String, Object>>) request.get("courseCatalog")
                     : null;
             String layoutJson = extractLayoutJson(request);
-            java.util.Map<String, Object> result = excelImportService.saveManualTimetable(sectionName, semester, gridData, layoutJson, courseCatalog);
+            java.util.Map<String, Object> result = excelImportService.saveManualTimetable(
+                    sectionName, semester, academicYear, yearLevel, batchStartYear, gridData, layoutJson, courseCatalog);
             return ResponseEntity.ok(result);
         } catch (com.smarttimetable.faculty.service.FacultyTimetableSyncService.FacultyConflictException conflictEx) {
             return ResponseEntity.status(409).body(java.util.Map.of(

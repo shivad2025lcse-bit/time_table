@@ -97,6 +97,7 @@ public class StudentController {
             }
             Object semObj = request.get("newSemester");
             Integer newSemester = semObj != null ? Integer.valueOf(semObj.toString()) : null;
+            String academicYear = request.get("academicYear") != null ? request.get("academicYear").toString() : null;
             String note = request.get("note") != null ? request.get("note").toString() : "";
             boolean completedSem8 = Boolean.TRUE.equals(request.get("completedSem8"));
             if (completedSem8 && newSemester == null) {
@@ -106,7 +107,7 @@ public class StudentController {
                 note = "Sem 8 Completed";
             }
 
-            List<Student> updated = studentService.updateStudentsSemester(studentIds, newSemester, note);
+            List<Student> updated = studentService.updateStudentsSemester(studentIds, newSemester, academicYear, note);
             return ResponseEntity.ok(java.util.Map.of(
                     "updatedCount", updated.size(),
                     "newSemester", newSemester,

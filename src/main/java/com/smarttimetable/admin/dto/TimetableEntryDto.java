@@ -19,6 +19,7 @@ public class TimetableEntryDto {
     private Long sectionId;
     private String sectionName;
     private Integer semester;
+    private String academicYear;
 
     public TimetableEntryDto() {}
 
@@ -75,4 +76,7 @@ public class TimetableEntryDto {
 
     public Integer getSemester() { return semester; }
     public void setSemester(Integer semester) { this.semester = semester; }
+
+    public String getAcademicYear() { return academicYear; }
+    public void setAcademicYear(String academicYear) { this.academicYear = academicYear; }
 }

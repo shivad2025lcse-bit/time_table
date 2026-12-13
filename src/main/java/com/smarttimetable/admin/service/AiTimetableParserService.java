@@ -996,6 +996,66 @@ public class AiTimetableParserService {
             meta.put("sectionName", meta.get("year") + " " + meta.get("department") + " " + meta.get("sectionCode"));
         }
 
+        Matcher yrExplicitM = Pattern.compile("\\b(I|II|III|IV|[1-4])(?:st|nd|rd|th)?\\s*Year\\b", Pattern.CASE_INSENSITIVE).matcher(text);
+        if (yrExplicitM.find() && !meta.containsKey("year")) {
+            String y = yrExplicitM.group(1).trim().toUpperCase(Locale.ROOT);
+            y = switch (y) {
+                case "1" -> "I";
+                case "2" -> "II";
+                case "3" -> "III";
+                case "4" -> "IV";
+                default -> y;
+            };
+            meta.put("year", y);
+        }
+
+        Matcher semM = Pattern.compile(
+                "(?:\\b(VIII|VII|VI|V|IV|III|II|I|[1-8])(?:st|nd|rd|th)?\\s*(?:Semester|Sem\\.?)\\b|\\b(?:Semester|Sem\\.?)\\s*[:=-]?\\s*(VIII|VII|VI|V|IV|III|II|I|[1-8])\\b)",
+                Pattern.CASE_INSENSITIVE).matcher(text);
+        if (semM.find()) {
+            String rawSem = semM.group(1) != null ? semM.group(1) : semM.group(2);
+            Integer parsedSem = parseRomanOrIntSemester(rawSem);
+            if (parsedSem != null) {
+                meta.put("semester", String.valueOf(parsedSem));
+                if (!meta.containsKey("year")) {
+                    int yrNum = (parsedSem + 1) / 2;
+                    meta.put("year", yrNum == 1 ? "I" : (yrNum == 2 ? "II" : (yrNum == 3 ? "III" : "IV")));
+                }
+            }
+        }
+        if (meta.containsKey("year")) {
+            int yNum = switch (meta.get("year").toUpperCase(Locale.ROOT)) {
+                case "I" -> 1;
+                case "II" -> 2;
+                case "III" -> 3;
+                case "IV" -> 4;
+                default -> 2;
+            };
+            meta.put("yearNumber", String.valueOf(yNum));
+        }
+
+        Matcher ayM = Pattern.compile(
+                "Academic\\s*Year\\s*[:=-]?\\s*(\\d{4})(?:\\s*[-–—/to]+\\s*(\\d{2,4}))?",
+                Pattern.CASE_INSENSITIVE).matcher(text);
+        if (ayM.find()) {
+            String y1 = ayM.group(1);
+            String y2 = ayM.group(2);
+            if (y2 != null && !y2.isBlank()) {
+                if (y2.length() == 2) y2 = y1.substring(0, 2) + y2;
+                meta.put("academicYear", y1 + "-" + y2);
+            } else {
+                meta.put("academicYear", y1);
+            }
+        }
+
+        Matcher batchM = Pattern.compile(
+                "Batch\\s*[:=-]?\\s*(\\d{4})(?:\\s*[-–—]\\s*(\\d{4}))?",
+                Pattern.CASE_INSENSITIVE).matcher(text);
+        if (batchM.find()) {
+            meta.put("batchStartYear", batchM.group(1));
+            meta.put("batch", batchM.group(2) != null ? (batchM.group(1) + "-" + batchM.group(2)) : batchM.group(1));
+        }
+
         Matcher advM = Pattern.compile("Class\\s*Advisor\\s*:\\s*([^\\n\\r,]+)", Pattern.CASE_INSENSITIVE).matcher(text);
         if (advM.find()) {
             meta.put("classAdvisor", advM.group(1).trim());
@@ -1011,6 +1071,22 @@ public class AiTimetableParserService {
             }
         }
         return meta;
+    }
+
+    private Integer parseRomanOrIntSemester(String raw) {
+        if (raw == null) return null;
+        String u = raw.trim().toUpperCase(Locale.ROOT);
+        return switch (u) {
+            case "1", "I" -> 1;
+            case "2", "II" -> 2;
+            case "3", "III" -> 3;
+            case "4", "IV" -> 4;
+            case "5", "V" -> 5;
+            case "6", "VI" -> 6;
+            case "7", "VII" -> 7;
+            case "8", "VIII" -> 8;
+            default -> null;
+        };
     }
 
     private Map<String, String[]> extractReferenceTable(List<WordToken> tokens, float lastRowBotY,

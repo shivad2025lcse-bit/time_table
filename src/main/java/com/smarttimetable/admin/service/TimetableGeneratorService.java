@@ -440,6 +440,7 @@ public class TimetableGeneratorService {
         dto.setSectionId(entry.getSection().getId());
         dto.setSectionName(entry.getSection().getSectionName());
         dto.setSemester(entry.getSemester());
+        dto.setAcademicYear(entry.getAcademicYear());
 
         return dto;
     }
