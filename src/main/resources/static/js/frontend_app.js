@@ -9687,44 +9687,582 @@ async function initSubstitutionModal() {
             return String(value || '').replace(/\D/g, '');
         }
 
-        function downloadTimetablePNG() {
+        function _buildLiveClassTimetableExportData(targetSecInput) {
+            const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+            const roleNow = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+            let secString = String(targetSecInput || (typeof currentSection !== 'undefined' ? currentSection : '') || '').replace(/_/g, ' ').trim();
+            if (!secString) {
+                const thText = document.getElementById('ttTitleHeader')?.innerText || '';
+                const m = thText.match(/\(([^)]+)\)/);
+                if (m) secString = m[1].split('-')[0].trim();
+            }
+
+            const makeEmptyDay = () => Array.from({ length: 8 }, () => ({ sub: 'FREE', code: '-', faculty: '-', venue: '-', cat: 'cat-theory' }));
+            const gridData = {};
+            days.forEach(d => { gridData[d] = makeEmptyDay(); });
+
+            let layout = _resolveSectionTtLayout(secString || currentSection);
+            let usedManualOverride = false;
+
+            if (secString && roleNow !== 'STUDENT') {
+                try {
+                    const manualData = JSON.parse(localStorage.getItem('class_tt_' + secString) || 'null');
+                    const manualCols = JSON.parse(localStorage.getItem('mc_tt_cols_' + secString) || 'null');
+                    if (manualData && Array.isArray(manualCols) && manualCols.length > 0) {
+                        usedManualOverride = true;
+                        layout = { columns: manualCols, headers: manualData._headers || {} };
+                        days.forEach(day => {
+                            const dayMap = manualData[day] || {};
+                            manualCols.forEach(col => {
+                                const k = String(col.key || '').toUpperCase();
+                                const idx = k === 'ACT' ? 7 : (/^P(\d+)/.test(k) ? parseInt(k.slice(1), 10) - 1 : -1);
+                                if (idx < 0 || idx > 7) return;
+                                const rawVal = String(dayMap[col.key] || 'FREE').trim();
+                                const parts = rawVal.split(',').map(x => x.trim());
+                                const sub = parts[0] || 'FREE';
+                                gridData[day][idx] = {
+                                    sub,
+                                    code: '',
+                                    faculty: parts[1] || '-',
+                                    venue: parts[2] || '-',
+                                    cat: /lab|project/i.test(sub) ? 'cat-lab' : 'cat-theory'
+                                };
+                            });
+                        });
+                    }
+                } catch (_) { }
+            }
+
+            let detectedSemester = null;
+            if (!usedManualOverride) {
+                let loadedFromDb = false;
+                if (Array.isArray(window.currentTimetableEntries) && window.currentTimetableEntries.length > 0) {
+                    const q1 = secString.toUpperCase();
+                    const q2 = secString.replace(/\s+/g, '_').toUpperCase();
+                    const filteredEntries = window.currentTimetableEntries.filter(e => {
+                        if (!e || !e.sectionName) return false;
+                        const sName = String(e.sectionName).replace(/_/g, ' ').trim().toUpperCase();
+                        return !secString || sName === q1 || sName === q2 || normalizeSectionCompare(sName) === normalizeSectionCompare(secString);
+                    });
+                    if (filteredEntries.length > 0) {
+                        loadedFromDb = true;
+                        filteredEntries.forEach(entry => {
+                            if (!detectedSemester && entry.semester) detectedSemester = entry.semester;
+                            const day = entry.day;
+                            const pIdx = (entry.slotNumber || 1) - 1;
+                            if (pIdx >= 0 && pIdx < 8 && gridData[day]) {
+                                const sName = entry.subjectName || entry.subjectCode || 'FREE';
+                                const low = sName.toLowerCase();
+                                const cat = (entry.subjectType === 'LAB' || entry.subjectType === 'PROJECT' || low.includes('lab') || low.includes('practical') || low.includes('project'))
+                                    ? 'cat-lab' : (low === 'alt' ? 'cat-alt' : 'cat-theory');
+                                gridData[day][pIdx] = {
+                                    sub: sName,
+                                    code: entry.subjectCode || '',
+                                    faculty: entry.teacherName || '-',
+                                    venue: entry.roomNumber || entry.labName || 'TBA',
+                                    cat
+                                };
+                            }
+                        });
+                    }
+                }
+                if (!loadedFromDb && !(roleNow === 'STUDENT' && window.currentTimetableEntriesLoaded)) {
+                    const savedAll = typeof loadSavedTimetable === 'function' ? loadSavedTimetable() : timetableData;
+                    const secGrid = savedAll && (savedAll[secString] || savedAll[currentSection]);
+                    if (secGrid) {
+                        days.forEach(d => {
+                            if (Array.isArray(secGrid[d])) {
+                                secGrid[d].slice(0, 8).forEach((cell, idx) => {
+                                    if (cell) gridData[d][idx] = { ...cell };
+                                });
+                            }
+                        });
+                    }
+                }
+                days.forEach(day => {
+                    if (typeof window.applyEffectiveOverridesToGridDay === 'function') {
+                        gridData[day] = window.applyEffectiveOverridesToGridDay(day, gridData[day]);
+                    }
+                });
+            }
+
+            const gridCols = (Array.isArray(layout?.columns) && layout.columns.length > 0) ? layout.columns : _defaultSectionTtColumns();
+            const gridHeaders = layout?.headers || {};
+
+            const secNorm = normalizeSectionCompare(secString);
+            const secTokens = secString.split(/\s+/).filter(Boolean);
+            const yearRoman = /^(I|II|III|IV)$/i.test(secTokens[0] || '') ? secTokens[0].toUpperCase() : 'II';
+            const deptCode = (secTokens[1] || 'CSE').toUpperCase();
+            const deptFullMap = {
+                CSE: 'Computer Science and Engineering',
+                IT: 'Information Technology',
+                ECE: 'Electronics and Communication Engineering',
+                EEE: 'Electrical and Electronics Engineering',
+                MECH: 'Mechanical Engineering',
+                CIVIL: 'Civil Engineering',
+                AIDS: 'Artificial Intelligence and Data Science',
+                AIML: 'Artificial Intelligence and Machine Learning',
+                CSBS: 'Computer Science and Business Systems'
+            };
+            const deptFull = deptFullMap[deptCode] || deptCode;
+
+            const secObj = Array.isArray(window.dbSectionsCache)
+                ? window.dbSectionsCache.find(s => normalizeSectionCompare(s?.sectionName) === secNorm)
+                : null;
+            const yearIdxMap = { I: 1, II: 2, III: 3, IV: 4 };
+            const yrNum = yearIdxMap[yearRoman] || 2;
+            const semNum = parseInt(detectedSemester || secObj?.semester || (roleNow === 'STUDENT' ? window.currentStudentSemester : null) || (yrNum * 2 - 1), 10) || (yrNum * 2 - 1);
+            const romanList = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+            const semRoman = romanList[semNum] || String(semNum);
+
+            let ayStartYear = 2026;
+            const calStart = window._activeAcademicCalendar?.startDate || '';
+            if (/^\d{4}/.test(calStart)) ayStartYear = parseInt(calStart.slice(0, 4), 10) || 2026;
+            const domAy = (document.getElementById('ayTextHeader')?.value || document.getElementById('ayTextHeader')?.innerText || '').trim();
+            const batchStart = (secObj?.batchStartYear) || (ayStartYear - (yrNum - 1));
+            const batchEnd = (secObj?.batchEndYear) || (batchStart + 4);
+            const batchText = `${batchStart} - ${batchEnd}`;
+            const ayText = /^\d{4}\s*-\s*\d{4}$/.test(domAy) ? domAy : `${ayStartYear} - ${ayStartYear + 1}`;
+            const wefRaw = window._activeAcademicCalendar?.startDate || todayDateStr();
+            const wefFormatted = /^\d{4}-\d{2}-\d{2}$/.test(wefRaw) ? `${wefRaw.slice(8, 10)}.${wefRaw.slice(5, 7)}.${wefRaw.slice(0, 4)}` : wefRaw;
+
+            const roomFreq = new Map();
+            days.forEach(d => {
+                (gridData[d] || []).forEach(c => {
+                    const v = String(c?.venue || '').trim();
+                    if (v && !/^(tba|free|-|library)$/i.test(v) && !/lab|hub/i.test(v)) {
+                        roomFreq.set(v, (roomFreq.get(v) || 0) + 1);
+                    }
+                });
+            });
+            let primaryRoom = 'SF 05';
+            let bestFreq = 0;
+            roomFreq.forEach((cnt, rm) => { if (cnt > bestFreq) { bestFreq = cnt; primaryRoom = rm; } });
+
+            const staffPool = Array.isArray(staffDirectory) ? staffDirectory : [];
+            const formatStaffWithDesig = (st) => {
+                const nm = st.displayName || st.name || '';
+                const dsg = st.designation && !String(nm).includes(st.designation) ? `, ${st.designation}` : '';
+                return `${nm}${dsg}`;
+            };
+            const advisorRec = staffPool.find(st => st.classAdvisorFor && normalizeSectionCompare(st.classAdvisorFor) === secNorm);
+            const tutorRecs = staffPool.filter(st => st.tutorFor && String(st.tutorFor).split(/[,;|]+/).some(x => normalizeSectionCompare(x) === secNorm));
+            const strengthCount = secObj?.studentCount || ((Array.isArray(studentsRoster) && studentsRoster.filter(s => normalizeSectionCompare(s?.section?.sectionName || s?.sec) === secNorm).length) || 70);
+
+            const hasAnyActAssigned = days.some(d => {
+                const act = (gridData[d] || [])[7];
+                return act && act.sub && act.sub !== 'FREE' && act.sub !== '-';
+            });
+
+            const subjectStats = new Map();
+            const resSubjects = Array.isArray(adminResources?.subjects) ? adminResources.subjects : [];
+            const findSubMeta = (shortStr) => {
+                const su = String(shortStr || '').trim().toUpperCase();
+                return resSubjects.find(s => String(s.short || '').trim().toUpperCase() === su && String(s.dept || '').toUpperCase() === deptCode && String(s.semester || '') === String(semNum))
+                    || resSubjects.find(s => String(s.short || '').trim().toUpperCase() === su)
+                    || (Array.isArray(courseReferenceList) ? courseReferenceList.find(c => String(c.short || '').trim().toUpperCase() === su) : null);
+            };
+            const enrichFacDisplay = (facStr) => {
+                const toks = String(facStr || '').split(/[/&+]/).map(s => s.trim()).filter(Boolean);
+                if (toks.length === 0 || toks.every(t => t === '-')) return '-';
+                return toks.map(tok => {
+                    const hit = staffPool.find(st => isMatchingFaculty(tok, st));
+                    if (!hit) return tok;
+                    const nm = hit.displayName || hit.name || tok;
+                    return (hit.designation && !nm.includes(hit.designation)) ? `${nm}, ${hit.designation}` : nm;
+                }).join(' / ');
+            };
+
+            days.forEach(day => {
+                gridCols.forEach(col => {
+                    const cKey = String(col.key || '');
+                    const timeStr = String(gridHeaders[cKey] || col.defTime || '').trim();
+                    const isActMergedBreak = (cKey === 'ACT' && !hasAnyActAssigned && (col.isBreak || (timeStr && !/^activity$/i.test(timeStr))));
+                    if ((col.isBreak && cKey !== 'ACT') || isActMergedBreak) return;
+                    const idx = cKey === 'ACT' ? 7 : (/^P(\d+)/i.test(cKey) ? parseInt(cKey.match(/^P(\d+)/i)[1], 10) - 1 : -1);
+                    if (idx < 0 || idx > 7) return;
+                    const cell = (gridData[day] || [])[idx];
+                    const sub = String(cell?.sub || '').trim();
+                    if (!sub || sub.toUpperCase() === 'FREE' || sub === '-') return;
+                    const key = sub.toUpperCase();
+                    if (!subjectStats.has(key)) {
+                        const meta = findSubMeta(sub);
+                        const rawTitle = meta?.title || (cell.code && cell.code !== sub ? cell.code : sub);
+                        const codePref = meta?.code && meta.code.toUpperCase() !== sub.toUpperCase() ? meta.code : (cell.code && cell.code.toUpperCase() !== sub.toUpperCase() && !/^MODIFIED$/i.test(cell.code) ? cell.code : '');
+                        const fullTitle = codePref && !String(rawTitle).toUpperCase().startsWith(codePref.toUpperCase())
+                            ? `${codePref} ${rawTitle}`.trim() : rawTitle;
+                        const rawFac = (cell.faculty && cell.faculty !== '-' ? cell.faculty : '') || (meta?.faculty && meta.faculty !== '-' ? meta.faculty : '');
+                        const catLabel = /lab|practical|project/i.test(sub) ? 'PC' : (/^evs$/i.test(sub) ? 'MC' : (/^oe$/i.test(sub) ? 'OE' : (/^ps/i.test(sub) ? 'BS' : (/^(ss|lib|twm|coe)$/i.test(sub) ? '-' : 'PC'))));
+                        subjectStats.set(key, {
+                            short: sub,
+                            title: fullTitle || sub,
+                            faculty: enrichFacDisplay(rawFac),
+                            venue: (cell.venue && cell.venue !== '-' ? cell.venue : '') || meta?.venue || '-',
+                            cat: catLabel,
+                            hrs: 1
+                        });
+                    } else {
+                        const prev = subjectStats.get(key);
+                        prev.hrs += 1;
+                        if (prev.faculty === '-' && cell.faculty && cell.faculty !== '-') {
+                            prev.faculty = enrichFacDisplay(cell.faculty);
+                        }
+                    }
+                });
+            });
+
+            return {
+                mode: 'CLASS',
+                fileBase: `SRI_ESHWAR_TIMETABLE_${(secString || 'CLASS').replace(/[^A-Za-z0-9]+/g, '_')}`,
+                deptLine: `Department of ${deptFull}`,
+                batchLine: `Batch : ${batchText} :: ${yearRoman} Year / ${semRoman} Semester [Academic Year: ${ayText}]`,
+                scheduleTitle: 'Class Timetable - Academic Schedule',
+                leftTop: secString || 'Class Timetable',
+                leftBottom: `Classroom:[${primaryRoom}]`,
+                centerLines: [
+                    `Class Advisor : ${advisorRec ? formatStaffWithDesig(advisorRec) : '—'}`,
+                    `Class Tutors : ${tutorRecs.length ? tutorRecs.map(formatStaffWithDesig).join('<br/>') : '—'}`
+                ],
+                rightTop: `Class Strength: ${strengthCount}`,
+                rightBottom: `Ver 1.0<br/>w.e.f: ${wefFormatted}`,
+                days,
+                gridCols,
+                gridHeaders,
+                gridData,
+                hasAnyActAssigned,
+                courseRows: Array.from(subjectStats.values())
+            };
+        }
+
+        function _buildLiveFacultyTimetableExportData() {
+            const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+            let saved = {};
+            try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch (_) { }
+            loadFacultyTtColumns(saved);
+            const gridCols = Array.isArray(facultyTtColumns) && facultyTtColumns.length ? facultyTtColumns : _defaultSectionTtColumns();
+            const gridHeaders = saved._headers || {};
+            const myRec = typeof resolveLoggedInFacultyRecord === 'function' ? resolveLoggedInFacultyRecord() : null;
+            const facName = (myRec && (myRec.displayName || myRec.name)) || localStorage.getItem('sece_logged_in_user') || 'Faculty';
+            const facDept = (myRec && myRec.dept) || 'CSE';
+            const facEmp = (myRec && myRec.employeeId) || '';
+            const facDesig = (myRec && myRec.designation) || 'Faculty';
+
+            const gridData = {};
+            const courseSummary = new Map();
+            const slotIdxForColKey = (k) => k === 'ACT' ? 7 : (/^P(\d+)/i.test(k) ? parseInt(k.match(/^P(\d+)/i)[1], 10) - 1 : -1);
+
+            days.forEach(day => {
+                gridData[day] = Array.from({ length: 8 }, () => ({ sub: 'FREE', code: '', faculty: '', venue: '' }));
+                const d = saved[day] || {};
+                gridCols.forEach(col => {
+                    const idx = slotIdxForColKey(String(col.key || ''));
+                    if (idx < 0 || idx > 7 || (col.isBreak && col.key !== 'ACT')) return;
+                    const raw = String(d[col.key] || '').trim();
+                    if (!raw || /^free$/i.test(raw)) return;
+                    const parsed = typeof window._parseFacultyCellTokens === 'function' ? window._parseFacultyCellTokens(raw) : null;
+                    const subLabel = parsed ? [parsed.subject, parsed.classStr].filter(Boolean).join(' ') : raw;
+                    const venueLabel = parsed ? (parsed.venue || '') : '';
+                    gridData[day][idx] = { sub: subLabel || raw, code: parsed?.classStr || '', faculty: parsed?.subject || subLabel, venue: venueLabel };
+                    const key = (parsed?.classStr || '') + '|' + (parsed?.subject || subLabel);
+                    if (!courseSummary.has(key)) {
+                        courseSummary.set(key, {
+                            short: parsed?.subject || subLabel,
+                            title: parsed?.classStr ? `Class: ${parsed.classStr}` : subLabel,
+                            faculty: facName,
+                            venue: venueLabel || '-',
+                            cat: /lab|project/i.test(subLabel) ? 'PC' : '-',
+                            hrs: 1
+                        });
+                    } else {
+                        courseSummary.get(key).hrs += 1;
+                    }
+                });
+            });
+
+            const unameSlug = String(localStorage.getItem('sece_logged_in_user') || 'FACULTY').replace(/[^A-Za-z0-9]+/g, '_').toUpperCase();
+            return {
+                mode: 'FACULTY',
+                fileBase: `SRI_ESHWAR_FACULTY_TIMETABLE_${unameSlug}`,
+                deptLine: `Department of ${facDept}`,
+                batchLine: `Faculty Schedule :: ${facName}${facDesig ? ` (${facDesig})` : ''}`,
+                scheduleTitle: 'Faculty Timetable - Academic Schedule',
+                leftTop: facName,
+                leftBottom: facEmp ? `ID: ${facEmp}` : `Dept: ${facDept}`,
+                centerLines: [`Department: ${facDept}`, `Role: ${facDesig}`],
+                rightTop: `Handling Courses: ${courseSummary.size}`,
+                rightBottom: `w.e.f: ${todayDateStr().split('-').reverse().join('.')}`,
+                days,
+                gridCols,
+                gridHeaders,
+                gridData,
+                hasAnyActAssigned: false,
+                courseRows: Array.from(courseSummary.values())
+            };
+        }
+
+        function _buildOfficialSeceTimetableSheetHtml() {
+            const ttArea = document.getElementById('timetableCaptureArea');
+            const isFacultyPersonal = currentUserRole === 'FACULTY' && (!ttArea || !ttArea.offsetParent);
+            const snap = isFacultyPersonal ? _buildLiveFacultyTimetableExportData() : _buildLiveClassTimetableExportData();
+            const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const isBreakCol = (col) => {
+                const k = String(col.key || '');
+                const tStr = String(snap.gridHeaders[k] || col.defTime || '').trim();
+                return (col.isBreak && k !== 'ACT') || (k === 'ACT' && !snap.hasAnyActAssigned && (col.isBreak || (tStr && !/^activity$/i.test(tStr))));
+            };
+            const colToSlotIdx = (col) => {
+                const k = String(col.key || '');
+                if (k === 'ACT') return 7;
+                const m = k.match(/^P(\d+)/i);
+                return m ? (parseInt(m[1], 10) - 1) : -1;
+            };
+
+            let gridHeadHtml = `<th style="border:1px solid #0f172a;padding:5px 6px;background:#cbd5e1;font-weight:700;width:82px;">Day Order</th>`;
+            snap.gridCols.forEach(col => {
+                const k = String(col.key || '');
+                const tStr = String(snap.gridHeaders[k] || col.defTime || '').trim();
+                if (isBreakCol(col)) {
+                    const fmtT = tStr.includes('-') ? tStr.replace(/\s*-\s*/, '<br/>to<br/>') : (col.label || k);
+                    gridHeadHtml += `<th style="border:1px solid #0f172a;padding:4px 3px;background:#cbd5e1;font-weight:700;width:46px;font-size:10px;line-height:1.15;">${fmtT}</th>`;
+                } else {
+                    const numTitle = k === 'ACT' ? 'ACT' : (/^P(\d+)/i.test(k) ? k.replace(/^P(\d+).*$/i, '$1') : (col.label || k));
+                    gridHeadHtml += `<th style="border:1px solid #0f172a;padding:4px 4px;background:#cbd5e1;font-weight:700;font-size:10.5px;line-height:1.2;"><div>${esc(numTitle)}</div><div style="font-size:9.5px;font-weight:600;border-top:1px solid #334155;margin-top:2px;padding-top:2px;">${esc(tStr)}</div></th>`;
+                }
+            });
+
+            let gridBodyHtml = '';
+            snap.days.forEach((day, dIdx) => {
+                const periods = snap.gridData[day] || [];
+                let rowCells = `<td style="border:1px solid #0f172a;padding:6px 4px;font-weight:700;background:#f8fafc;font-size:11px;">${esc(day)}</td>`;
+                for (let ci = 0; ci < snap.gridCols.length; ci++) {
+                    const col = snap.gridCols[ci];
+                    if (isBreakCol(col)) {
+                        if (dIdx === 0) {
+                            const lbl = String(col.key || '') === 'ACT' ? 'Activity hour' : (col.label || 'Break');
+                            rowCells += `<td rowspan="6" style="border:1px solid #0f172a;padding:4px 2px;background:#cbd5e1;font-weight:700;font-size:11px;text-align:center;vertical-align:middle;"><div style="writing-mode:vertical-rl;transform:rotate(180deg);margin:0 auto;white-space:nowrap;letter-spacing:0.5px;">${esc(lbl)}</div></td>`;
+                        }
+                        continue;
+                    }
+                    const pIdx = colToSlotIdx(col);
+                    const cell = pIdx >= 0 ? (periods[pIdx] || { sub: 'FREE' }) : { sub: 'FREE' };
+                    const subRaw = String(cell.sub || 'FREE').trim();
+                    const isEmpty = !subRaw || subRaw.toUpperCase() === 'FREE' || subRaw === '-';
+                    let colSpan = 1;
+                    if (!isEmpty) {
+                        while (ci + colSpan < snap.gridCols.length) {
+                            const nextCol = snap.gridCols[ci + colSpan];
+                            if (isBreakCol(nextCol)) break;
+                            const nextIdx = colToSlotIdx(nextCol);
+                            const nextCell = nextIdx >= 0 ? (periods[nextIdx] || {}) : {};
+                            const nextSub = String(nextCell.sub || '').trim();
+                            if (nextSub && nextSub.toUpperCase() === subRaw.toUpperCase()) {
+                                colSpan++;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    const displayLabel = isEmpty ? 'FREE' : subRaw;
+                    const subNote = (!isEmpty && snap.mode === 'FACULTY' && cell.venue)
+                        ? `<div style="font-size:9px;font-weight:500;color:#334155;">${esc(cell.venue)}</div>` : '';
+                    rowCells += `<td ${colSpan > 1 ? `colspan="${colSpan}"` : ''} style="border:1px solid #0f172a;padding:6px 4px;font-weight:${isEmpty ? '500' : '700'};color:${isEmpty ? '#64748b' : '#0f172a'};font-size:11px;text-align:center;vertical-align:middle;background:#ffffff;">${esc(displayLabel)}${subNote}</td>`;
+                    ci += (colSpan - 1);
+                }
+                gridBodyHtml += `<tr>${rowCells}</tr>`;
+            });
+
+            const refRowsHtml = snap.courseRows.length > 0
+                ? snap.courseRows.map(r => {
+                    const facHtml = esc(r.faculty || '-').replace(/\s*\/\s*/g, '<br/>');
+                    return `<tr>
+                        <td style="border:1px solid #0f172a;padding:4px 6px;font-weight:700;text-align:center;">${esc(r.short)}</td>
+                        <td style="border:1px solid #0f172a;padding:4px 6px;text-align:left;">${esc(r.title)}</td>
+                        <td style="border:1px solid #0f172a;padding:4px 6px;text-align:left;">${facHtml}</td>
+                        <td style="border:1px solid #0f172a;padding:4px 6px;text-align:center;">${esc(r.venue || '-')}</td>
+                        <td style="border:1px solid #0f172a;padding:4px 6px;text-align:center;">${esc(r.cat || 'PC')}</td>
+                        <td style="border:1px solid #0f172a;padding:4px 6px;text-align:center;font-weight:600;">${esc(r.hrs)}</td>
+                    </tr>`;
+                }).join('')
+                : `<tr><td colspan="6" style="border:1px solid #0f172a;padding:8px;text-align:center;color:#64748b;">No assigned courses in timetable.</td></tr>`;
+
+            return {
+                fileBase: snap.fileBase,
+                html: `<div id="officialSeceTimetableSheet" style="background:#ffffff;color:#0f172a;font-family:Arial,Helvetica,sans-serif;padding:18px 22px;width:960px;box-sizing:border-box;">
+                    <div style="text-align:center;margin-bottom:6px;">
+                        <img id="officialTtCollegeLogo" src="/images/sece-header-banner.png?v=3" alt="Sri Eshwar College of Engineering" style="display:block;width:620px;max-width:100%;height:auto;object-fit:contain;margin:0 auto 4px auto;" />
+                        <div style="font-size:12.5px;font-weight:700;color:#0f172a;line-height:1.35;">${esc(snap.deptLine)}</div>
+                        <div style="font-size:11.5px;font-weight:700;color:#0f172a;line-height:1.35;">${esc(snap.batchLine)}</div>
+                        <div style="font-size:12px;font-weight:700;color:#0f172a;margin-top:2px;">${esc(snap.scheduleTitle)}</div>
+                    </div>
+                    <table style="width:100%;border-collapse:collapse;margin-bottom:8px;font-size:11px;">
+                        <tr>
+                            <td style="border:1px solid #0f172a;padding:5px 8px;width:24%;text-align:center;font-weight:700;line-height:1.35;">${esc(snap.leftTop)}<br/>${esc(snap.leftBottom)}</td>
+                            <td style="border:1px solid #0f172a;padding:5px 10px;width:54%;text-align:center;font-weight:700;line-height:1.35;">${snap.centerLines.join('<br/>')}</td>
+                            <td style="border:1px solid #0f172a;padding:5px 8px;width:22%;text-align:center;font-weight:700;line-height:1.35;">${esc(snap.rightTop)}<br/>${snap.rightBottom}</td>
+                        </tr>
+                    </table>
+                    <table id="officialSeceTtGridTable" style="width:100%;border-collapse:collapse;margin-bottom:10px;text-align:center;">
+                        <thead><tr>${gridHeadHtml}</tr></thead>
+                        <tbody>${gridBodyHtml}</tbody>
+                    </table>
+                    <table id="officialSeceCourseRefTable" style="width:100%;border-collapse:collapse;font-size:10.5px;">
+                        <thead>
+                            <tr style="background:#cbd5e1;font-weight:700;text-align:center;">
+                                <th style="border:1px solid #0f172a;padding:4px 6px;width:11%;">Short Name</th>
+                                <th style="border:1px solid #0f172a;padding:4px 6px;width:36%;">Course Title</th>
+                                <th style="border:1px solid #0f172a;padding:4px 6px;width:30%;">Faculty Incharge</th>
+                                <th style="border:1px solid #0f172a;padding:4px 6px;width:11%;">Venue</th>
+                                <th style="border:1px solid #0f172a;padding:4px 6px;width:6%;">Cat.</th>
+                                <th style="border:1px solid #0f172a;padding:4px 6px;width:6%;">Hrs</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${refRowsHtml}
+                            <tr><td colspan="6" style="border:1px solid #0f172a;padding:4px 6px;text-align:center;font-weight:700;background:#f8fafc;">Activity Hour</td></tr>
+                        </tbody>
+                    </table>
+                    <div style="font-size:10px;margin-top:6px;color:#0f172a;">Note: * Classes will be conducted on Saturdays.</div>
+                </div>`
+            };
+        }
+        window._buildOfficialSeceTimetableSheetHtml = _buildOfficialSeceTimetableSheetHtml;
+
+        async function _captureOfficialTimetableCanvas() {
+            const ensureLoader = window._ensureScriptLoaded;
+            if (typeof ensureLoader === 'function') {
+                await ensureLoader('/js/vendor/html2canvas.min.js', () => typeof window.html2canvas === 'function' || typeof html2canvas === 'function');
+            }
+            const h2c = typeof window.html2canvas === 'function' ? window.html2canvas : (typeof html2canvas === 'function' ? html2canvas : null);
+            if (!h2c) throw new Error('Image capture library could not be loaded.');
+
+            const built = _buildOfficialSeceTimetableSheetHtml();
+            const dataUrl = typeof window._getBannerDataUrl === 'function'
+                ? await window._getBannerDataUrl().catch(() => null) : null;
+
+            const host = document.createElement('div');
+            host.style.cssText = 'position:fixed;left:-12000px;top:0;width:960px;background:#ffffff;padding:0;margin:0;z-index:-1;';
+            host.innerHTML = built.html;
+            document.body.appendChild(host);
+            try {
+                const logoImg = host.querySelector('#officialTtCollegeLogo');
+                if (logoImg) {
+                    if (dataUrl) logoImg.src = dataUrl;
+                    if (!logoImg.complete) {
+                        await new Promise(resolve => {
+                            logoImg.onload = resolve;
+                            logoImg.onerror = resolve;
+                            setTimeout(resolve, 1500);
+                        });
+                    }
+                    if (typeof logoImg.decode === 'function') {
+                        await logoImg.decode().catch(() => {});
+                    }
+                }
+                const sheetEl = host.querySelector('#officialSeceTimetableSheet') || host;
+                const canvas = await h2c(sheetEl, {
+                    backgroundColor: '#ffffff',
+                    scale: 2.5,
+                    width: 960,
+                    windowWidth: 1100,
+                    useCORS: true,
+                    allowTaint: false,
+                    logging: false
+                });
+                return { canvas, fileBase: built.fileBase, html: built.html };
+            } finally {
+                document.body.removeChild(host);
+            }
+        }
+
+        function _canDownloadTimetableNow() {
             const isAdminView = (typeof currentUserRole !== 'undefined' && currentUserRole === 'ADMIN') ||
                 window.location.pathname.includes('/admin');
             if (isAdminView && window._downloadTtEnabled === false) {
                 showToast('Download Disabled', 'Admin Download TT option is currently disabled.');
-                return;
+                return false;
             }
-            showToast('Generating Timetable PNG...', 'Capturing high-resolution image...');
-            let element = document.getElementById('timetableCaptureArea');
-            let fileName = `SRI_ESHWAR_TIMETABLE_${currentSection}_2026.png`;
-
-            if (currentUserRole === 'FACULTY' && (!element || !element.offsetParent)) {
-                element = document.getElementById('facultyPersonalTTArea');
-                const uname = String(localStorage.getItem('sece_logged_in_user') || 'faculty').toUpperCase();
-                fileName = `FACULTY_TIMETABLE_${uname}_2026.png`;
-            }
-
-            if (!element) {
-                showToast('Download Error', 'No timetable visible to capture.');
-                return;
-            }
-
-            html2canvas(element, {
-                backgroundColor: '#0b0f17',
-                scale: 2
-            }).then(canvas => {
-                const link = document.createElement('a');
-                link.download = fileName;
-                link.href = canvas.toDataURL('image/png');
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
-                showToast('PNG Downloaded!', `Saved ${fileName} to your device.`);
-            }).catch(err => {
-                console.error(err);
-                showToast('Download Error', 'Could not generate PNG image.');
-            });
+            return true;
         }
+
+        async function downloadTimetablePNG() {
+            if (!_canDownloadTimetableNow()) return;
+            showToast('Generating Timetable PNG...', 'Building official timetable sheet with college header...');
+            try {
+                const { canvas, fileBase } = await _captureOfficialTimetableCanvas();
+                const fileName = `${fileBase}.png`;
+                if (typeof canvas.toBlob === 'function') {
+                    await new Promise((resolve) => {
+                        canvas.toBlob((blob) => {
+                            if (typeof window._triggerBlobOrDataDownload === 'function') {
+                                window._triggerBlobOrDataDownload(blob || canvas.toDataURL('image/png'), fileName);
+                            } else {
+                                const link = document.createElement('a');
+                                link.download = fileName;
+                                link.href = canvas.toDataURL('image/png');
+                                document.body.appendChild(link);
+                                link.click();
+                                document.body.removeChild(link);
+                            }
+                            resolve();
+                        }, 'image/png', 1.0);
+                    });
+                } else {
+                    const link = document.createElement('a');
+                    link.download = fileName;
+                    link.href = canvas.toDataURL('image/png');
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                }
+                showToast('PNG Downloaded!', `Saved ${fileName} cleanly.`);
+            } catch (err) {
+                console.error(err);
+                showToast('Download Error', 'Could not generate official timetable PNG image.');
+            }
+        }
+
+        window.printTimetableOnly = async function () {
+            if (!_canDownloadTimetableNow()) return;
+            showToast('Generating Timetable PDF...', 'Building official timetable PDF with college header...');
+            try {
+                if (typeof window._ensureScriptLoaded === 'function') {
+                    await window._ensureScriptLoaded('/js/vendor/jspdf.umd.min.js', () => Boolean(window.jspdf && window.jspdf.jsPDF));
+                }
+                const { canvas, fileBase, html } = await _captureOfficialTimetableCanvas();
+                const fileName = `${fileBase}.pdf`;
+                const JsPdfCtor = window.jspdf && window.jspdf.jsPDF ? window.jspdf.jsPDF : null;
+                if (!JsPdfCtor) {
+                    const dataUrl = typeof window._getBannerDataUrl === 'function' ? await window._getBannerDataUrl().catch(() => null) : null;
+                    const win = window.open('', '_blank', 'width=1024,height=768');
+                    if (win) {
+                        const wrapped = dataUrl ? html.replace(/src="\/images\/sece-header-banner\.png\?v=3"/g, `src="${dataUrl}"`) : html;
+                        win.document.write(`<!doctype html><html><head><base href="${window.location.origin}/"><title>${fileName}</title><style>body{margin:12px;background:#fff;}</style></head><body>${wrapped}<script>window.onload=function(){window.print();};</script></body></html>`);
+                        win.document.close();
+                    } else {
+                        window.print();
+                    }
+                    return;
+                }
+                const imgData = canvas.toDataURL('image/png', 1.0);
+                const isLandscape = canvas.width > canvas.height * 1.05;
+                const pdf = new JsPdfCtor({ orientation: isLandscape ? 'l' : 'p', unit: 'mm', format: 'a4' });
+                const pageW = pdf.internal.pageSize.getWidth();
+                const pageH = pdf.internal.pageSize.getHeight();
+                const margin = 8;
+                const maxW = pageW - margin * 2;
+                const maxH = pageH - margin * 2;
+                const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
+                const drawW = canvas.width * ratio;
+                const drawH = canvas.height * ratio;
+                const offsetX = (pageW - drawW) / 2;
+                pdf.addImage(imgData, 'PNG', offsetX, margin, drawW, drawH, undefined, 'FAST');
+                pdf.save(fileName);
+                showToast('PDF Downloaded!', `Saved ${fileName} cleanly.`);
+            } catch (err) {
+                console.error(err);
+                showToast('PDF Error', 'Could not generate official timetable PDF: ' + (err.message || err), 'danger');
+            }
+        };
 
         // Export Timetable as CSV
         /* replaced */
@@ -21464,6 +22002,9 @@ async function initSubstitutionModal() {
     // Export internal test hooks for schema/rendering unit verification
     window._buildFacultyLeaveSubFormHtml = _buildLeaveSubFormHtml;
     window._getTimetableSlotMetaForSubForm = _getTimetableSlotMeta;
+    window._ensureScriptLoaded = _ensureScriptLoaded;
+    window._getBannerDataUrl = _getBannerDataUrl;
+    window._triggerBlobOrDataDownload = _triggerBlobOrDataDownload;
 
     // =========================================================
     // SUBSTITUTION & COVERAGE HISTORY (ADMIN + FACULTY VIEWS)
