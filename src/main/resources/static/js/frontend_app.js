@@ -5104,8 +5104,9 @@ async function initSubstitutionModal() {
             if (cleanSec) {
                 try {
                     const localBuilt = JSON.parse(localStorage.getItem(`sece_tt_built_${cleanSec}`) || 'null');
-                    const builtSemOk = !normSem || !localBuilt?.metadata?.semester || Number(localBuilt.metadata.semester) === normSem;
-                    if (Array.isArray(localBuilt?.columns) && localBuilt.columns.length > 0 && builtSemOk) {
+                    const builtSemOk = !normSem || (localBuilt?.metadata?.semester != null && Number(localBuilt.metadata.semester) === normSem);
+                    const builtAyOk = !normAy || (localBuilt?.metadata?.academicYear && _ayMatches(localBuilt.metadata.academicYear, normAy));
+                    if (Array.isArray(localBuilt?.columns) && localBuilt.columns.length > 0 && builtSemOk && builtAyOk) {
                         return { columns: localBuilt.columns, headers: localBuilt.headers || {} };
                     }
                     if (!normSem) {
@@ -13303,6 +13304,33 @@ async function initSubstitutionModal() {
                 localStorage.setItem('builder_tt_cols', JSON.stringify(builderTtColumns));
             }
 
+            function _snapshotAndRerenderBuilderGrid() {
+                if (!window.currentTimetableSection) return;
+                const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                const headersOverride = {};
+                const gridOverride = {};
+                builderTtColumns.forEach(col => {
+                    const hEl = document.getElementById(`ttBuildHdr_${col.key}`);
+                    const hv = hEl ? hEl.value.trim() : (col.defTime || '');
+                    if (hv) headersOverride[col.key] = hv;
+                });
+                days.forEach(day => {
+                    gridOverride[day] = {};
+                    builderTtColumns.forEach(col => {
+                        const el = document.getElementById(`ttb_${day}_${col.key}`);
+                        if (el) gridOverride[day][col.key] = el.value.trim();
+                    });
+                });
+                window.renderTimetableBuilderGrid(window.currentTimetableSection, {
+                    columnsOverride: builderTtColumns,
+                    headersOverride,
+                    gridOverride,
+                    semester: window.currentTimetableSemester,
+                    academicYear: window.currentTimetableAcademicYear,
+                    skipSavedLoad: true
+                });
+            }
+
             window.addBuilderPeriodCol = function () {
                 const newIdx = builderTtColumns.length + 1;
                 const newKey = 'P' + newIdx + '_' + Date.now().toString().slice(-4);
@@ -13313,7 +13341,7 @@ async function initSubstitutionModal() {
                     defTime: '00.00 - 00.00'
                 });
                 saveBuilderTtColumns();
-                if (window.currentTimetableSection) window.renderTimetableBuilderGrid(window.currentTimetableSection);
+                _snapshotAndRerenderBuilderGrid();
             };
 
             window.swapBuilderCol = function (idx, dir) {
@@ -13322,14 +13350,14 @@ async function initSubstitutionModal() {
                 builderTtColumns[idx] = builderTtColumns[idx + dir];
                 builderTtColumns[idx + dir] = temp;
                 saveBuilderTtColumns();
-                if (window.currentTimetableSection) window.renderTimetableBuilderGrid(window.currentTimetableSection);
+                _snapshotAndRerenderBuilderGrid();
             };
 
             window.removeBuilderCol = function (idx) {
                 if (confirm('Are you sure you want to remove this period column?')) {
                     builderTtColumns.splice(idx, 1);
                     saveBuilderTtColumns();
-                    if (window.currentTimetableSection) window.renderTimetableBuilderGrid(window.currentTimetableSection);
+                    _snapshotAndRerenderBuilderGrid();
                 }
             };
 
@@ -13437,7 +13465,9 @@ async function initSubstitutionModal() {
                 }
 
                 let savedData = null;
-                if (!options?.skipSavedLoad) {
+                if (options?.gridOverride && typeof options.gridOverride === 'object') {
+                    savedData = { advisor: '', tutors: '', headers: options.headersOverride || {}, grid: options.gridOverride };
+                } else if (!options?.skipSavedLoad) {
                     const scopedKey = _ttBuiltStorageKey(section, targetSem, targetAy);
                     const savedScopedStr = localStorage.getItem(scopedKey);
                     if (savedScopedStr) {
@@ -13450,7 +13480,7 @@ async function initSubstitutionModal() {
                                 const cand = JSON.parse(fallbackStr);
                                 const candSem = cand?.metadata?.semester ? parseInt(cand.metadata.semester, 10) : null;
                                 const candAy = _normalizeAy(cand?.metadata?.academicYear || '');
-                                if ((!candSem || candSem === targetSem) && (!candAy || _ayMatches(candAy, targetAy))) {
+                                if ((candSem && candSem === targetSem) && (candAy && _ayMatches(candAy, targetAy))) {
                                     savedData = cand;
                                 }
                             } catch (e) { }
@@ -13577,8 +13607,14 @@ async function initSubstitutionModal() {
                     grid: {}
                 };
 
-                loadBuilderTtColumns(section, data.metadata.semester, normAySave);
-                data.columns = JSON.parse(JSON.stringify(builderTtColumns));
+                if (!Array.isArray(builderTtColumns) || builderTtColumns.length === 0) {
+                    loadBuilderTtColumns(section, data.metadata.semester, normAySave);
+                } else {
+                    const renderedCols = builderTtColumns.filter(c => document.getElementById(`ttBuildHdr_${c.key}`));
+                    if (renderedCols.length > 0) {
+                        builderTtColumns = renderedCols;
+                    }
+                }
                 builderTtColumns.forEach(col => {
                     const hEl = document.getElementById(`ttBuildHdr_${col.key}`);
                     const hv = hEl ? hEl.value.trim() : (col.defTime || '');
@@ -13587,6 +13623,8 @@ async function initSubstitutionModal() {
                         col.defTime = hv;
                     }
                 });
+                data.columns = JSON.parse(JSON.stringify(builderTtColumns));
+                saveBuilderTtColumns();
 
                 days.forEach(day => {
                     data.grid[day] = {};
@@ -13759,10 +13797,24 @@ async function initSubstitutionModal() {
                         localStorage.setItem(scopedKeySave, JSON.stringify(data));
                         localStorage.setItem(`sece_tt_built_${section}`, JSON.stringify(data));
                         localStorage.removeItem('class_tt_' + section);
-                        window._studentDashboardLayoutBySection[String(section).replace(/_/g, ' ').trim().toLowerCase()] = {
-                            columns: data.columns,
-                            headers: data.headers
-                        };
+                        try {
+                            const secNormNow = normalizeSectionCompare(section);
+                            const layoutStrNow = JSON.stringify({ columns: data.columns, headers: data.headers });
+                            const nextCache = Array.isArray(window.sectionSemesterLayoutsCache)
+                                ? window.sectionSemesterLayoutsCache.filter(l => !(
+                                    normalizeSectionCompare(l?.sectionName) === secNormNow
+                                    && Number(l?.semester) === semInt
+                                    && _ayMatches(l?.academicYear, normAySave)
+                                ))
+                                : [];
+                            nextCache.unshift({
+                                sectionName: section,
+                                semester: semInt,
+                                academicYear: normAySave,
+                                timetableLayoutJson: layoutStrNow
+                            });
+                            window.sectionSemesterLayoutsCache = nextCache;
+                        } catch (_) { }
                         if (typeof window._syncAdminResourcesFromSavedTimetable === 'function') {
                             window._syncAdminResourcesFromSavedTimetable(
                                 data.grid,
@@ -14257,6 +14309,10 @@ async function initSubstitutionModal() {
                         return;
                     }
 
+                    window.currentStudentSemester = data.student?.semester || data.semester || null;
+                    window.currentStudentAcademicYear = data.student?.academicYear || data.academicYear || '';
+                    window.awaitingStudentTimetable = Boolean(data.awaitingTimetable);
+
                     // Populate Profile Info & bind Student's exact section (never keep another class from localStorage)
                     if (data.student && document.getElementById("dynStudentProfile")) {
                         document.getElementById("dynStudentProfile").innerHTML = `<i class="fa-solid fa-graduation-cap me-1"></i>${data.student.year} Yr ${data.student.department} - Sec ${data.student.section}`;
@@ -14311,10 +14367,6 @@ async function initSubstitutionModal() {
                     if (nextBadge) nextBadge.classList.add("d-none");
                     if (nameBox) nameBox.innerText = data.status.replace(/_/g, " ");
                     if (timeBox) timeBox.innerText = "--:--";
-
-                    window.currentStudentSemester = data.student?.semester || data.semester || null;
-                    window.currentStudentAcademicYear = data.student?.academicYear || data.academicYear || '';
-                    window.awaitingStudentTimetable = Boolean(data.awaitingTimetable);
 
                     if (data.awaitingTimetable) {
                         if (statusBox) statusBox.classList.remove("d-none");
