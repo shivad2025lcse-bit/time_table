@@ -9887,10 +9887,30 @@ async function initSubstitutionModal() {
                     const key = sub.toUpperCase();
                     if (!subjectStats.has(key)) {
                         const meta = findSubMeta(sub);
-                        const rawTitle = meta?.title || (cell.code && cell.code !== sub ? cell.code : sub);
-                        const codePref = meta?.code && meta.code.toUpperCase() !== sub.toUpperCase() ? meta.code : (cell.code && cell.code.toUpperCase() !== sub.toUpperCase() && !/^MODIFIED$/i.test(cell.code) ? cell.code : '');
-                        const fullTitle = codePref && !String(rawTitle).toUpperCase().startsWith(codePref.toUpperCase())
+                        const baseSubKey = sub.replace(/\s+(?:LAB|PROJECT)$/i, '').trim();
+                        const parentMeta = (baseSubKey && baseSubKey.toUpperCase() !== sub.toUpperCase()) ? findSubMeta(baseSubKey) : null;
+                        const normAlpha = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                        let rawTitle = meta?.title || (cell.code && cell.code !== sub ? cell.code : sub);
+                        let codePref = meta?.code && meta.code.toUpperCase() !== sub.toUpperCase() ? meta.code : (cell.code && cell.code.toUpperCase() !== sub.toUpperCase() && !/^MODIFIED$/i.test(cell.code) ? cell.code : '');
+                        if (codePref && (normAlpha(codePref) === normAlpha(rawTitle) || normAlpha(codePref) === normAlpha(sub))) {
+                            codePref = '';
+                        }
+                        let fullTitle = codePref && !String(rawTitle).toUpperCase().startsWith(codePref.toUpperCase())
                             ? `${codePref} ${rawTitle}`.trim() : rawTitle;
+                        // Enrich lab/project/short rows when parent or sibling course entry holds full U23... title
+                        if (parentMeta && (normAlpha(fullTitle) === normAlpha(sub) || /^[A-Z]\d{2}[A-Z0-9]+$/i.test(fullTitle))) {
+                            const pTitle = parentMeta.title && normAlpha(parentMeta.title) !== normAlpha(baseSubKey) ? parentMeta.title : '';
+                            const pCode = parentMeta.code && normAlpha(parentMeta.code) !== normAlpha(baseSubKey) ? parentMeta.code : '';
+                            const suffix = /\bLAB\b/i.test(sub) ? ' (Laboratory)' : (/\bPROJECT\b/i.test(sub) ? ' (Project)' : '');
+                            if (pTitle) fullTitle = `${pCode ? pCode + ' ' : ''}${pTitle}${suffix}`.trim();
+                        } else if (/^[A-Z]\d{2}[A-Z0-9]+$/i.test(fullTitle)) {
+                            const codeU = fullTitle.toUpperCase();
+                            const sib = resSubjects.find(s => String(s.code || '').toUpperCase() === codeU && s.title && normAlpha(s.title) !== codeU);
+                            if (sib) {
+                                const cleanedSibTitle = String(sib.title).replace(/\s+Tutorial$/i, '').trim();
+                                fullTitle = `${codeU} ${cleanedSibTitle}`.trim();
+                            }
+                        }
                         const rawFac = (cell.faculty && cell.faculty !== '-' ? cell.faculty : '') || (meta?.faculty && meta.faculty !== '-' ? meta.faculty : '');
                         const catLabel = /lab|practical|project/i.test(sub) ? 'PC' : (/^evs$/i.test(sub) ? 'MC' : (/^oe$/i.test(sub) ? 'OE' : (/^ps/i.test(sub) ? 'BS' : (/^(ss|lib|twm|coe)$/i.test(sub) ? '-' : 'PC'))));
                         subjectStats.set(key, {
@@ -10000,6 +10020,33 @@ async function initSubstitutionModal() {
             };
         }
 
+        function _renderVerticalBreakLabelDataUrl(text) {
+            const lbl = String(text || '').trim();
+            if (typeof document === 'undefined' || !lbl) return '';
+            try {
+                const canvas = document.createElement('canvas');
+                const scale = 3;
+                const w = 28, h = 148;
+                canvas.width = w * scale;
+                canvas.height = h * scale;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return '';
+                ctx.scale(scale, scale);
+                ctx.fillStyle = '#0f172a';
+                ctx.font = 'bold 12px Arial, Helvetica, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.save();
+                ctx.translate(w / 2, h / 2);
+                ctx.rotate(-Math.PI / 2);
+                ctx.fillText(lbl, 0, 0);
+                ctx.restore();
+                return canvas.toDataURL('image/png');
+            } catch (_) {
+                return '';
+            }
+        }
+
         function _buildOfficialSeceTimetableSheetHtml() {
             const ttArea = document.getElementById('timetableCaptureArea');
             const isFacultyPersonal = currentUserRole === 'FACULTY' && (!ttArea || !ttArea.offsetParent);
@@ -10039,7 +10086,11 @@ async function initSubstitutionModal() {
                     if (isBreakCol(col)) {
                         if (dIdx === 0) {
                             const lbl = String(col.key || '') === 'ACT' ? 'Activity hour' : (col.label || 'Break');
-                            rowCells += `<td rowspan="6" style="border:1px solid #0f172a;padding:4px 2px;background:#cbd5e1;font-weight:700;font-size:11px;text-align:center;vertical-align:middle;"><div style="writing-mode:vertical-rl;transform:rotate(180deg);margin:0 auto;white-space:nowrap;letter-spacing:0.5px;">${esc(lbl)}</div></td>`;
+                            const vDataUrl = _renderVerticalBreakLabelDataUrl(lbl);
+                            const innerLbl = vDataUrl
+                                ? `<img src="${vDataUrl}" alt="${esc(lbl)}" style="display:block;width:24px;height:136px;margin:0 auto;object-fit:contain;" />`
+                                : `<div style="writing-mode:vertical-rl;transform:rotate(180deg);margin:0 auto;white-space:nowrap;">${esc(lbl)}</div>`;
+                            rowCells += `<td rowspan="6" aria-label="${esc(lbl)}" style="border:1px solid #0f172a;padding:4px 2px;background:#cbd5e1;font-weight:700;font-size:11px;text-align:center;vertical-align:middle;">${innerLbl}</td>`;
                         }
                         continue;
                     }
@@ -10073,7 +10124,7 @@ async function initSubstitutionModal() {
 
             const refRowsHtml = snap.courseRows.length > 0
                 ? snap.courseRows.map(r => {
-                    const facHtml = esc(r.faculty || '-').replace(/\s*\/\s*/g, '<br/>');
+                    const facHtml = esc(r.faculty || '-').replace(/\s+\/\s+/g, '<br/>');
                     return `<tr>
                         <td style="border:1px solid #0f172a;padding:4px 6px;font-weight:700;text-align:center;">${esc(r.short)}</td>
                         <td style="border:1px solid #0f172a;padding:4px 6px;text-align:left;">${esc(r.title)}</td>
