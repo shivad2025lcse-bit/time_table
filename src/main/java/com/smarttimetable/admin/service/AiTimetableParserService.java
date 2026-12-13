@@ -199,18 +199,16 @@ public class AiTimetableParserService {
             try {
                 String jsonText = callGeminiVision(imageBytes, imageMime);
                 Map<String, Object> parsed = objectMapper.readValue(jsonText, new TypeReference<Map<String, Object>>() {});
-                if (parsed.get("error") != null || countValidGridEntries(parsed.get("data")) < 2) {
-                    throw new IllegalArgumentException(INVALID_TIMETABLE_MSG);
+                if (parsed.get("error") == null && countValidGridEntries(parsed.get("data")) >= 2) {
+                    parsed.putIfAbsent("previewImage", previewImageDataUrl);
+                    if (pdfParsed != null && !pdfParsed.metadata.isEmpty()) {
+                        parsed.put("metadata", pdfParsed.metadata);
+                    }
+                    parsed.put("extractionMode", "GEMINI_AI");
+                    parsed.put("needsClientOcr", false);
+                    return parsed;
                 }
-                parsed.putIfAbsent("previewImage", previewImageDataUrl);
-                if (pdfParsed != null && !pdfParsed.metadata.isEmpty()) {
-                    parsed.put("metadata", pdfParsed.metadata);
-                }
-                parsed.put("extractionMode", "GEMINI_AI");
-                parsed.put("needsClientOcr", false);
-                return parsed;
-            } catch (IllegalArgumentException iae) {
-                throw iae;
+                System.err.println("[AiTimetableParser] Gemini vision returned an incomplete timetable, falling back to client OCR.");
             } catch (Exception ex) {
                 System.err.println("[AiTimetableParser] Gemini vision failed, falling back to client OCR: " + ex.getMessage());
             }
@@ -247,7 +245,10 @@ public class AiTimetableParserService {
         String prompt = "First verify if this image is a valid school/college class or faculty weekly timetable schedule grid "
                 + "(showing weekdays and periods). If the image is NOT a timetable (e.g., flowchart, diagram, notice, photo, or unrelated document), "
                 + "return ONLY raw JSON: {\"error\": \"Not a valid timetable file. Please upload a correct timetable PDF or image.\"}. "
-                + "Otherwise extract the timetable information from this image. "
+                + "Otherwise extract only the weekly schedule grid, not any course-description/reference tables below or beside it. "
+                + "Use the printed weekday labels and numbered period headers to locate cells; columns may have unequal widths, breaks, merged cells, "
+                + "or a layout different from a simple evenly spaced grid. Ignore tea/lunch/activity columns and other non-period columns. "
+                + "If one class cell spans multiple numbered periods, copy its subject into every period it covers. "
                 + "Return ONLY a valid JSON format. The JSON should be an object containing a single key 'data'. "
                 + "The 'data' key should contain an object where keys are the Days of the week (Monday, Tuesday, Wednesday, Thursday, Friday, Saturday) "
                 + "and the values are an array of 7 objects representing the 7 periods. "

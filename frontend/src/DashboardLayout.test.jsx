@@ -66,10 +66,32 @@ describe('DashboardLayout login and admin navigation', () => {
       'Coverage History',
       'Approve Faculty Leaves 0',
       'View Faculty Timetable',
-      'Upload & Assign Class TT',
+      'Class Timetable (View, Edit & OCR)',
       'View Student Timetable',
       'Email Alerts (OTP)',
     ]);
+  });
+
+  it('opens the same class timetable and OCR flow for Admin and Faculty', () => {
+    for (const route of ['/admin', '/faculty']) {
+      const { container, unmount } = renderRoute(route);
+      const classTimetableAction = [...container.querySelectorAll('aside nav .sidebar-nav-link')]
+        .find((button) => button.textContent.includes('Class Timetable (View, Edit & OCR)'));
+
+      expect(classTimetableAction).not.toBeUndefined();
+      expect(classTimetableAction.getAttribute('data-bs-target')).toBe('#adminViewEditTimetableModal');
+      const uploadInput = container.querySelector('#avtOcrFileInput');
+      const selectionForm = container.querySelector('#adminViewEditTimetableForm');
+      const openEditorButton = selectionForm.querySelector('button[type="submit"]');
+      expect(uploadInput.getAttribute('accept'))
+        .toBe('.pdf,.png,.jpg,.jpeg,.webp');
+      expect(selectionForm.contains(uploadInput)).toBe(true);
+      expect(uploadInput.compareDocumentPosition(openEditorButton) & 4).toBe(4);
+      expect(container.querySelector('#avtOcrStatus')).not.toBeNull();
+      expect([...container.querySelectorAll('aside nav .sidebar-nav-link')]
+        .some((button) => button.textContent.includes('Upload & Assign Class TT'))).toBe(false);
+      unmount();
+    }
   });
 
   it('offers PDF/image upload in the Admin faculty timetable editor', () => {

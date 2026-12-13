@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import "./index.css";
 
-const EXPECTED_LEGACY_VER = "80";
+const EXPECTED_LEGACY_VER = "83";
 
 export default function DashboardLayout() {
     const location = useLocation();
@@ -486,8 +486,8 @@ export default function DashboardLayout() {
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminFacultyTimetableModal" onClick={() => { if (typeof window.openAdminFacultyTimetableModal === 'function') { window.openAdminFacultyTimetableModal(); } else { window.location.reload(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-calendar-week fa-fw me-3 text-primary"></i> View Faculty Timetable
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminUploadAssignTtModal" onClick={() => { if (typeof window.openUploadAssignTtModal === 'function') { window.openUploadAssignTtModal(); } else { window.location.reload(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-file-arrow-up fa-fw me-3 text-info"></i> Upload &amp; Assign Class TT
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewEditTimetableModal" onClick={() => { window.initAdminViewEditTimetableModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
+                                        <i className="fa-solid fa-table-list fa-fw me-3 text-primary"></i> Class Timetable (View, Edit &amp; OCR)
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewStudentTtModal" onClick={() => { if (typeof window.openAdminViewStudentTtModal === 'function') { window.openAdminViewStudentTtModal(); } else { window.location.reload(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-table-cells fa-fw me-3 text-success"></i> View Student Timetable
@@ -539,11 +539,8 @@ export default function DashboardLayout() {
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#myTimetableModal" onClick={() => { window.renderMyTimetable && window.renderMyTimetable(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-regular fa-calendar fa-fw me-3 text-primary"></i> Timetable
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminUploadAssignTtModal" onClick={() => { window.openUploadAssignTtModal && window.openUploadAssignTtModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-file-arrow-up fa-fw me-3 text-info"></i> Upload &amp; Assign Class TT
-                                    </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewEditTimetableModal" onClick={() => { window.initAdminViewEditTimetableModal && window.initAdminViewEditTimetableModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
-                                        <i className="fa-solid fa-users-rectangle fa-fw me-3 text-primary"></i> View Timetable
+                                        <i className="fa-solid fa-table-list fa-fw me-3 text-primary"></i> Class Timetable (View, Edit &amp; OCR)
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-info"></i> Email Alerts (OTP)
@@ -919,8 +916,8 @@ export default function DashboardLayout() {
                                                             <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "140px" }} data-bs-toggle="modal" data-bs-target="#adminViewEditTimetableModal" onClick={() => window.initAdminViewEditTimetableModal && window.initAdminViewEditTimetableModal()} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(255,100,200,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
                                                                 <div className="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
                                                                     <i className="fa-solid fa-table-list text-pink mb-3" style={{ fontSize: "2.5rem", color: "var(--bs-pink, #d63384)" }}></i>
-                                                                    <h5 className="text-light fw-bold mb-2">View / Edit Timetable</h5>
-                                                                    <p className="text-muted small mb-0">Select batch, dept, year, and section to edit timetable.</p>
+                                                                    <h5 className="text-light fw-bold mb-2">Class Timetable</h5>
+                                                                    <p className="text-muted small mb-0">View, edit, or upload a timetable image for OCR extraction.</p>
                                                                 </div>
                                                             </div>
                                                         </div>
@@ -3365,7 +3362,7 @@ export default function DashboardLayout() {
                                     <div className="modal-dialog modal-dialog-centered">
                                         <div className="modal-content bg-dark text-white border-secondary">
                                             <div className="modal-header border-secondary">
-                                                <h5 className="modal-title text-pink fw-bold"><i className="fa-solid fa-table-list me-2"></i> View / Edit Timetable</h5>
+                                                <h5 className="modal-title text-pink fw-bold"><i className="fa-solid fa-table-list me-2"></i> Class Timetable (View, Edit &amp; OCR)</h5>
                                                 <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                                             </div>
                                             <div className="modal-body">
@@ -3414,7 +3411,21 @@ export default function DashboardLayout() {
                                                             <option value="8">VIII Semester</option>
                                                         </select>
                                                     </div>
-                                                    <button type="submit" className="btn btn-pink w-100 mt-2 text-white" style={{ backgroundColor: 'var(--bs-pink, #d63384)' }}>View Timetable</button>
+                                                    <div className="p-3 mb-3 rounded border border-info bg-secondary bg-opacity-10">
+                                                        <label htmlFor="avtOcrFileInput" className="form-label small fw-bold text-info mb-2">
+                                                            <i className="fa-solid fa-cloud-arrow-up me-2"></i>Upload a timetable PDF or image to extract into the editor
+                                                        </label>
+                                                        <input
+                                                            type="file"
+                                                            id="avtOcrFileInput"
+                                                            accept=".pdf,.png,.jpg,.jpeg,.webp"
+                                                            className="form-control form-control-sm bg-dark text-white border-secondary"
+                                                            onChange={(e) => window.importClassTimetableIntoBuilder?.(e)}
+                                                        />
+                                                        <div className="small text-muted mt-2">You can upload before selecting the class. If needed, choose the class above and click View / Edit Timetable to review the extracted periods.</div>
+                                                        <div id="avtOcrStatus" className="small mt-2 d-none" role="status" aria-live="polite"></div>
+                                                    </div>
+                                                    <button type="submit" className="btn btn-pink w-100 mt-2 text-white" style={{ backgroundColor: 'var(--bs-pink, #d63384)' }}>View / Edit Timetable</button>
                                                 </form>
                                             </div>
                                         </div>
@@ -3862,143 +3873,6 @@ export default function DashboardLayout() {
                                         </div>
                                     </div>
                                 </div>
-
-                                {/* ===== Admin: Upload PDF/Image & Assign Class Timetable Modal ===== */}
-                                <div className="modal fade" id="adminUploadAssignTtModal" tabIndex="-1">
-                                    <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
-                                        <div className="modal-content bg-dark text-white border-secondary">
-                                            <div className="modal-header border-secondary">
-                                                <h5 className="modal-title text-info fw-bold">
-                                                    <i className="fa-solid fa-file-arrow-up me-2"></i> Upload Timetable (PDF / Image) &amp; Assign to Class
-                                                </h5>
-                                                <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-                                            </div>
-                                            <div className="modal-body p-4">
-                                                <div className="p-3 rounded border border-info bg-secondary bg-opacity-10 mb-3">
-                                                    <label className="form-label fw-bold text-info mb-2">
-                                                        <i className="fa-solid fa-cloud-arrow-up me-2"></i>Step 1: Upload Timetable PDF or Image
-                                                    </label>
-                                                    <div className="d-flex flex-wrap align-items-center gap-2">
-                                                        <input
-                                                            type="file"
-                                                            id="uatFileInput"
-                                                            accept=".pdf,.png,.jpg,.jpeg,.webp"
-                                                            className="form-control form-control-sm bg-dark text-white border-secondary"
-                                                            style={{ maxWidth: "420px" }}
-                                                            onChange={(e) => window.handleUploadAssignTtFile?.(e)}
-                                                        />
-                                                        <span className="small text-muted">Supports `.pdf`, `.png`, `.jpg`, `.jpeg`, `.webp`</span>
-                                                    </div>
-                                                    <div id="uatExtractStatus" className="small mt-2 d-none"></div>
-                                                </div>
-
-                                                <div id="uatDetailsSection" className="d-none">
-                                                    <div className="p-3 rounded border border-warning bg-dark mb-3">
-                                                        <div className="d-flex justify-content-between align-items-center mb-2">
-                                                            <h6 className="fw-bold text-warning mb-0">
-                                                                <i className="fa-solid fa-graduation-cap me-2"></i>Step 2: Select Class, Year, Section &amp; Class Advisor
-                                                            </h6>
-                                                            <span className="badge bg-info text-dark" id="uatTargetSectionBadge">II CSE C</span>
-                                                        </div>
-                                                        <div className="row g-2">
-                                                            <div className="col-md-2">
-                                                                <label className="form-label small text-muted mb-1">Class / Dept *</label>
-                                                                <select id="uatDeptSelect" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="CSE" onChange={() => window.updateUploadAssignSectionBadge?.()}>
-                                                                    <option value="CSE">CSE</option>
-                                                                    <option value="IT">IT</option>
-                                                                    <option value="AI&DS">AI&amp;DS</option>
-                                                                    <option value="AI&ML">AI&amp;ML</option>
-                                                                    <option value="ECE">ECE</option>
-                                                                    <option value="EEE">EEE</option>
-                                                                    <option value="MECH">MECH</option>
-                                                                    <option value="CSBS">CSBS</option>
-                                                                </select>
-                                                            </div>
-                                                            <div className="col-md-2">
-                                                                <label className="form-label small text-muted mb-1">Year *</label>
-                                                                <select id="uatYearSelect" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="II" onChange={() => window.updateUploadAssignSectionBadge?.()}>
-                                                                    <option value="I">I Year</option>
-                                                                    <option value="II">II Year</option>
-                                                                    <option value="III">III Year</option>
-                                                                    <option value="IV">IV Year</option>
-                                                                </select>
-                                                            </div>
-                                                            <div className="col-md-2">
-                                                                <label className="form-label small text-muted mb-1">Semester *</label>
-                                                                <select id="uatSemSelect" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="3" onChange={() => window.updateUploadAssignSectionBadge?.()}>
-                                                                    <option value="1">Sem 1</option>
-                                                                    <option value="2">Sem 2</option>
-                                                                    <option value="3">Sem 3</option>
-                                                                    <option value="4">Sem 4</option>
-                                                                    <option value="5">Sem 5</option>
-                                                                    <option value="6">Sem 6</option>
-                                                                    <option value="7">Sem 7</option>
-                                                                    <option value="8">Sem 8</option>
-                                                                </select>
-                                                            </div>
-                                                            <div className="col-md-2">
-                                                                <label className="form-label small text-muted mb-1">Section *</label>
-                                                                <input type="text" id="uatSecInput" list="uatSecSuggestions" className="form-control form-control-sm bg-dark text-white border-secondary" defaultValue="C" placeholder="e.g. A, B, C" onInput={() => window.updateUploadAssignSectionBadge?.()} required />
-                                                                <datalist id="uatSecSuggestions">
-                                                                    <option value="A" />
-                                                                    <option value="B" />
-                                                                    <option value="C" />
-                                                                    <option value="D" />
-                                                                </datalist>
-                                                            </div>
-                                                            <div className="col-md-4">
-                                                                <label className="form-label small text-muted mb-1">Class Advisor *</label>
-                                                                <select id="uatAdvisorSelect" className="form-select form-select-sm bg-dark text-white border-secondary">
-                                                                    <option value="">-- Select Class Advisor --</option>
-                                                                </select>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-
-                                                        <div id="uatPreviewImgWrap" className="mb-3 d-none">
-                                                            <div className="d-flex justify-content-between align-items-center mb-1">
-                                                                <span className="small fw-bold text-info"><i className="fa-solid fa-image me-1"></i> Extracted Image Preview</span>
-                                                                <button type="button" className="btn btn-xs btn-outline-secondary py-0 px-2" onClick={() => document.getElementById('uatPreviewImg')?.classList.toggle('d-none')}>Toggle Image</button>
-                                                            </div>
-                                                            <div className="text-center p-2 rounded border border-secondary bg-black bg-opacity-50">
-                                                                <img id="uatPreviewImg" alt="Extracted timetable preview" style={{ maxHeight: "240px", maxWidth: "100%", objectFit: "contain" }} />
-                                                            </div>
-                                                        </div>
-
-                                                        <form id="uatAssignForm" onSubmit={(e) => { e.preventDefault(); window.assignUploadedClassTimetable?.(); }}>
-                                                            <div className="d-flex justify-content-between align-items-center mb-2">
-                                                                <span className="small fw-bold text-success"><i className="fa-solid fa-table me-1"></i> Extracted Timetable (Verify or Edit: <code>Subject, Faculty, Venue</code>)</span>
-                                                            </div>
-                                                            <div className="table-responsive">
-                                                                <table className="table table-dark table-bordered border-secondary table-sm text-center align-middle" style={{ tableLayout: "fixed" }}>
-                                                                    <thead>
-                                                                        <tr>
-                                                                            <th style={{ width: "95px" }}>Day</th>
-                                                                            <th>Period 1</th>
-                                                                            <th>Period 2</th>
-                                                                            <th>Period 3</th>
-                                                                            <th>Period 4</th>
-                                                                            <th>Period 5</th>
-                                                                            <th>Period 6</th>
-                                                                            <th>Period 7</th>
-                                                                        </tr>
-                                                                    </thead>
-                                                                    <tbody id="uatGridBody"></tbody>
-                                                                </table>
-                                                            </div>
-                                                            <div id="uatAssignAlert" className="alert d-none small py-2 mt-2 mb-0"></div>
-                                                            <div className="d-flex justify-content-end gap-2 mt-3">
-                                                                <button type="button" className="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-                                                                <button type="submit" id="uatAssignBtn" className="btn btn-success fw-bold">
-                                                                    <i className="fa-solid fa-check me-1"></i> Assign Timetable to Class
-                                                                </button>
-                                                            </div>
-                                                        </form>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
 
                                     {/* ===== Admin: View Updated Student Timetable (Year / Section / Class / Dept) ===== */}
                                     <div className="modal fade" id="adminViewStudentTtModal" tabIndex="-1">

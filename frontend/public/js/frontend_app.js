@@ -10604,15 +10604,6 @@ async function initSubstitutionModal() {
                         });
                     }
 
-                    const uploadAssignModalEl = document.getElementById('adminUploadAssignTtModal');
-                    if (uploadAssignModalEl && !uploadAssignModalEl.dataset.initialized) {
-                        uploadAssignModalEl.dataset.initialized = 'true';
-                        uploadAssignModalEl.addEventListener('show.bs.modal', () => {
-                            if (window.refreshTtSuggestionCatalog) window.refreshTtSuggestionCatalog(true);
-                            if (window.openUploadAssignTtModal) window.openUploadAssignTtModal();
-                        });
-                    }
-
                     const ttBuilderModalEl = document.getElementById('timetableBuilderModal');
                     if (ttBuilderModalEl && !ttBuilderModalEl.dataset.initialized) {
                         ttBuilderModalEl.dataset.initialized = 'true';
@@ -10649,7 +10640,7 @@ async function initSubstitutionModal() {
                         if (typeof updateAnnouncementTicker === 'function') updateAnnouncementTicker();
                     }
 
-                    const allDone = credModalEl && adminFacModalEl && annModalEl && shareModalEl && avtModalEl && adminFacTtModalEl && uploadAssignModalEl && viewStuTtModalEl && ticker;
+                    const allDone = credModalEl && adminFacModalEl && annModalEl && shareModalEl && avtModalEl && adminFacTtModalEl && viewStuTtModalEl && ticker;
                     if ((allDone || attempts >= 15) && window.__modalInitInterval) {
                         clearInterval(window.__modalInitInterval);
                         window.__modalInitInterval = null;
@@ -10893,6 +10884,13 @@ async function initSubstitutionModal() {
                     depts.map(d => `<option value="${d}">${d}</option>`).join('');
 
                 document.getElementById('avtSectionSelect').innerHTML = '<option value="">Select Department First...</option>';
+                const fileInput = document.getElementById('avtOcrFileInput');
+                if (fileInput) fileInput.value = '';
+                const uploadStatus = document.getElementById('avtOcrStatus');
+                if (uploadStatus) {
+                    uploadStatus.className = 'small mt-2 d-none';
+                    uploadStatus.textContent = '';
+                }
             };
 
             window.avtDeptChanged = function (deptName) {
@@ -10910,6 +10908,7 @@ async function initSubstitutionModal() {
             };
 
             let builderTtColumns = [];
+            let pendingClassTimetableOcr = null;
 
             function _isLegacyStaleCollegeSchedule(cols) {
                 return Array.isArray(cols) && cols.some(c =>
@@ -10937,6 +10936,26 @@ async function initSubstitutionModal() {
                         { key: 'P7', label: 'Period 7', isBreak: false, defTime: '03.20 - 04.10' }
                     ];
                 }
+            }
+
+            function applyExtractedClassTimetable(ttData) {
+                loadBuilderTtColumns();
+                const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                days.forEach(day => {
+                    const periods = Array.isArray(ttData[day]) ? ttData[day] : [];
+                    for (let p = 1; p <= 7; p++) {
+                        const col = builderTtColumns.find(item => item.key === `P${p}`);
+                        const input = col && document.getElementById(`ttb_${day}_${col.key}`);
+                        if (!input) continue;
+                        const item = periods[p - 1];
+                        const subject = String(item?.sub || item?.subject || item?.subjectName || '').trim();
+                        const faculty = String(item?.faculty || item?.teacherName || '').trim();
+                        const venue = String(item?.venue || item?.roomNumber || item?.labName || '').trim();
+                        input.value = subject && !/^(FREE|BREAK)$/i.test(subject)
+                            ? [subject, faculty, venue].filter(Boolean).join(', ')
+                            : '';
+                    }
+                });
             }
 
             function saveBuilderTtColumns() {
@@ -11173,10 +11192,102 @@ async function initSubstitutionModal() {
                 window.currentTimetableSemester = semester;
 
                 window.renderTimetableBuilderGrid(section);
+                if (pendingClassTimetableOcr) {
+                    applyExtractedClassTimetable(pendingClassTimetableOcr);
+                    pendingClassTimetableOcr = null;
+                    showToast('Timetable Extracted', `Review the OCR results for ${section} and save the timetable when ready.`, 'success');
+                }
                 const selectionModalEl = bootstrap.Modal.getInstance(document.getElementById('adminViewEditTimetableModal'));
                 if (selectionModalEl) selectionModalEl.hide();
                 const builderModalEl = new bootstrap.Modal(document.getElementById('timetableBuilderModal'));
                 builderModalEl.show();
+            };
+
+            window.importClassTimetableIntoBuilder = async function (event) {
+                const file = event?.target?.files?.[0];
+                if (!file) return;
+
+                const status = document.getElementById('avtOcrStatus');
+                const setStatus = (message, type) => {
+                    if (!status) return;
+                    status.className = `small mt-2 text-${type}`;
+                    status.textContent = message;
+                };
+                const resetFile = () => {
+                    if (event?.target) event.target.value = '';
+                };
+
+                if (!_isSupportedTtUploadFile(file)) {
+                    setStatus(_INVALID_TT_FILE_MSG, 'danger');
+                    showToast('Invalid Timetable File', _INVALID_TT_FILE_MSG, 'danger');
+                    resetFile();
+                    return;
+                }
+
+                pendingClassTimetableOcr = null;
+                setStatus('Uploading timetable and extracting its period grid...', 'info');
+                try {
+                    const formData = new FormData();
+                    formData.append('file', file);
+                    const token = (localStorage.getItem('jwt_token') || '').trim();
+                    const response = await fetch('/api/timetable/upload-image', {
+                        method: 'POST',
+                        headers: token ? { Authorization: `Bearer ${token}` } : {},
+                        body: formData
+                    });
+                    const payload = await response.json().catch(() => ({}));
+                    if (!response.ok) {
+                        throw new Error(payload.error || _INVALID_TT_FILE_MSG);
+                    }
+
+                    let ttData = payload.data || null;
+                    let serverValidation = _validateExtractedTimetableData(ttData);
+                    if (payload.previewImage && (payload.needsClientOcr || !serverValidation.valid || serverValidation.totalPeriods < 8)) {
+                        setStatus('Checking the uploaded timetable with image OCR...', 'info');
+                        const clientData = await _extractGridViaClientOcr(payload.previewImage);
+                        const clientValidation = _validateExtractedTimetableData(clientData);
+                        if (clientValidation.valid && (!serverValidation.valid || clientValidation.totalPeriods > serverValidation.totalPeriods)) {
+                            ttData = clientData;
+                            serverValidation = clientValidation;
+                        }
+                    }
+                    if (!serverValidation.valid) {
+                        throw new Error(_INVALID_TT_FILE_MSG);
+                    }
+
+                    pendingClassTimetableOcr = ttData;
+                    const batch = document.getElementById('avtBatchInput')?.value.trim();
+                    const dept = document.getElementById('avtDeptSelect')?.value;
+                    const section = document.getElementById('avtSectionSelect')?.value;
+                    const year = document.getElementById('avtYearSelect')?.value;
+                    const semester = document.getElementById('avtSemesterSelect')?.value;
+                    if (!batch || !dept || !section || !year || !semester) {
+                        setStatus('Timetable extracted. Select the target class above, then click View / Edit Timetable to review the periods.', 'success');
+                        showToast('Timetable Extracted', 'Select the target class and open the editor to review the OCR results.', 'success');
+                        return;
+                    }
+
+                    window.currentTimetableBatch = batch;
+                    window.currentTimetableDept = dept;
+                    window.currentTimetableSection = section;
+                    window.currentTimetableYear = year;
+                    window.currentTimetableSemester = semester;
+                    window.renderTimetableBuilderGrid(section);
+                    applyExtractedClassTimetable(pendingClassTimetableOcr);
+                    pendingClassTimetableOcr = null;
+
+                    const selectionModal = bootstrap.Modal.getInstance(document.getElementById('adminViewEditTimetableModal'));
+                    if (selectionModal) selectionModal.hide();
+                    new bootstrap.Modal(document.getElementById('timetableBuilderModal')).show();
+                    showToast('Timetable Extracted', `Review the OCR results for ${section} and save the timetable when ready.`, 'success');
+                } catch (error) {
+                    console.error('Class timetable OCR upload failed:', error);
+                    const message = error?.message || _INVALID_TT_FILE_MSG;
+                    setStatus(message, 'danger');
+                    showToast('Timetable Extraction Failed', message, 'danger');
+                } finally {
+                    resetFile();
+                }
             };
 
             window.openShareAppModal = function () {
@@ -14439,11 +14550,32 @@ async function initSubstitutionModal() {
                 return null;
             }
 
+            async function _preprocessTimetableImageForOcr(imageSrc) {
+                const image = new Image();
+                await new Promise((resolve, reject) => {
+                    image.onload = resolve;
+                    image.onerror = () => reject(new Error('The timetable image could not be prepared for OCR.'));
+                    image.src = imageSrc;
+                });
+
+                const longestSide = Math.max(image.naturalWidth, image.naturalHeight);
+                const scale = Math.min(3, Math.max(1, 2000 / longestSide));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.round(image.naturalWidth * scale);
+                canvas.height = Math.round(image.naturalHeight * scale);
+                const context = canvas.getContext('2d');
+                if (!context) throw new Error('Image processing is unavailable in this browser.');
+                context.filter = 'grayscale(1) contrast(1.35)';
+                context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                return canvas.toDataURL('image/png');
+            }
+
             async function _extractGridViaClientOcr(imageSrc) {
                 if (typeof Tesseract === 'undefined') {
-                    return null;
+                    throw new Error('The browser OCR engine did not load. Check your connection, reload the page, and try again.');
                 }
-                const result = await Tesseract.recognize(imageSrc, 'eng');
+                const ocrImage = await _preprocessTimetableImageForOcr(imageSrc);
+                const result = await Tesseract.recognize(ocrImage, 'eng');
                 const words = (result && result.data && Array.isArray(result.data.words)) ? result.data.words : [];
                 if (words.length === 0) return null;
 
@@ -14455,13 +14587,18 @@ async function initSubstitutionModal() {
                         text: w.text.trim(),
                         x: w.bbox ? w.bbox.x0 : 0,
                         endX: w.bbox ? w.bbox.x1 : 0,
-                        y: w.bbox ? (w.bbox.y0 + w.bbox.y1) / 2 : 0
+                        y: w.bbox ? (w.bbox.y0 + w.bbox.y1) / 2 : 0,
+                        height: w.bbox ? Math.max(0, w.bbox.y1 - w.bbox.y0) : 0
                     }))
                     .sort((a, b) => a.y - b.y || a.x - b.x);
 
+                const wordHeights = sorted.map(w => w.height).filter(height => height > 0).sort((a, b) => a - b);
+                const lineTolerance = wordHeights.length
+                    ? Math.min(22, Math.max(10, wordHeights[Math.floor(wordHeights.length / 2)] * 1.4))
+                    : 12;
                 const rows = [];
                 for (const w of sorted) {
-                    if (rows.length === 0 || Math.abs(rows[rows.length - 1][0].y - w.y) > 22) {
+                    if (rows.length === 0 || Math.abs(rows[rows.length - 1][0].y - w.y) > lineTolerance) {
                         rows.push([w]);
                     } else {
                         rows[rows.length - 1].push(w);
@@ -14472,9 +14609,11 @@ async function initSubstitutionModal() {
                 let minX = Infinity, maxX = 0;
                 for (const row of rows) {
                     row.sort((a, b) => a.x - b.x);
-                    const day = _detectDayFromOcrText(row[0].text) || _detectDayFromOcrText(row.slice(0, 2).map(w => w.text).join(' '));
+                    const dayWord = row.slice(0, 3).find(w => _detectDayFromOcrText(w.text));
+                    const day = _detectDayFromOcrText(dayWord && dayWord.text)
+                        || _detectDayFromOcrText(row.slice(0, 2).map(w => w.text).join(' '));
                     if (day && !dayRows[day]) {
-                        dayRows[day] = row;
+                        dayRows[day] = { y: dayWord ? dayWord.y : row[0].y, x: dayWord ? dayWord.x : row[0].x };
                         for (let i = 1; i < row.length; i++) {
                             minX = Math.min(minX, row[i].x);
                             maxX = Math.max(maxX, row[i].endX);
@@ -14488,13 +14627,13 @@ async function initSubstitutionModal() {
                 // Ensure detected day labels are aligned in the left Day column and ordered Mon -> Sat
                 const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                 const detectedDays = dayOrder.filter(d => !!dayRows[d]);
-                const xs = detectedDays.map(d => dayRows[d][0].x).sort((a, b) => a - b);
+                const xs = detectedDays.map(d => dayRows[d].x).sort((a, b) => a - b);
                 const medianDayX = xs[Math.floor(xs.length / 2)] || 0;
                 const imgWidthEst = Math.max(maxX, ...sorted.map(w => w.endX), 400);
-                const alignedDays = detectedDays.filter(d => Math.abs(dayRows[d][0].x - medianDayX) <= Math.max(120, imgWidthEst * 0.18));
+                const alignedDays = detectedDays.filter(d => Math.abs(dayRows[d].x - medianDayX) <= Math.max(40, imgWidthEst * 0.12));
                 if (alignedDays.length < 3) return null;
                 for (let i = 1; i < alignedDays.length; i++) {
-                    if (dayRows[alignedDays[i]][0].y <= dayRows[alignedDays[i - 1]][0].y) {
+                    if (dayRows[alignedDays[i]].y <= dayRows[alignedDays[i - 1]].y) {
                         return null;
                     }
                 }
@@ -14504,7 +14643,7 @@ async function initSubstitutionModal() {
                     return null;
                 }
 
-                const firstDayY = Math.min(...Object.values(dayRows).map(r => r[0].y));
+                const firstDayY = Math.min(...alignedDays.map(day => dayRows[day].y));
                 const centers = [];
                 if (minX < maxX) {
                     const step = (maxX - minX) / 7;
@@ -14533,48 +14672,91 @@ async function initSubstitutionModal() {
                     }
                 }
 
-                // Compute approximate period column intervals [left, right] excluding Tea/Lunch gaps
-                const halfW = [];
-                for (let p = 0; p < 7; p++) {
-                    const dL = p > 0 ? (centers[p] - centers[p - 1]) : (centers[1] - centers[0]);
-                    const dR = p < 6 ? (centers[p + 1] - centers[p]) : (centers[6] - centers[5]);
-                    halfW.push(Math.min(dL, dR) * 0.48);
-                }
+                const dayYs = alignedDays.map(day => dayRows[day].y);
+                const dayGaps = dayYs.slice(1).map((y, i) => y - dayYs[i]).filter(gap => gap > 0).sort((a, b) => a - b);
+                const typicalDayGap = dayGaps.length ? dayGaps[Math.floor(dayGaps.length / 2)] : 24;
+                const rowBands = {};
+                alignedDays.forEach((day, i) => {
+                    const y = dayRows[day].y;
+                    rowBands[day] = {
+                        top: i > 0 ? (dayYs[i - 1] + y) / 2 : y - typicalDayGap / 2,
+                        bottom: i < dayYs.length - 1 ? (y + dayYs[i + 1]) / 2 : y + typicalDayGap / 2
+                    };
+                });
+                const periodGaps = centers.slice(1).map((center, i) => center - centers[i]).filter(gap => gap > 0).sort((a, b) => a - b);
+                const typicalPeriodGap = periodGaps.length ? periodGaps[Math.floor(periodGaps.length / 2)] : 60;
+                const maxWordGap = Math.max(12, typicalPeriodGap * 0.32);
+                const periodBoundaries = centers.slice(1).map((center, i) => (centers[i] + center) / 2);
 
                 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                 const grid = {};
                 days.forEach(day => {
                     grid[day] = Array.from({ length: 7 }, () => ({ sub: 'FREE', code: '', faculty: '', venue: '' }));
-                    const row = dayRows[day];
-                    if (!row || row.length < 2) return;
-                    const buckets = Array.from({ length: 7 }, () => []);
-                    for (let i = 1; i < row.length; i++) {
-                        const w = row[i];
-                        const up = w.text.toUpperCase().replace(/\s+/g, '');
-                        if (up === 'TEA' || up === 'LUNCH' || up === 'BREAK' || up === 'TEABREAK' || up === 'LUNCHBREAK') continue;
-                        if (/^\d{1,2}\.\d{2}$/.test(up) || up === 'AM' || up === 'PM' || up === 'TO') continue;
-                        // Assign to every period overlapping bbox, or nearest period if none
-                        let assigned = false;
-                        for (let p = 0; p < 7; p++) {
-                            const cL = centers[p] - halfW[p];
-                            const cR = centers[p] + halfW[p];
-                            if (w.endX >= cL + 2 && w.x <= cR - 2) {
-                                buckets[p].push(w.text);
-                                assigned = true;
-                            }
-                        }
-                        if (!assigned) {
-                            const center = (w.x + w.endX) / 2;
-                            let bestIdx = 0, bestDist = Infinity;
-                            for (let p = 0; p < 7; p++) {
-                                const d = Math.abs(center - centers[p]);
-                                if (d < bestDist) { bestDist = d; bestIdx = p; }
-                            }
-                            buckets[bestIdx].push(w.text);
+                    const band = rowBands[day];
+                    if (!band) return;
+                    const rowWords = sorted.filter(w => w.y >= band.top && w.y <= band.bottom
+                        && w.x >= centers[0] - typicalPeriodGap * 0.55);
+                    if (rowWords.length === 0) return;
+
+                    const textLines = [];
+                    for (const w of rowWords) {
+                        const line = textLines[textLines.length - 1];
+                        if (!line || Math.abs(line[0].y - w.y) > lineTolerance) {
+                            textLines.push([w]);
+                        } else {
+                            line.push(w);
                         }
                     }
+
+                    const buckets = Array.from({ length: 7 }, () => []);
+                    const clusters = [];
+                    for (const line of textLines) {
+                        line.sort((a, b) => a.x - b.x);
+                        let cluster = [];
+                        for (const w of line) {
+                            const previous = cluster[cluster.length - 1];
+                            if (previous && w.x - previous.endX > maxWordGap) {
+                                clusters.push(cluster);
+                                cluster = [];
+                            }
+                            cluster.push(w);
+                        }
+                        if (cluster.length) clusters.push(cluster);
+                    }
+
+                    for (const cluster of clusters) {
+                        const text = cluster.map(w => w.text).join(' ').trim();
+                        const up = text.toUpperCase().replace(/[\s.]/g, '');
+                        if (!text || up === 'TEA' || up === 'LUNCH' || up === 'BREAK'
+                            || up === 'TEABREAK' || up === 'LUNCHBREAK'
+                            || /^(?:\d{1,2}[:.]\d{2}|AM|PM|TO)$/.test(up)) {
+                            continue;
+                        }
+                        const left = cluster[0].x;
+                        const right = cluster[cluster.length - 1].endX;
+                        const center = (left + right) / 2;
+                        let period = 0;
+                        for (let p = 1; p < centers.length; p++) {
+                            if (Math.abs(center - centers[p]) < Math.abs(center - centers[period])) period = p;
+                        }
+
+                        const leftBoundaryDistance = period > 0
+                            ? Math.abs(center - periodBoundaries[period - 1]) : Infinity;
+                        const rightBoundaryDistance = period < 6
+                            ? Math.abs(center - periodBoundaries[period]) : Infinity;
+                        const boundaryIndex = leftBoundaryDistance < rightBoundaryDistance ? period - 1 : period;
+                        const boundaryGap = centers[boundaryIndex + 1] - centers[boundaryIndex];
+                        const targetPeriods = [period];
+                        if (boundaryIndex >= 0 && boundaryIndex < 6
+                            && Math.abs(center - periodBoundaries[boundaryIndex]) <= Math.max(5, boundaryGap * 0.12)) {
+                            targetPeriods.push(boundaryIndex === period ? period + 1 : period - 1);
+                        }
+                        targetPeriods.forEach(p => buckets[p].push({ text, y: cluster[0].y, x: left }));
+                    }
+
                     for (let p = 0; p < 7; p++) {
-                        const raw = buckets[p].join(' ').trim();
+                        buckets[p].sort((a, b) => a.y - b.y || a.x - b.x);
+                        const raw = buckets[p].map(item => item.text).join(' ').trim();
                         if (raw && raw !== '-' && raw.toUpperCase() !== 'FREE') {
                             const parts = raw.split(/[,|/]+/).map(s => s.trim());
                             grid[day][p] = {
@@ -15099,7 +15281,7 @@ async function initSubstitutionModal() {
                 }
                 if (loadedCount === 0 && alertEl) {
                     alertEl.className = 'alert alert-warning small py-2 mb-2';
-                    alertEl.innerHTML = `<i class="fa-solid fa-circle-info me-1"></i>No timetable has been saved yet for <strong>${targetName} (${semLabel})</strong>. Upload or build one using <strong>Upload &amp; Assign Class TT</strong>.`;
+                    alertEl.innerHTML = `<i class="fa-solid fa-circle-info me-1"></i>No timetable has been saved yet for <strong>${targetName} (${semLabel})</strong>. Upload, view, or edit it using the <strong>Class Timetable (View, Edit &amp; OCR)</strong> option.`;
                 }
 
                 const esc = v => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
