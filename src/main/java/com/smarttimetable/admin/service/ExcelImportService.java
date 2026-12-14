@@ -904,7 +904,7 @@ public class ExcelImportService {
                         facText = parts[1].trim();
                         venueText = parts[2].trim();
                     } else if (parts.length > 3) {
-                        facText = String.join(", ", Arrays.copyOfRange(parts, 1, parts.length - 1)).trim();
+                        facText = String.join(" / ", Arrays.copyOfRange(parts, 1, parts.length - 1)).trim();
                         venueText = parts[parts.length - 1].trim();
                     }
                     if (subText.isEmpty() || subText.equalsIgnoreCase("FREE")) continue;
@@ -1087,7 +1087,7 @@ public class ExcelImportService {
                 || low.matches("^(?:full\\s*stack\\s*lab|intel\\s*ai\\s*lab|cloud\\s*(?:&|and)\\s*devops\\s*lab|coe\\s*(?:based\\s*)?lab|1cloudhub|library)$")) {
             return false;
         }
-        return !low.matches("^(?:short\\s*name|theory|practical|open|mandatory|additional|courses?|activity\\s*hour|day\\s*order|m[vw]eory|aoomonal|vanoatory|orev|practic).*")
+        return !low.matches("^(?:short\\s*name|theory|practical|open|mandatory|additional|courses?|activity\\s*hour|day\\s*order|m[vw]eory|aoomonal|acomon[ae]l|aoditional|addmional|vanoatory|wanoatory|mandat[oa]ry|orev|practic).*")
                 && !low.matches(".*\\b(?:courses?|hours?|elective|mandatory|additional)\\b.*");
     }
 
@@ -1162,20 +1162,49 @@ public class ExcelImportService {
         List<Teacher> allTeachers = new ArrayList<>(teacherRepository.findAll());
 
         // Gather all distinct (shortName, subjectCode, title, faculty, venue) entries from courseCatalog first, then grid cells
+        java.util.function.BiFunction<String, String, String> mergeFacultyTokens = (existingFac, incomingFac) -> {
+            Set<String> seen = new LinkedHashSet<>();
+            List<String> out = new ArrayList<>();
+            for (String src : new String[]{existingFac, incomingFac}) {
+                if (src == null || src.isBlank()) continue;
+                for (String tok : src.split("[/&+\\n]+")) {
+                    String clean = tok.trim();
+                    if (clean.isEmpty() || "-".equals(clean) || "TBA".equalsIgnoreCase(clean) || "FREE".equalsIgnoreCase(clean)) continue;
+                    String key = clean.replaceAll("(?i)^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s*", "")
+                            .replaceAll("[^a-zA-Z0-9]", "").toLowerCase(Locale.ROOT);
+                    if (!key.isEmpty() && seen.add(key)) {
+                        out.add(clean);
+                    }
+                }
+            }
+            return String.join(" / ", out);
+        };
         Map<String, Map<String, String>> uniqueCourses = new LinkedHashMap<>();
         if (courseCatalog != null) {
             for (Map<String, Object> item : courseCatalog) {
                 if (item == null) continue;
                 String shortName = String.valueOf(item.getOrDefault("shortName", "")).trim();
                 if (!isValidSubjectShortName(shortName)) continue;
-                Map<String, String> row = new LinkedHashMap<>();
+                String key = shortName.toUpperCase(Locale.ROOT);
                 String rawTitleVal = String.valueOf(item.getOrDefault("title", item.getOrDefault("courseTitle", ""))).trim();
-                row.put("shortName", shortName);
-                row.put("subjectCode", String.valueOf(item.getOrDefault("subjectCode", "")).trim());
-                row.put("title", rawTitleVal);
-                row.put("faculty", String.valueOf(item.getOrDefault("faculty", "")).trim());
-                row.put("venue", String.valueOf(item.getOrDefault("venue", "")).trim());
-                uniqueCourses.put(shortName.toUpperCase(Locale.ROOT), row);
+                String itemCode = String.valueOf(item.getOrDefault("subjectCode", "")).trim();
+                String itemFac = String.valueOf(item.getOrDefault("faculty", "")).trim();
+                String itemVen = String.valueOf(item.getOrDefault("venue", "")).trim();
+                Map<String, String> existingRow = uniqueCourses.get(key);
+                if (existingRow == null) {
+                    Map<String, String> row = new LinkedHashMap<>();
+                    row.put("shortName", shortName);
+                    row.put("subjectCode", itemCode);
+                    row.put("title", rawTitleVal);
+                    row.put("faculty", itemFac);
+                    row.put("venue", itemVen);
+                    uniqueCourses.put(key, row);
+                } else {
+                    if (existingRow.get("subjectCode").isEmpty() && !itemCode.isEmpty()) existingRow.put("subjectCode", itemCode);
+                    if (existingRow.get("title").isEmpty() && !rawTitleVal.isEmpty()) existingRow.put("title", rawTitleVal);
+                    if (!itemFac.isEmpty()) existingRow.put("faculty", mergeFacultyTokens.apply(existingRow.get("faculty"), itemFac));
+                    if (existingRow.get("venue").isEmpty() && !itemVen.isEmpty()) existingRow.put("venue", itemVen);
+                }
             }
         }
         if (gridData != null) {
@@ -1186,11 +1215,21 @@ public class ExcelImportService {
                     String[] parts = val.split(",");
                     String shortName = parts.length > 0 ? parts[0].trim() : "";
                     if (shortName.isEmpty() || "FREE".equalsIgnoreCase(shortName) || "-".equals(shortName)
-                            || "TEA BREAK".equalsIgnoreCase(shortName) || "LUNCH BREAK".equalsIgnoreCase(shortName)) {
+                            || "TEA BREAK".equalsIgnoreCase(shortName) || "LUNCH BREAK".equalsIgnoreCase(shortName)
+                            || !isValidSubjectShortName(shortName)) {
                         continue;
                     }
-                    String fac = parts.length > 1 ? parts[1].trim() : "";
-                    String ven = parts.length > 2 ? parts[2].trim() : "";
+                    String fac = "";
+                    String ven = "";
+                    if (parts.length == 2) {
+                        fac = parts[1].trim();
+                    } else if (parts.length == 3) {
+                        fac = parts[1].trim();
+                        ven = parts[2].trim();
+                    } else if (parts.length > 3) {
+                        fac = String.join(" / ", Arrays.copyOfRange(parts, 1, parts.length - 1)).trim();
+                        ven = parts[parts.length - 1].trim();
+                    }
                     String k = shortName.toUpperCase(Locale.ROOT);
                     Map<String, String> prev = uniqueCourses.computeIfAbsent(k, unused -> {
                         Map<String, String> m = new LinkedHashMap<>();
@@ -1201,7 +1240,9 @@ public class ExcelImportService {
                         m.put("venue", "");
                         return m;
                     });
-                    if (prev.get("faculty").isEmpty() && !fac.isEmpty() && !"-".equals(fac)) prev.put("faculty", fac);
+                    if (!fac.isEmpty() && !"-".equals(fac)) {
+                        prev.put("faculty", mergeFacultyTokens.apply(prev.get("faculty"), fac));
+                    }
                     if (prev.get("venue").isEmpty() && !ven.isEmpty() && !"-".equals(ven) && !"TBA".equalsIgnoreCase(ven)) {
                         prev.put("venue", ven);
                     }
@@ -1311,6 +1352,7 @@ public class ExcelImportService {
                     String fac = rawFac.replaceAll("(?i),?\\s*\\b(?:AP|ASP|Prof|Asst|Assoc|Soft\\s*skill)\\b.*$", "").trim();
                     String lettersOnly = fac.replaceAll("[^A-Za-z]", "");
                     if (fac.length() < 3 || "-".equals(fac) || "TBA".equalsIgnoreCase(fac)
+                            || fac.matches("^[A-Z]{2,4}$")
                             || fac.matches("(?i)^(?:CSE|IT|ECE|EEE|MECH|CIVIL|AIDS|AIML|CSBS|CSD|S&H)$")
                             || fac.startsWith("[") || lettersOnly.length() < 3
                             || fac.toLowerCase(Locale.ROOT).contains("activity hour")
@@ -1328,6 +1370,11 @@ public class ExcelImportService {
                         matched = teacherService.findDuplicateTeacher(probe).orElse(null);
                     }
                     if (matched != null) {
+                        boolean dirtyMatched = false;
+                        if (matched.getUser() == null && teacherService != null) {
+                            teacherService.ensureFacultyUserAccount(matched);
+                            dirtyMatched = true;
+                        }
                         String existingDisp = (matched.getDisplayName() != null && !matched.getDisplayName().isBlank())
                                 ? matched.getDisplayName().trim() : matched.getName().trim();
                         if (matched.getId() == null || seenExistingTeacherIds.add(matched.getId())) {
@@ -1339,6 +1386,9 @@ public class ExcelImportService {
                                 .anyMatch(tok -> tok.equalsIgnoreCase(shortName));
                         if (!alreadyListed) {
                             matched.setSubjectHandling(curHandling.isEmpty() ? shortName : (curHandling + ", " + shortName));
+                            dirtyMatched = true;
+                        }
+                        if (dirtyMatched) {
                             teacherRepository.save(matched);
                         }
                     } else if (dept != null) {
@@ -1374,8 +1424,16 @@ public class ExcelImportService {
                         nt.setEmployeeId(targetEmpId);
                         String stripped = fac.replaceAll("(?i)^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s*", "").trim();
                         int sp = stripped.lastIndexOf(' ');
-                        nt.setFirstName(sp > 0 ? stripped.substring(0, sp).trim() : stripped);
-                        nt.setLastName(sp > 0 ? stripped.substring(sp + 1).trim() : "");
+                        if (sp <= 0 && stripped.contains(".")) {
+                            int dot = stripped.lastIndexOf('.');
+                            String beforeDot = stripped.substring(0, dot).replace(".", "").trim();
+                            String afterDot = stripped.substring(dot + 1).trim();
+                            nt.setFirstName(!beforeDot.isEmpty() ? beforeDot : stripped);
+                            nt.setLastName(afterDot);
+                        } else {
+                            nt.setFirstName(sp > 0 ? stripped.substring(0, sp).trim() : stripped);
+                            nt.setLastName(sp > 0 ? stripped.substring(sp + 1).trim() : "");
+                        }
                         nt.setDisplayName(fac);
                         nt.setDepartment(dept);
                         nt.setCollegeEmail(emailCandidate);

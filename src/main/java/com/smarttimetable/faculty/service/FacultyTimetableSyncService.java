@@ -1426,10 +1426,14 @@ public class FacultyTimetableSyncService {
 
     private String phoneticKey(String s) {
         if (s == null) return "";
-        return s.toLowerCase(Locale.ROOT)
+        String norm = s.toLowerCase(Locale.ROOT)
                 .replace("ck", "k")
                 .replace("ee", "i")
                 .replace("oo", "u");
+        if (norm.length() >= 6) {
+            norm = norm.replace("rn", "m").replace("iy", "i").replace("y", "i");
+        }
+        return norm;
     }
 
     private List<Teacher> resolveTeachersForEntry(TimetableEntry entry, List<Teacher> allTeachers) {

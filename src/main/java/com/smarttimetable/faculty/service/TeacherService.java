@@ -269,8 +269,13 @@ public class TeacherService {
         if (cleaned.isEmpty()) return "";
         String[] parts = cleaned.split("[^a-z0-9]+");
         List<String> tokens = new ArrayList<>();
-        for (String p : parts) {
-            if (!p.isEmpty()) tokens.add(p);
+        for (int i = 0; i < parts.length; i++) {
+            String p = parts[i];
+            if (p.isEmpty()) continue;
+            if (p.length() >= 6) {
+                p = p.replace("rn", "m").replace("iy", "i").replace("y", "i");
+            }
+            tokens.add(p);
         }
         Collections.sort(tokens);
         return String.join("|", tokens);

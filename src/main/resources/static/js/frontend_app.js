@@ -8019,7 +8019,9 @@ async function initSubstitutionModal() {
                 .toLowerCase()
                 .trim();
             if (!cleaned) return '';
-            return cleaned.split(/[^a-z0-9]+/).filter(Boolean).sort().join('|');
+            return cleaned.split(/[^a-z0-9]+/).filter(Boolean).map(tok =>
+                tok.length >= 6 ? tok.replace(/rn/g, 'm').replace(/iy/g, 'i').replace(/y/g, 'i') : tok
+            ).sort().join('|');
         }
 
         function _findExistingDbStaffForToken(token, extraList) {
@@ -13868,6 +13870,7 @@ async function initSubstitutionModal() {
                         }
                         window._pendingOcrCourseCatalog = [];
                         if (typeof window.invalidateTtSuggestionCatalog === 'function') window.invalidateTtSuggestionCatalog(true);
+                        if (typeof syncStaffDirectoryFromBackend === 'function') await syncStaffDirectoryFromBackend().catch(() => {});
                         if (typeof window.loadAdminFullFaculty === 'function') window.loadAdminFullFaculty();
                         if (typeof window.renderCredentialsList === 'function' && document.getElementById('viewCredentialsModal')?.classList.contains('show')) {
                             window.renderCredentialsList();
@@ -17019,7 +17022,11 @@ async function initSubstitutionModal() {
                         _adminFacTtTeachers = teachers.filter(t =>
                             ((t.user && t.user.username) || t.employeeId || t.username)
                             && !(t.user && t.user.role === 'ROLE_STUDENT')
-                        );
+                        ).sort((a, b) => {
+                            const da = (a.displayName || a.name || `${a.firstName || ''} ${a.lastName || ''}`.trim() || '').toLowerCase();
+                            const db = (b.displayName || b.name || `${b.firstName || ''} ${b.lastName || ''}`.trim() || '').toLowerCase();
+                            return da.localeCompare(db);
+                        });
                         if (_adminFacTtTeachers.length === 0) {
                             sel.innerHTML = '<option value="">No faculty members found</option>';
                             return;
@@ -17519,6 +17526,7 @@ async function initSubstitutionModal() {
             function _normalizeOcrCodeKey(raw) {
                 return String(raw || '')
                     .toUpperCase()
+                    .replace(/\bL[A4][B8]\b/g, 'LAB')
                     .replace(/[^A-Z0-9]/g, '')
                     .replace(/0/g, 'O')
                     .replace(/Q/g, 'O')
@@ -17731,7 +17739,7 @@ async function initSubstitutionModal() {
                         .replace(/^0S\s+/i, 'OS ')
                         .replace(/[\[\]|]/g, '')
                         .trim();
-                    const isBannerText = /^(short\s*name|theory|practical|open|mandatory|additional|courses?|activity\s*hour|day\s*order|m[vw]eory|aoomonal|vanoatory|orev|practic\b)/i.test(rawShort)
+                    const isBannerText = /^(short\s*name|theory|practical|open|mandatory|additional|courses?|activity\s*hour|day\s*order|m[vw]eory|[mt]he0ry|aoomonal|acomon[ae]l|aoditional|addmional|vanoatory|wanoatory|mandat[oa]ry|orev|practic\b)/i.test(rawShort)
                         || /\b(courses?|hours?|elective|mandatory|additional)\b/i.test(rawShort);
                     if (rawShort.length > 22 || rawShort.replace(/[^A-Z0-9]/gi, '').length < 2 || isBannerText) {
                         return;
@@ -17768,16 +17776,17 @@ async function initSubstitutionModal() {
                     const facLines = [];
                     colLines[1].forEach(fl => {
                         let f = fl
+                            .replace(/^([NM]s|IMs|Mis|Ivs)\.?\s*/i, 'Ms.')
                             .replace(/(\b(?:Ms|Mr|Mrs|Dr))\.?\s*\)\s*/gi, '$1.J.')
                             .replace(/^([A-Z])\.?\s+(Ms|Mr|Mrs|Dr)\.?\s+/i, '$2.$1.')
                             .replace(/\b(Ms|Mr|Mrs|Dr)\.\s+([A-Z])\s+/g, '$1.$2.')
                             .replace(/_/g, '.')
                             .replace(/,.*$/, '')
-                            .replace(/\s*\b(?:AP|ASP|Prof|Asst|Assoc|Soft\s*skill)\b.*$/i, '')
+                            .replace(/[.,;\s]+\b(?:AP|ASP|Prof|Asst|Assoc|Soft\s*skill)\b.*$/i, '')
                             .replace(/\s+[A-Z]{2}\/[A-Za-z]+$/i, '')
                             .replace(/\s+(?:AP[A-Z]{2,6}|API[A-Z]*)$/i, '')
                             .trim();
-                        if (!f || /^[=\-|]+$/.test(f) || f.length < 3) return;
+                        if (!f || /^[=\-|]+$/.test(f) || /^[A-Z]{2,4}$/.test(f) || f.length < 3) return;
                         const k = f.toLowerCase().replace(/[^a-z]/g, '');
                         if (k && !seenFac.has(k)) {
                             seenFac.add(k);

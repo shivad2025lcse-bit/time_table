@@ -1289,10 +1289,12 @@ public class AiTimetableParserService {
     private String cleanFacultyLines(List<String> lines) {
         List<String> names = new ArrayList<>();
         for (String line : lines) {
-            String cleaned = line.replaceAll(",.*$", "").trim();
+            String cleaned = line.replaceAll(",.*$", "")
+                    .replaceAll("(?i)\\s*\\b(?:AP|ASP|Prof|Asst|Assoc|Soft\\s*skill(?:\\s*Trainer)?)\\b.*$", "")
+                    .trim();
             if (cleaned.isEmpty()) continue;
             // Skip continuation role descriptors such as "Aptitude Trainer" or "Softskills Trainer"
-            if (!lines.isEmpty() && names.size() >= 1 && !cleaned.matches("(?i)^(dr|mr|ms|mrs|prof|respective)\\b.*")) {
+            if (cleaned.matches("(?i)^(?:aptitude|soft\\s*skills?|technical|placement|industry)?\\s*(?:trainer|trainers|trianer|faculty|incharge|mentor|coordinator)s?$")) {
                 continue;
             }
             if (!names.contains(cleaned)) names.add(cleaned);
