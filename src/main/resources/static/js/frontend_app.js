@@ -21708,9 +21708,14 @@ async function initSubstitutionModal() {
                 } catch (_) { }
             }
 
+            function _conflictResStaffKey(teacherName) {
+                return _phoneticFacCompact(_normFacTokens(teacherName))
+                    || String(teacherName || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+            }
+
             function _getConfirmedConflictResolution(day, slotNumber, teacherName) {
                 if (!(window._ttConfirmedConflictResolutions instanceof Map) || !day || !slotNumber || !teacherName) return null;
-                const key = `${String(day).trim().toLowerCase()}|${parseInt(slotNumber, 10)}|${_normalizeStaffKey(teacherName)}`;
+                const key = `${String(day).trim().toLowerCase()}|${parseInt(slotNumber, 10)}|${_conflictResStaffKey(teacherName)}`;
                 return window._ttConfirmedConflictResolutions.get(key) || null;
             }
 
@@ -21718,7 +21723,7 @@ async function initSubstitutionModal() {
                 if (!(window._ttConfirmedConflictResolutions instanceof Map)) {
                     window._ttConfirmedConflictResolutions = new Map();
                 }
-                const key = `${String(day).trim().toLowerCase()}|${parseInt(slotNumber, 10)}|${_normalizeStaffKey(teacherName)}`;
+                const key = `${String(day).trim().toLowerCase()}|${parseInt(slotNumber, 10)}|${_conflictResStaffKey(teacherName)}`;
                 window._ttConfirmedConflictResolutions.set(key, {
                     day,
                     slotNumber: parseInt(slotNumber, 10),
@@ -21740,7 +21745,7 @@ async function initSubstitutionModal() {
                     modalEl.id = 'facultyConflictConfirmModal';
                     modalEl.className = 'modal fade';
                     modalEl.tabIndex = -1;
-                    modalEl.style.zIndex = '1120';
+                    modalEl.style.zIndex = '2100';
                     modalEl.setAttribute('aria-hidden', 'true');
 
                     const fromSections = [...new Set(list.map(c => String(c.existingSection || '').trim()).filter(Boolean))];
@@ -21811,7 +21816,7 @@ async function initSubstitutionModal() {
                     const onShown = () => {
                         const backdrops = document.querySelectorAll('.modal-backdrop');
                         if (backdrops.length > 0) {
-                            backdrops[backdrops.length - 1].style.zIndex = '1110';
+                            backdrops[backdrops.length - 1].style.zIndex = '2090';
                         }
                     };
                     const onHidden = () => {
@@ -21960,6 +21965,7 @@ async function initSubstitutionModal() {
 
             async function _handleSmartTtPopoverClick(e) {
                 e.stopPropagation();
+                try {
                 const st = window._smartTtState;
                 const clearSearchBox = () => {
                     st.filterText = '';
@@ -22162,6 +22168,12 @@ async function initSubstitutionModal() {
                         }
                     }
                     window.closeSmartTtPopover();
+                }
+                } catch (err) {
+                    console.error('Quick Assign click failed:', err);
+                    if (typeof showToast === 'function') {
+                        showToast('Quick Assign Error', err?.message || 'Could not process faculty selection.', 'danger');
+                    }
                 }
             }
 
