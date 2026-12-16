@@ -403,4 +403,29 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(adminView.container.querySelector('#rosterFilterSection')).not.toBeNull();
     expect(adminView.container.querySelector('#rosterFilterClearBtn')).not.toBeNull();
   });
+
+  it('expands Download TT dropdown container without fixed narrow w-100 width and preserves all export items across roles', () => {
+    const studentView = renderRoute('/student');
+    const studentMenu = studentView.container.querySelector('#studentDownloadTtWrap .download-tt-menu');
+    expect(studentMenu).not.toBeNull();
+    expect(studentMenu.classList.contains('w-100')).toBe(false);
+    expect([...studentMenu.querySelectorAll('.dropdown-item')].map((el) => el.textContent.trim())).toEqual([
+      'PNG Image',
+      'Excel Spreadsheet (.xlsx)',
+      'CSV Spreadsheet',
+      'Print / PDF',
+    ]);
+    cleanup();
+
+    const adminView = renderRoute('/admin');
+    const adminMenu = adminView.container.querySelector('#sidebarDownloadTtWrap .download-tt-menu');
+    expect(adminMenu).not.toBeNull();
+    expect(adminMenu.classList.contains('w-100')).toBe(false);
+    expect([...adminMenu.querySelectorAll('.dropdown-item')].map((el) => el.textContent.trim())).toEqual([
+      'PNG Image',
+      'Excel Spreadsheet (.xlsx)',
+      'CSV Spreadsheet',
+      'Print / PDF',
+    ]);
+  });
 });

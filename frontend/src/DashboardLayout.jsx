@@ -574,10 +574,10 @@ export default function DashboardLayout() {
                                         <i className="fa-regular fa-calendar fa-fw me-3 text-primary"></i> Timetable
                                     </button>
                                     <div id="studentDownloadTtWrap" className="dropdown">
-                                        <button className="btn btn-sm btn-success dropdown-toggle fw-bold d-flex align-items-center justify-content-center gap-2 w-100" type="button" data-bs-toggle="dropdown">
+                                        <button className="btn btn-sm btn-success dropdown-toggle fw-bold d-flex align-items-center justify-content-center gap-2 w-100" type="button" data-bs-toggle="dropdown" data-bs-display="static">
                                             <i className="fa-solid fa-download"></i> Download TT
                                         </button>
-                                        <ul className="dropdown-menu dropdown-menu-dark shadow w-100">
+                                        <ul className="dropdown-menu dropdown-menu-dark shadow download-tt-menu">
                                             <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetablePNG?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-image me-2 text-info"></i> PNG Image</a></li>
                                             <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetableExcel?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-excel me-2 text-success"></i> Excel Spreadsheet (.xlsx)</a></li>
                                             <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.exportTimetableCSV?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-csv me-2 text-success"></i> CSV Spreadsheet</a></li>
@@ -627,10 +627,10 @@ export default function DashboardLayout() {
                                 )}
 
                                 <div id="sidebarDownloadTtWrap" className="px-2 mb-3 dropdown">
-                                    <button className="btn btn-sm btn-success dropdown-toggle fw-bold d-flex align-items-center justify-content-center gap-2 w-100" type="button" data-bs-toggle="dropdown">
+                                    <button className="btn btn-sm btn-success dropdown-toggle fw-bold d-flex align-items-center justify-content-center gap-2 w-100" type="button" data-bs-toggle="dropdown" data-bs-display="static">
                                         <i className="fa-solid fa-download"></i> Download TT
                                     </button>
-                                    <ul className="dropdown-menu dropdown-menu-dark shadow w-100">
+                                    <ul className="dropdown-menu dropdown-menu-dark shadow download-tt-menu">
                                         <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetablePNG?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-image me-2 text-info"></i> PNG Image</a></li>
                                         <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetableExcel?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-excel me-2 text-success"></i> Excel Spreadsheet (.xlsx)</a></li>
                                         <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.exportTimetableCSV?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-csv me-2 text-success"></i> CSV Spreadsheet</a></li>

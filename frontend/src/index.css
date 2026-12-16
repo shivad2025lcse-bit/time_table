@@ -1091,7 +1091,7 @@ body[data-theme="light"] .nav-action-btn:hover {
 
 .app-sidebar {
     position: relative;
-    width: 260px;
+    width: 276px;
     height: 100%;
     max-height: 100%;
     min-height: 0;
@@ -1171,6 +1171,23 @@ body[data-theme="light"] .dropdown-menu-dark .dropdown-item {
 
 body[data-theme="light"] .dropdown-menu-dark .dropdown-item:hover {
     background-color: #f1f5f9 !important;
+}
+
+.download-tt-menu {
+    min-width: 100%;
+    width: max-content !important;
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
+    padding: 0.4rem 0;
+    z-index: 1080;
+}
+
+.download-tt-menu .dropdown-item {
+    white-space: nowrap;
+    padding: 0.45rem 0.75rem;
+    font-size: 0.875rem;
+    display: flex;
+    align-items: center;
 }
 
 body[data-theme="light"] .btn-close-white {
