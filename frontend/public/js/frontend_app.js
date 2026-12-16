@@ -985,6 +985,7 @@ async function syncStaffDirectoryFromBackend() {
         return nm && !/^\[/.test(nm) && !/^activity\s*hour$/i.test(nm) && nm.replace(/[^a-zA-Z]/g, '').length >= 3;
     });
     window.staffDirectory = staffDirectory;
+    window._dbTeachersSynced = true;
     saveStaffDirectory();
 }
 
@@ -8025,7 +8026,11 @@ async function initSubstitutionModal() {
         }
 
         function _findExistingDbStaffForToken(token, extraList) {
-            const qKey = _canonicalSortedFacultyKey(token);
+            const expandedToken = String(token || '')
+                .replace(/^(Dr|Mr|Mrs|Ms)\.?\s*[iIl1|!)\]}]\.?(?=[A-Z][a-z]{2,})/i, 'Ms.J.')
+                .replace(/^(Dr|Mr|Mrs|Ms)\.?\s*([A-Z])\.?(?=[A-Z][a-z]{2,})/i, '$1.$2.')
+                .trim();
+            const qKey = _canonicalSortedFacultyKey(expandedToken || token);
             if (!qKey) return null;
             const pool = [
                 ...(typeof staffDirectory !== 'undefined' && Array.isArray(staffDirectory) ? staffDirectory : []),
@@ -8033,14 +8038,30 @@ async function initSubstitutionModal() {
             ];
             const exact = pool.find(st => {
                 if (!st) return false;
-                if (typeof isMatchingFaculty === 'function' && isMatchingFaculty(token, st)) return true;
+                if (typeof isMatchingFaculty === 'function' && (isMatchingFaculty(expandedToken, st) || isMatchingFaculty(token, st))) return true;
                 const k1 = _canonicalSortedFacultyKey(st.displayName || '');
                 const k2 = _canonicalSortedFacultyKey(st.name || '');
                 return (k1 && k1 === qKey) || (k2 && k2 === qKey);
             });
             if (exact) return exact;
+            const qTokens = qKey.split('|').filter(Boolean);
+            // Match glued honorific+initial forms or single initial+surname (e.g. "MsiKeerthika" -> "Keerthika J", "DrKSivaranjani" -> "Dr.K.Sivaranjani")
+            const qLongWords = qTokens.filter(w => w.length >= 4);
+            const strippedLong = [];
+            qLongWords.forEach(w => {
+                strippedLong.push(w);
+                const stripped = w.replace(/^(?:ms[ij]|dr[krs]?|mr[ras]?|[a-z](?=[a-z]{4,}))/, '');
+                if (stripped.length >= 5) strippedLong.push(stripped);
+            });
+            const uniqueSurnameHits = pool.filter(st => {
+                if (!st) return false;
+                const stKey = _canonicalSortedFacultyKey(st.displayName || st.name || '');
+                const stTokens = stKey.split('|').filter(w => w.length >= 4);
+                return strippedLong.some(qw => stTokens.includes(qw));
+            });
+            if (uniqueSurnameHits.length === 1) return uniqueSurnameHits[0];
             // Fallback: 1-character OCR typo tolerance on surname tokens >= 6 chars (e.g. Sivaraniani -> Sivaranjani, Saranva -> Saranya, Kavalvizhi -> Kayalvizhi)
-            const qWords = qKey.split('|').filter(w => w.length >= 6);
+            const qWords = strippedLong.filter(w => w.length >= 6);
             if (qWords.length === 0) return null;
             const isClose1 = (a, b) => {
                 if (a === b) return true;
@@ -8068,16 +8089,23 @@ async function initSubstitutionModal() {
 
         function _deduplicateFacultyString(rawFacStr, extraList) {
             const seenKeys = new Set();
-            const outTokens = [];
+            const rawTokens = [];
             String(rawFacStr || '').split(/[/&+,\n]+/).map(s => s.trim()).forEach(tok => {
                 if (!tok || /^[-]+$/.test(tok) || /^(tba|free|nil|none)$/i.test(tok)) return;
-                const k = _canonicalSortedFacultyKey(tok);
+                const dbMatch = _findExistingDbStaffForToken(tok, extraList);
+                const resolved = (dbMatch && (dbMatch.displayName || dbMatch.name)) || tok;
+                const k = _canonicalSortedFacultyKey(resolved);
                 if (!k || seenKeys.has(k)) return;
                 seenKeys.add(k);
-                const dbMatch = _findExistingDbStaffForToken(tok, extraList);
-                outTokens.push((dbMatch && (dbMatch.displayName || dbMatch.name)) || tok);
+                rawTokens.push({ resolved, parts: k.split('|').filter(Boolean) });
             });
-            return outTokens.join(' / ');
+            const finalTokens = rawTokens.filter((item, idx) => {
+                if (item.parts.length !== 1 || item.parts[0].length < 5) return true;
+                return !rawTokens.some((other, oIdx) =>
+                    oIdx !== idx && other.parts.length > 1 && other.parts.includes(item.parts[0])
+                );
+            });
+            return finalTokens.map(t => t.resolved).join(' / ');
         }
 
         window._analyzeAndDeduplicateExtractedFaculty = function (ttData, extraTeachersList) {
@@ -14143,8 +14171,20 @@ async function initSubstitutionModal() {
                         }
                     }
 
+                    if (!window._dbTeachersSynced && (!Array.isArray(window._uatTeachersCache) || window._uatTeachersCache.length === 0)) {
+                        try {
+                            const tRes = await fetch('/api/teachers', { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+                            if (tRes.ok) {
+                                const tList = await tRes.json();
+                                if (Array.isArray(tList) && tList.length > 0) {
+                                    window._uatTeachersCache = tList;
+                                    window._dbTeachersSynced = true;
+                                }
+                            }
+                        } catch (_) { }
+                    }
                     const facDedupSummary = typeof window._analyzeAndDeduplicateExtractedFaculty === 'function'
-                        ? window._analyzeAndDeduplicateExtractedFaculty(ttData)
+                        ? window._analyzeAndDeduplicateExtractedFaculty(ttData, window._uatTeachersCache)
                         : { alreadyInDb: [], newlyExtracted: [], notice: '' };
                     pendingClassTimetableOcr = ttData;
                     window._pendingOcrCourseCatalog = Array.isArray(ttData?.__courseCatalog) ? ttData.__courseCatalog : [];
@@ -17734,12 +17774,12 @@ async function initSubstitutionModal() {
                     }
                 }
 
-                // Prefix inheritance FIRST: e.g. "CN Lab", "OS Lan", "CC LAR", "FSO PROJECT" -> inherit base course before edit-distance guesses
-                if (restUpper && /^(LAB|L[A4][B8NR]|PRO[JY]|PROJECT|PRJ|T|TUTORIAL)/.test(restUpper)) {
+                // Prefix inheritance FIRST: e.g. "CN Lab", "OS Lan", "CC LAR", "FSD PROJE", "FSO PROJECT"
+                if (restUpper && /^(LAB|L[A4][B8NR]|PROJ(?:E(?:C?T?)?)?|PRO[JY]|PRJ|T|TUTORIAL)/.test(restUpper)) {
                     const fwNorm = _normalizeOcrCodeKey(firstWord);
                     const baseHit = refMap.find(e => e.normKey === fwNorm || (e.normKey.length >= 3 && editDist1(fwNorm, e.normKey) <= 1));
                     if (baseHit) {
-                        const fixedLabel = `${baseHit.shortName} ${/^L/i.test(restNorm) ? 'LAB' : restNorm.startsWith('PRO') ? 'PROJECT' : restUpper}`;
+                        const fixedLabel = `${baseHit.shortName} ${/^L/i.test(restNorm) ? 'LAB' : restNorm.startsWith('PRO') || restNorm === 'PRJ' ? 'PROJECT' : restUpper}`;
                         return { ...baseHit, shortName: fixedLabel.trim() };
                     }
                 }
@@ -17765,6 +17805,10 @@ async function initSubstitutionModal() {
                         }
                         return cand;
                     }
+                }
+                if (!restUpper && (exactClean === '0' || exactClean === 'O')) {
+                    const osHit = refMap.find(e => e.exactKey === 'OS');
+                    if (osHit) return osHit;
                 }
                 // Unique single-letter prefix fallback (e.g. "Lis"/"Le" -> "LIB") & unique 1-char-clipped suffix fallback (e.g. "WM" -> "TWM")
                 if (!restUpper && exactClean.length >= 2 && exactClean.length <= 4) {
@@ -18000,15 +18044,16 @@ async function initSubstitutionModal() {
                     const venueLines = [];
                     colLines[2].forEach(vl => {
                         let cleanedV = vl
+                            .replace(/[_\[\]|—–]+/g, ' ')
+                            .replace(/\s+/g, ' ')
+                            .trim()
                             .replace(/\b[S8][FE]\s*[O0]+[S5]\b/gi, 'SF 05')
                             .replace(/\b(?:s[fr][o0]s|fos\s*sf\s*0?5|fos)\b/gi, 'SF 05')
                             .replace(/^(?:50[5S]|[0O][5S])$/gi, 'SF 05')
                             .replace(/\b(FF|TF|GF)\s*0S\b/gi, '$1 05')
                             .replace(/^[UL][il1]?brary$/gi, 'Library')
                             .replace(/\bbrary\b/gi, 'Library')
-                            .replace(/[_\[\]|—–]+/g, ' ')
                             .replace(/^[=\-|]+$/, '')
-                            .replace(/^[0O]5$/i, 'SF 05')
                             .replace(/\bSF\s*05\b(?:\s+\d{3})+/gi, 'SF 05')
                             .replace(/(?:\bSF\s*05\s+){2,}/gi, 'SF 05 ')
                             .replace(/\b(SF\s*05)\s+SF\b/gi, '$1')
@@ -18049,15 +18094,20 @@ async function initSubstitutionModal() {
                     combinedFacRaw.split(/[,\n/&+]+/).forEach(seg => {
                         let f = seg
                             .replace(/\|/g, '')
+                            .replace(/(\b(?:Ms|Mr|Mrs|Dr))\.?\s*\)\s*/gi, '$1.J.')
                             .replace(/^lrs\.?(?=[A-Z])/i, 'Dr.S.')
+                            .replace(/^MeS\.?(?:\s+|(?=[A-Z]))/i, 'Mr.S.')
                             .replace(/^(?:Dr|Xr|0r)\.?R\.?(?=[A-Z])/i, 'Dr.R.')
+                            .replace(/^(?:vis|Ivs|Mis|IMs|[NM]s)[.\s]*[iIl1|!)\]}]\.?(?=[A-Z][a-z]{2,})/i, 'Ms.J.')
+                            .replace(/^(?:Dr|Xr|0r)\.?([A-Z])\.?(?=[A-Z][a-z]{2,})/i, 'Dr.$1.')
+                            .replace(/^(?:Mr|vr|vir)\.?([A-Z])\.?(?=[A-Z][a-z]{2,})/i, 'Mr.$1.')
+                            .replace(/^(?:Ms|Mrs)\.?([A-Z])\.?(?=[A-Z][a-z]{2,})/i, 'Ms.$1.')
                             .replace(/^(?:vis|Ivs|Mis|IMs|[NM]s)[.\s)]+(?=[A-Z])/i, 'Ms.')
-                            .replace(/^(?:vr|vir|IvIr|Mlr|MeS|nr)[.\s)]+(?=[A-Z])/i, 'Mr.')
+                            .replace(/^(?:vr|vir|IvIr|Mlr|nr)[.\s)]+(?=[A-Z])/i, 'Mr.')
                             .replace(/^(?:Xr|0r|Or)[.\s)]+(?=[A-Z])/i, 'Dr.')
                             .replace(/^(?:§|o£|[a-z0-9][£€])\s*(?=[A-Z])/i, 'Ms.E.')
                             .replace(/\bXayalvizhi\b/g, 'Kayalvizhi')
                             .replace(/\bXeerthika\b/g, 'Keerthika')
-                            .replace(/(\b(?:Ms|Mr|Mrs|Dr))\.?\s*\)\s*/gi, '$1.J.')
                             .replace(/^([A-Z])\.?\s+(Ms|Mr|Mrs|Dr)\.?\s+/i, '$2.$1.')
                             .replace(/\b(Ms|Mr|Mrs|Dr)\.?\s+([A-Z])\s+/g, '$1.$2.')
                             .replace(/_/g, '.')
@@ -18069,6 +18119,10 @@ async function initSubstitutionModal() {
                         if (!f || /^[=\-|—–\s]+$/.test(f) || /^[A-Z]{2,5}$/.test(f) || f.replace(/[^a-zA-Z]/g, '').length < 3) return;
                         if (/^(?:AP|ASP|Prof|Asst|Assoc|Professor|Assistant|Associate|CSE|IT|ECE|EEE|MECH|CIVIL|AIDS|AIML|CSBS|Maths|Chemistry|Soft\s*s?k?ill.*|Trainer|Trianer|Irianer|ioftskill.*|Aptitude.*|Faculty.*)$/i.test(f)) return;
                         if (/^(?:AP|ASP)\s*\/?\s*[A-Za-z]*$/i.test(f) || /\b(?:trainer|trianer|irianer|professor|ioftskill)\b/i.test(f)) return;
+                        const looksLikeRealPerson = /\b(?:Dr|Mr|Mrs|Ms|Prof)\./i.test(f)
+                            || /[A-Z][a-z]{3,}/.test(f)
+                            || Boolean(_findExistingDbStaffForToken(f, window._uatTeachersCache));
+                        if (!looksLikeRealPerson) return;
                         const k = f.toLowerCase().replace(/[^a-z]/g, '');
                         if (k && !seenFac.has(k)) {
                             seenFac.add(k);
@@ -18100,7 +18154,9 @@ async function initSubstitutionModal() {
             }
 
             function _deskewTimetableCanvas(imgEl) {
-                const w = imgEl.naturalWidth, h = imgEl.naturalHeight;
+                const rawW = imgEl.naturalWidth, rawH = imgEl.naturalHeight;
+                const scaleDown = rawW > 1350 ? (1200 / rawW) : 1;
+                const w = Math.round(rawW * scaleDown), h = Math.round(rawH * scaleDown);
                 const rawCanvas = document.createElement('canvas');
                 rawCanvas.width = w;
                 rawCanvas.height = h;
@@ -18108,7 +18164,9 @@ async function initSubstitutionModal() {
                 if (!rctx) return rawCanvas;
                 rctx.fillStyle = '#fff';
                 rctx.fillRect(0, 0, w, h);
-                rctx.drawImage(imgEl, 0, 0);
+                rctx.imageSmoothingEnabled = true;
+                rctx.imageSmoothingQuality = 'high';
+                rctx.drawImage(imgEl, 0, 0, w, h);
 
                 const px = rctx.getImageData(0, 0, w, h).data;
                 const pts = [];
@@ -18176,10 +18234,10 @@ async function initSubstitutionModal() {
                     img.onerror = () => reject(new Error('The timetable image could not be loaded for OCR.'));
                     img.src = imageSrc;
                 });
-                const w = img.naturalWidth, h = img.naturalHeight;
-                if (w < 120 || h < 120) return null;
-
+                if (img.naturalWidth < 120 || img.naturalHeight < 120) return null;
                 const base = _deskewTimetableCanvas(img);
+                const w = base.width, h = base.height;
+                if (w < 120 || h < 120) return null;
                 const bctx = base.getContext('2d');
                 if (!bctx) return null;
                 const idata = bctx.getImageData(0, 0, w, h).data;
@@ -18267,7 +18325,8 @@ async function initSubstitutionModal() {
                     dsCtx.fillRect(0, 0, daySprite.width, daySprite.height);
                     rowPairs.forEach((rp, idx) => {
                         const crop = _renderSmoothOcrCrop(base, candidate.x0, rp.y0, candidate.x1, rp.y1, 4.0);
-                        dsCtx.drawImage(crop, 20, idx * 110 + 12);
+                        const dScale = Math.min(1, (daySprite.width - 40) / crop.width, 88 / crop.height);
+                        dsCtx.drawImage(crop, 20, idx * 110 + 12, crop.width * dScale, crop.height * dScale);
                     });
                     const dayOcr = await Tesseract.recognize(daySprite.toDataURL('image/png'), 'eng');
                     const rowDayWords = rowPairs.map(() => []);
@@ -18574,7 +18633,8 @@ async function initSubstitutionModal() {
                     const gx = (idx % colsPerRow) * slotW + 20;
                     const gy = Math.floor(idx / colsPerRow) * slotH + 15;
                     const crop = _renderSmoothOcrCrop(base, cell.x0, cell.y0, cell.x1, cell.y1, 4.0);
-                    sctx.drawImage(crop, gx, gy);
+                    const cScale = Math.min(1, (slotW - 40) / crop.width, (slotH - 26) / crop.height);
+                    sctx.drawImage(crop, gx, gy, crop.width * cScale, crop.height * cScale);
                 });
 
                 const _extractBannerMetaViaOcr = async () => {
