@@ -1670,6 +1670,152 @@ public class ExcelImportService {
                 && !low.matches(".*\\b(?:courses?|hours?|elective|mandatory|additional)\\b.*");
     }
 
+    private static final java.util.regex.Pattern CANON_COURSE_CODE_PATTERN =
+            java.util.regex.Pattern.compile("(?i)(?:^|\\b)(?:[1I|])?([UP]\\d{2}[A-Z]{2,3}\\d{2,3})(?:\\b|$)");
+
+    public static boolean isValidCourseCodeToken(String raw) {
+        if (raw == null) return false;
+        return CANON_COURSE_CODE_PATTERN.matcher(raw.trim()).matches();
+    }
+
+    public static boolean isValidCleanCourseTitle(String raw) {
+        if (raw == null) return false;
+        String clean = raw.replaceAll("[|¦—–_]+", " ").replaceAll("\\s+", " ").trim();
+        if (clean.isEmpty()) return false;
+        String letters = clean.replaceAll("[^A-Za-z]", "");
+        if (letters.length() < 4) return false;
+        String low = clean.toLowerCase(Locale.ROOT);
+        if (low.matches("^(?:wr|borer|peal|gg|sos|ot|eos|tba|free|nil|none|na|unknown|undefined)$")) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Strips OCR border noise (| / ----), corrupted course-code tokens (e.g. V2aTes2, 235494, 1U23MA209, U2IMCS03, U23MED6),
+     * duplicate canonical course codes, repeated stacked sub-rows, and gibberish titles (e.g. "wr ------", "Borer |").
+     * Returns [cleanCode, cleanTitle].
+     */
+    public static String[] sanitizeCourseCodeAndTitle(String shortName, String rawCode, String rawTitle) {
+        String sName = shortName != null ? shortName.trim() : "";
+        String sUpper = sName.toUpperCase(Locale.ROOT);
+
+        String codeCandidate = rawCode != null ? rawCode.trim() : "";
+        String titleWork = rawTitle != null ? rawTitle : "";
+
+        // Remove table-border pipes, dashes, hash markers, repeated punctuation
+        codeCandidate = codeCandidate.replaceAll("[|¦—–]+", " ").trim();
+        titleWork = titleWork
+                .replaceAll("[|¦]+", " ")
+                .replaceAll("-{2,}", " ")
+                .replaceAll("[—–]+", " ")
+                .replace('#', ' ')
+                .replaceAll("\\s+", " ")
+                .trim();
+
+        // Extract canonical course code (e.g. U23IT402, U23ME06) first from codeCandidate then titleWork
+        String bestCode = "";
+        java.util.regex.Matcher mCode = CANON_COURSE_CODE_PATTERN.matcher(codeCandidate);
+        if (mCode.find()) {
+            bestCode = mCode.group(1).toUpperCase(Locale.ROOT);
+        }
+        if (bestCode.isEmpty()) {
+            java.util.regex.Matcher mTitle = CANON_COURSE_CODE_PATTERN.matcher(titleWork);
+            if (mTitle.find()) {
+                bestCode = mTitle.group(1).toUpperCase(Locale.ROOT);
+            }
+        }
+
+        // Remove all canonical codes and corrupted alphanumeric/6-digit OCR tokens (e.g. V2aTes2, 1U23MA209, U2IMCS03, U23MED6, 235494)
+        String[] rawWords = titleWork.split("\\s+");
+        List<String> keptWords = new ArrayList<>();
+        for (String w : rawWords) {
+            if (w == null || w.isEmpty()) continue;
+            String core = w.replaceAll("^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "");
+            if (core.isEmpty()) continue;
+            if (CANON_COURSE_CODE_PATTERN.matcher(core).matches()) continue;
+            if (core.matches("^\\d{5,7}$")) continue;
+            // Mixed letter+digit token of length >= 5 (like V2aTes2, 1U23MA209, U2IMCS03, U23MED6)
+            if (core.length() >= 5 && core.matches(".*[A-Za-z].*") && core.matches(".*\\d.*")) continue;
+            keptWords.add(w);
+        }
+        String cleanTitle = String.join(" ", keptWords)
+                .replaceAll("^[,.;:\\-]+|[,.;:\\-]+$", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+
+        // Strip short stray 1-2 char OCR prefix fragments before a capitalized word (e.g. "N So Cloud Computing")
+        cleanTitle = cleanTitle.replaceAll("^(?:(?!AI|IT|ML|OS|CN|PS|DM|SE|CC|Of|In|To|On)[A-Za-z]{1,2}\\s+){1,3}(?=[A-Z][a-z]{2,})", "").trim();
+
+        // Deduplicate stacked sub-rows (e.g. "Full Stack Development Full Stack Development (Project) Full Stack Development (Laboratory)")
+        cleanTitle = cleanTitle
+                .replaceAll("(?i)(\\((?:Laboratory|Project|Practical|Tutorial)\\))(?:\\s*\\1)+", "$1")
+                .trim();
+        boolean wantsLab = sUpper.contains("LAB") || sUpper.contains("PRACTICAL");
+        boolean wantsProject = sUpper.contains("PROJECT");
+        if (!wantsLab && !wantsProject) {
+            int splitIdx = cleanTitle.indexOf(" (Project)");
+            int labIdx = cleanTitle.indexOf(" (Laboratory)");
+            if (labIdx > 0 && (splitIdx < 0 || labIdx < splitIdx)) splitIdx = labIdx;
+            if (splitIdx > 6) {
+                String head = cleanTitle.substring(0, splitIdx).trim();
+                String[] hWords = head.split("\\s+");
+                if (hWords.length >= 2) {
+                    String pair = java.util.regex.Pattern.quote(hWords[0] + " " + hWords[1]);
+                    int secondOccurrence = head.toLowerCase(Locale.ROOT).indexOf(
+                            (hWords[0] + " " + hWords[1]).toLowerCase(Locale.ROOT),
+                            Math.max(1, hWords[0].length() + 1)
+                    );
+                    if (secondOccurrence > 0) {
+                        head = head.substring(0, secondOccurrence).trim();
+                    } else if (head.matches("(?i).+\\s+" + pair + ".*")) {
+                        head = head.replaceAll("(?i)^(.+?)\\s+" + pair + ".*$", "$1").trim();
+                    }
+                    cleanTitle = head;
+                }
+            } else {
+                // Handle "Computer Networks Computer Networks (Laboratory)" or repeated phrase without parens
+                String[] words = cleanTitle.split("\\s+");
+                if (words.length >= 4) {
+                    String firstTwo = (words[0] + " " + words[1]).toLowerCase(Locale.ROOT);
+                    String joinedLow = cleanTitle.toLowerCase(Locale.ROOT);
+                    int dupIdx = joinedLow.indexOf(firstTwo, words[0].length() + words[1].length() + 1);
+                    if (dupIdx > 0) {
+                        cleanTitle = cleanTitle.substring(0, dupIdx).trim();
+                    }
+                }
+            }
+        } else {
+            // For LAB / PROJECT rows, collapse duplicate base phrase before "(Laboratory)" / "(Project)"
+            String[] words = cleanTitle.split("\\s+");
+            if (words.length >= 4) {
+                String firstTwo = (words[0] + " " + words[1]).toLowerCase(Locale.ROOT);
+                String joinedLow = cleanTitle.toLowerCase(Locale.ROOT);
+                int dupIdx = joinedLow.indexOf(firstTwo, words[0].length() + words[1].length() + 1);
+                if (dupIdx > 0) {
+                    String tail = cleanTitle.substring(dupIdx).trim();
+                    if (!tail.isEmpty()) cleanTitle = tail;
+                }
+            }
+        }
+
+        // Canonical fallbacks for standard non-code activity/support hours or reject gibberish
+        String titleLow = cleanTitle.toLowerCase(Locale.ROOT);
+        if ("LIB".equals(sUpper) && !titleLow.contains("librar")) {
+            cleanTitle = "Library Hour";
+        } else if ("TWM".equals(sUpper) && !titleLow.contains("tutor") && !titleLow.contains("ward")) {
+            cleanTitle = "Tutor Ward Meet";
+        } else if ("SS".equals(sUpper) && !titleLow.contains("soft") && !titleLow.contains("skill")) {
+            cleanTitle = "Soft Skills";
+        } else if ("COE".equals(sUpper) && !titleLow.contains("excell") && !titleLow.contains("centre") && !titleLow.contains("center")) {
+            cleanTitle = "Centres of Excellence";
+        } else if (!isValidCleanCourseTitle(cleanTitle)) {
+            cleanTitle = "";
+        }
+
+        return new String[]{bestCode, cleanTitle};
+    }
+
     private Map<String, Object> syncTimetableResourcesToDb(
             Section section,
             int semester,
@@ -1689,11 +1835,24 @@ public class ExcelImportService {
                 ? new ArrayList<>(customSubjectRepository.findAll()) : new ArrayList<>();
         if (customSubjectRepository != null && !existingCustomSubjects.isEmpty()) {
             List<CustomSubject> junkRows = new ArrayList<>();
+            List<CustomSubject> dirtyRows = new ArrayList<>();
             for (CustomSubject cs : existingCustomSubjects) {
                 String checkName = cs.getShortName() != null && !cs.getShortName().isBlank() ? cs.getShortName() : cs.getSubjectCode();
                 if (!isValidSubjectShortName(checkName)) {
                     junkRows.add(cs);
+                } else {
+                    String[] cleanedPair = sanitizeCourseCodeAndTitle(cs.getShortName(), cs.getSubjectCode(), cs.getTitle());
+                    String newCode = !cleanedPair[0].isEmpty() ? cleanedPair[0] : (cs.getShortName() != null ? cs.getShortName().trim() : "");
+                    String newTitle = !cleanedPair[1].isEmpty() ? cleanedPair[1] : (cs.getShortName() != null ? cs.getShortName().trim() : "");
+                    if (!Objects.equals(newCode, cs.getSubjectCode()) || !Objects.equals(newTitle, cs.getTitle())) {
+                        cs.setSubjectCode(newCode);
+                        cs.setTitle(newTitle);
+                        dirtyRows.add(cs);
+                    }
                 }
+            }
+            if (!dirtyRows.isEmpty()) {
+                customSubjectRepository.saveAll(dirtyRows);
             }
             if (!junkRows.isEmpty()) {
                 customSubjectRepository.deleteAll(junkRows);
@@ -1793,7 +1952,10 @@ public class ExcelImportService {
                 if (!isValidSubjectShortName(shortName)) continue;
                 String key = shortName.toUpperCase(Locale.ROOT);
                 String rawTitleVal = String.valueOf(item.getOrDefault("title", item.getOrDefault("courseTitle", ""))).trim();
-                String itemCode = String.valueOf(item.getOrDefault("subjectCode", "")).trim();
+                String rawItemCode = String.valueOf(item.getOrDefault("subjectCode", "")).trim();
+                String[] sanitizedCodeTitle = sanitizeCourseCodeAndTitle(shortName, rawItemCode, rawTitleVal);
+                String itemCode = sanitizedCodeTitle[0];
+                rawTitleVal = sanitizedCodeTitle[1];
                 String itemFac = sanitizeOcrFacultyText(String.valueOf(item.getOrDefault("faculty", "")).trim());
                 String rawItemVen = String.valueOf(item.getOrDefault("venue", "")).trim();
                 String itemVen = isValidVenueName(rawItemVen) ? canonicalizeVenueName(rawItemVen) : "";
@@ -1869,15 +2031,26 @@ public class ExcelImportService {
         Set<Long> seenExistingTeacherIds = new HashSet<>();
 
         for (Map<String, String> c : uniqueCourses.values()) {
-            String shortName = c.get("shortName");
-            String subjectCode = c.get("subjectCode");
-            String title = c.get("title");
+            final String shortName = c.get("shortName");
+            String rawSubCode = c.get("subjectCode");
+            String rawSubTitle = c.get("title");
             String facultyStr = sanitizeOcrFacultyText(c.get("faculty"));
             String venueStr = c.get("venue");
             boolean isLab = shortName.toUpperCase(Locale.ROOT).contains("LAB")
-                    || title.toUpperCase(Locale.ROOT).contains("LAB")
+                    || rawSubTitle.toUpperCase(Locale.ROOT).contains("LAB")
                     || shortName.toUpperCase(Locale.ROOT).contains("PROJECT");
 
+            String[] pairCleaned = sanitizeCourseCodeAndTitle(shortName, rawSubCode, rawSubTitle);
+            final String subjectCode = pairCleaned[0];
+            String title = pairCleaned[1];
+            if (title.isEmpty() && (shortName.toUpperCase(Locale.ROOT).endsWith(" LAB") || shortName.toUpperCase(Locale.ROOT).endsWith(" PROJECT"))) {
+                String baseShort = shortName.replaceAll("(?i)\\s+(?:LAB|PROJECT)$", "").trim();
+                Map<String, String> parentRow = uniqueCourses.get(baseShort.toUpperCase(Locale.ROOT));
+                if (parentRow != null && isValidCleanCourseTitle(parentRow.get("title"))) {
+                    String suffix = shortName.toUpperCase(Locale.ROOT).endsWith(" PROJECT") ? " (Project)" : " (Laboratory)";
+                    title = parentRow.get("title") + suffix;
+                }
+            }
             // 1. Upsert CustomSubject tagged with deptCode & semester
             if (customSubjectRepository != null) {
                 CustomSubject match = existingCustomSubjects.stream()
@@ -1896,8 +2069,11 @@ public class ExcelImportService {
                     existingCustomSubjects.add(match);
                 }
                 match.setShortName(shortName);
-                match.setSubjectCode(!subjectCode.isEmpty() ? subjectCode : shortName);
-                match.setTitle(!title.isEmpty() ? title : (match.getTitle() != null && !match.getTitle().isBlank() ? match.getTitle() : shortName));
+                String existingCleanCode = (match.getSubjectCode() != null && isValidCourseCodeToken(match.getSubjectCode()))
+                        ? match.getSubjectCode().trim() : "";
+                match.setSubjectCode(!subjectCode.isEmpty() ? subjectCode : (!existingCleanCode.isEmpty() ? existingCleanCode : shortName));
+                String existingCleanTitle = isValidCleanCourseTitle(match.getTitle()) ? match.getTitle().trim() : "";
+                match.setTitle(!title.isEmpty() ? title : (!existingCleanTitle.isEmpty() ? existingCleanTitle : shortName));
                 if (!facultyStr.isEmpty()) {
                     match.setFaculty(facultyStr);
                 } else if (match.getFaculty() != null && !isValidOcrFacultyToken(match.getFaculty())) {

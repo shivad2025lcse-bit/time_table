@@ -124,6 +124,44 @@ public class FacultyTimetableSyncService {
                 Map<String, Object> cleanup = teacherService.purgeMisplacedStudentTeachers();
                 log.info("Startup student/faculty hygiene cleanup: {}", cleanup);
             }
+            if (customSubjectRepository != null) {
+                List<com.smarttimetable.admin.entity.CustomSubject> allCustom = new ArrayList<>(customSubjectRepository.findAll());
+                Map<String, com.smarttimetable.admin.entity.CustomSubject> byShort = new LinkedHashMap<>();
+                for (com.smarttimetable.admin.entity.CustomSubject cs : allCustom) {
+                    if (cs.getShortName() != null && !cs.getShortName().isBlank()) {
+                        byShort.putIfAbsent(cs.getShortName().trim().toUpperCase(Locale.ROOT), cs);
+                    }
+                }
+                List<com.smarttimetable.admin.entity.CustomSubject> dirtyCustom = new ArrayList<>();
+                for (com.smarttimetable.admin.entity.CustomSubject cs : allCustom) {
+                    String sName = cs.getShortName() != null ? cs.getShortName().trim() : "";
+                    String[] cleaned = com.smarttimetable.admin.service.ExcelImportService.sanitizeCourseCodeAndTitle(
+                            sName, cs.getSubjectCode(), cs.getTitle());
+                    String cleanCode = !cleaned[0].isEmpty() ? cleaned[0] : sName;
+                    String cleanTitle = cleaned[1];
+                    if (cleanTitle.isEmpty() && (sName.toUpperCase(Locale.ROOT).endsWith(" LAB") || sName.toUpperCase(Locale.ROOT).endsWith(" PROJECT"))) {
+                        String baseShort = sName.replaceAll("(?i)\\s+(?:LAB|PROJECT)$", "").trim().toUpperCase(Locale.ROOT);
+                        com.smarttimetable.admin.entity.CustomSubject parent = byShort.get(baseShort);
+                        if (parent != null) {
+                            String[] pCleaned = com.smarttimetable.admin.service.ExcelImportService.sanitizeCourseCodeAndTitle(
+                                    baseShort, parent.getSubjectCode(), parent.getTitle());
+                            if (!pCleaned[1].isEmpty()) {
+                                cleanTitle = pCleaned[1] + (sName.toUpperCase(Locale.ROOT).endsWith(" PROJECT") ? " (Project)" : " (Laboratory)");
+                            }
+                        }
+                    }
+                    if (cleanTitle.isEmpty()) cleanTitle = sName;
+                    if (!Objects.equals(cleanCode, cs.getSubjectCode()) || !Objects.equals(cleanTitle, cs.getTitle())) {
+                        cs.setSubjectCode(cleanCode);
+                        cs.setTitle(cleanTitle);
+                        dirtyCustom.add(cs);
+                    }
+                }
+                if (!dirtyCustom.isEmpty()) {
+                    customSubjectRepository.saveAll(dirtyCustom);
+                    log.info("Startup sanitized {} custom_subjects rows.", dirtyCustom.size());
+                }
+            }
             if (timeSlotRepository != null) {
                 for (com.smarttimetable.admin.entity.TimeSlot ts : timeSlotRepository.findAll()) {
                     if (Objects.equals(ts.getSlotNumber(), 8)

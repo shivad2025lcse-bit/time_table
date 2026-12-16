@@ -933,5 +933,17 @@ class SemesterAcademicYearIsolationTests {
             assertThat(ayOdd).isEqualTo(pair[2] + "-" + (pair[2] + 1));
             assertThat(ayEven).isEqualTo(ayOdd);
         }
+
+        // 6. OCR legend sanitization strips duplicate codes, corrupted tokens (V2aTes2, 235494, 1U23MA209, U2IMCS03, U23MED6), and gibberish (wr ------, Borer |)
+        assertThat(com.smarttimetable.admin.service.ExcelImportService.sanitizeCourseCodeAndTitle("CC", "U23IT402", "U23IT402 N So U23IT402 Cloud Computing"))
+                .containsExactly("U23IT402", "Cloud Computing");
+        assertThat(com.smarttimetable.admin.service.ExcelImportService.sanitizeCourseCodeAndTitle("CC LAB", "V2aTes2", "V2aTes2 Cloud Computing Laboratory"))
+                .containsExactly("", "Cloud Computing Laboratory");
+        assertThat(com.smarttimetable.admin.service.ExcelImportService.sanitizeCourseCodeAndTitle("OS LAB", "OS LAB", "wr ------"))
+                .containsExactly("", "");
+        assertThat(com.smarttimetable.admin.service.ExcelImportService.sanitizeCourseCodeAndTitle("LIB", "LIB", "Borer |"))
+                .containsExactly("", "Library Hour");
+        assertThat(com.smarttimetable.admin.service.ExcelImportService.sanitizeCourseCodeAndTitle("EVS", "U23MCS03", "U23MCS03 U2IMCS03 Environmental Science |"))
+                .containsExactly("U23MCS03", "Environmental Science");
     }
 }

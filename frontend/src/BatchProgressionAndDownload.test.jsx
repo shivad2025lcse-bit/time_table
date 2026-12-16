@@ -195,4 +195,73 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     expect(window._resolveAvtSectionMetadata('II CSE B', 7).academicYear).toBe('2029-2030');
     expect(window._resolveAvtSectionMetadata('II CSE B', 8).academicYear).toBe('2029-2030');
   });
+
+  it('sanitizes duplicate subject codes, OCR border pipes, V2aTes2/wr/Borer gibberish, and stacked lab repeats in Course Title exports', () => {
+    document.body.innerHTML = `<div id="ttTitleHeader">II CSE C</div>`;
+    loadFrontendWithMocks();
+
+    expect(window._sanitizeExtractedCourseMeta('CC', 'U23IT402', 'U23IT402 N So U23IT402 Cloud Computing').fullTitle)
+      .toBe('U23IT402 Cloud Computing');
+    expect(window._sanitizeExtractedCourseMeta('CC LAB', 'V2aTes2', 'V2aTes2 Cloud Computing Laboratory').fullTitle)
+      .toBe('Cloud Computing Laboratory');
+    expect(window._sanitizeExtractedCourseMeta('PS', 'U23MA209', 'U23MA209 1U23MA209 Probability and Statistics').fullTitle)
+      .toBe('U23MA209 Probability and Statistics');
+    expect(window._sanitizeExtractedCourseMeta('EVS', 'U23MCS03', 'U23MCS03 U2IMCS03 Environmental Science |').fullTitle)
+      .toBe('U23MCS03 Environmental Science');
+    expect(window._sanitizeExtractedCourseMeta('OE', 'U23ME06', 'U23ME06 U23MED6 Business Ethics, Corporate Social Responsibilities and Governance').fullTitle)
+      .toBe('U23ME06 Business Ethics, Corporate Social Responsibilities and Governance');
+    expect(window._sanitizeExtractedCourseMeta('OS LAB', 'OS LAB', 'wr ------').fullTitle)
+      .toBe('');
+    expect(window._sanitizeExtractedCourseMeta('LIB', 'LIB', 'Borer |').fullTitle)
+      .toBe('Library Hour');
+    expect(window._sanitizeExtractedCourseMeta('FSD', 'U23CS494', 'U23CS494 Full Stack Development 235494 Full Stack Development (Project) # U23CS494 Full Stack Development (Laboratory)').fullTitle)
+      .toBe('U23CS494 Full Stack Development');
+    expect(window._sanitizeExtractedCourseMeta('CN', 'U23EC384', 'U23EC384 Computer Networks U23EC384 Computer Networks (Laboratory)').fullTitle)
+      .toBe('U23EC384 Computer Networks');
+
+    window.currentUserRole = 'ADMIN';
+    window.currentSection = 'II CSE C';
+    window.currentTimetableSection = 'II CSE C';
+    window.currentTimetableEntriesLoaded = true;
+    window.dbSectionsCache = [
+      { id: 12, sectionName: 'II CSE C', semester: 4, studentCount: 40, batchStartYear: 2025, activeAcademicYear: '2026-2027', enrolledStudentCount: 6 },
+    ];
+    window.studentsRoster = Array.from({ length: 6 }, (_, i) => ({
+      id: i + 1,
+      section: { sectionName: 'II CSE C' },
+      sec: 'II CSE C',
+      semester: 4,
+      batchStartYear: 2025,
+    }));
+    window._studentsRosterLoadedFromApi = true;
+
+    window.adminResources.subjects = [
+      { short: 'OS', code: 'U23CB401', title: 'Operating Systems', dept: 'CSE', semester: 4 },
+      { short: 'OS LAB', code: 'OS LAB', title: 'wr ------', dept: 'CSE', semester: 4 },
+      { short: 'CC', code: 'U23IT402', title: 'U23IT402 N So U23IT402 Cloud Computing', dept: 'CSE', semester: 4 },
+      { short: 'CC LAB', code: 'V2aTes2', title: 'V2aTes2 Cloud Computing Laboratory', dept: 'CSE', semester: 4 },
+      { short: 'LIB', code: 'LIB', title: 'Borer |', dept: 'CSE', semester: 4 },
+      { short: 'SS', code: 'SS', title: 'Soft Skills |', dept: 'CSE', semester: 4 },
+      { short: 'TWM', code: 'TWM', title: 'Tutor Ward Meet |', dept: 'CSE', semester: 4 },
+    ];
+
+    window.currentTimetableEntries = [
+      { sectionName: 'II CSE C', semester: 4, academicYear: '2026-2027', day: 'Monday', slotNumber: 1, subjectName: 'OS', roomNumber: 'SF 05' },
+      { sectionName: 'II CSE C', semester: 4, academicYear: '2026-2027', day: 'Monday', slotNumber: 2, subjectName: 'CC', roomNumber: 'SF 05' },
+      { sectionName: 'II CSE C', semester: 4, academicYear: '2026-2027', day: 'Tuesday', slotNumber: 5, subjectName: 'CC LAB', labName: 'Cloud Lab' },
+      { sectionName: 'II CSE C', semester: 4, academicYear: '2026-2027', day: 'Wednesday', slotNumber: 3, subjectName: 'SS', roomNumber: 'SF 05' },
+      { sectionName: 'II CSE C', semester: 4, academicYear: '2026-2027', day: 'Thursday', slotNumber: 5, subjectName: 'OS LAB', labName: 'Full Stack Lab' },
+      { sectionName: 'II CSE C', semester: 4, academicYear: '2026-2027', day: 'Friday', slotNumber: 7, subjectName: 'LIB', roomNumber: 'Library' },
+      { sectionName: 'II CSE C', semester: 4, academicYear: '2026-2027', day: 'Saturday', slotNumber: 7, subjectName: 'TWM', roomNumber: 'SF 05' },
+    ];
+
+    const model = window._buildLiveClassTimetableExportData('II CSE C');
+    const byShort = Object.fromEntries(model.courseRows.map((r) => [r.short, r.title]));
+    expect(byShort['CC']).toBe('U23IT402 Cloud Computing');
+    expect(byShort['CC LAB']).toBe('Cloud Computing Laboratory');
+    expect(byShort['OS LAB']).toBe('Operating Systems (Laboratory)');
+    expect(byShort['LIB']).toBe('Library Hour');
+    expect(byShort['SS']).toBe('Soft Skills');
+    expect(byShort['TWM']).toBe('Tutor Ward Meet');
+  });
 });

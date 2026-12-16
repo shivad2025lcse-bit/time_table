@@ -743,8 +743,8 @@ public class AiTimetableParserService {
             if (k == null || v == null) continue;
             Map<String, String> cItem = new LinkedHashMap<>();
             cItem.put("shortName", k.toUpperCase(Locale.ROOT));
-            cItem.put("subjectCode", "");
-            cItem.put("title", "");
+            cItem.put("subjectCode", v.length > 2 && v[2] != null ? v[2] : "");
+            cItem.put("title", v.length > 3 && v[3] != null ? v[3] : "");
             cItem.put("faculty", v.length > 0 ? v[0] : "");
             cItem.put("venue", v.length > 1 ? v[1] : "");
             res.courseCatalog.add(cItem);
@@ -1207,13 +1207,13 @@ public class AiTimetableParserService {
                     }
                     if (subTokens.isEmpty()) continue;
 
-                    String titleStr = collectColText(subTokens, shortMaxX, facMinX).toLowerCase();
+                    String rawTitleColText = collectColText(subTokens, shortMaxX, facMinX);
                     String fac = cleanFacultyLines(collectColLines(subTokens, facMinX, facMaxX));
                     String ven = collectColText(subTokens, venueMinX, venueMaxX);
                     if (fac.isEmpty()) fac = blockFaculty;
                     if (ven.isEmpty()) ven = blockVenue;
 
-                    registerRefEntry(ref, shortName, titleStr, fac, ven);
+                    registerRefEntry(ref, shortName, rawTitleColText, fac, ven);
                 }
                 if (!blockFaculty.isEmpty() || !blockVenue.isEmpty()) {
                     ref.putIfAbsent(shortName.toLowerCase(), new String[]{blockFaculty, blockVenue});
@@ -1236,29 +1236,45 @@ public class AiTimetableParserService {
             if (!shortName.isEmpty()) currentShort = shortName;
             if (currentShort.isEmpty()) continue;
 
-            String titleStr = collectColText(row, shortMaxX, facMinX).toLowerCase();
+            String rawTitleColText = collectColText(row, shortMaxX, facMinX);
             String fac = cleanFacultyLines(collectColLines(row, facMinX, facMaxX));
             String ven = collectColText(row, venueMinX, venueMaxX);
-            registerRefEntry(ref, currentShort, titleStr, fac, ven);
+            registerRefEntry(ref, currentShort, rawTitleColText, fac, ven);
         }
         return ref;
     }
 
-    private void registerRefEntry(Map<String, String[]> ref, String shortName, String titleStr, String fac, String ven) {
-        if (fac.isEmpty() && ven.isEmpty()) return;
+    private void registerRefEntry(Map<String, String[]> ref, String shortName, String rawTitleStr, String fac, String ven) {
+        if (fac.isEmpty() && ven.isEmpty() && (rawTitleStr == null || rawTitleStr.isBlank())) return;
         String baseKey = shortName.toLowerCase();
-        if (titleStr.contains("laboratory") || titleStr.contains("practical")) {
-            ref.putIfAbsent((baseKey + " (practical)"), new String[]{fac, ven});
-            ref.putIfAbsent((baseKey + " lab"), new String[]{fac, ven});
-        } else if (titleStr.contains("project")) {
-            ref.putIfAbsent((baseKey + " (project)"), new String[]{fac, ven});
+        String titleLower = rawTitleStr != null ? rawTitleStr.toLowerCase(Locale.ROOT) : "";
+        String effShort = shortName;
+        if (titleLower.contains("laboratory") || titleLower.contains("practical")) {
+            effShort = shortName + " LAB";
+        } else if (titleLower.contains("project")) {
+            effShort = shortName + " PROJECT";
+        }
+        String[] codeTitle = ExcelImportService.sanitizeCourseCodeAndTitle(effShort, "", rawTitleStr);
+        String cleanCode = codeTitle[0];
+        String cleanTitle = codeTitle[1];
+        if (titleLower.contains("laboratory") || titleLower.contains("practical")) {
+            ref.putIfAbsent((baseKey + " (practical)"), new String[]{fac, ven, cleanCode, cleanTitle});
+            ref.putIfAbsent((baseKey + " lab"), new String[]{fac, ven, cleanCode, cleanTitle});
+        } else if (titleLower.contains("project")) {
+            ref.putIfAbsent((baseKey + " (project)"), new String[]{fac, ven, cleanCode, cleanTitle});
         } else {
             String[] existing = ref.get(baseKey);
             if (existing == null) {
-                ref.put(baseKey, new String[]{fac, ven});
+                ref.put(baseKey, new String[]{fac, ven, cleanCode, cleanTitle});
             } else {
-                if (existing[0].isEmpty() && !fac.isEmpty()) existing[0] = fac;
-                if (existing[1].isEmpty() && !ven.isEmpty()) existing[1] = ven;
+                if (existing.length >= 2) {
+                    if (existing[0].isEmpty() && !fac.isEmpty()) existing[0] = fac;
+                    if (existing[1].isEmpty() && !ven.isEmpty()) existing[1] = ven;
+                }
+                if (existing.length >= 4) {
+                    if (existing[2].isEmpty() && !cleanCode.isEmpty()) existing[2] = cleanCode;
+                    if (existing[3].isEmpty() && !cleanTitle.isEmpty()) existing[3] = cleanTitle;
+                }
             }
         }
     }

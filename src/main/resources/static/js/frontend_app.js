@@ -8207,10 +8207,14 @@ async function initSubstitutionModal() {
                 const sem = s.semester ? String(s.semester) : '';
                 const facClean = /^\[|^activity\s*hour$/i.test(String(s.faculty || '').trim()) ? '-' : String(s.faculty || '-').trim();
                 const venClean = _isValidAdminVenueName(s.venue) ? _canonicalizeVenueName(s.venue) : '';
+                const sanSub = typeof _sanitizeExtractedCourseMeta === 'function'
+                    ? _sanitizeExtractedCourseMeta(shortU, s.code, s.title)
+                    : { code: String(s.code || shortU).trim().toUpperCase(), title: String(s.title || shortU).trim() };
                 subMap.set(`${shortU.toUpperCase()}|${dept}|${sem}`, {
                     ...s,
                     short: shortU,
-                    code: String(s.code || shortU).trim().toUpperCase(),
+                    code: sanSub.code || shortU.toUpperCase(),
+                    title: sanSub.title || shortU,
                     faculty: facClean,
                     venue: venClean
                 });
@@ -8245,8 +8249,10 @@ async function initSubstitutionModal() {
             } catch (_) { return { subjects: [], venues: [] }; }
         }
         let adminResources = loadAdminResources();
+        window.adminResources = adminResources;
         function saveAdminResources() {
             adminResources = _sanitizeAdminResourcesObject(adminResources);
+            window.adminResources = adminResources;
             localStorage.setItem(RESOURCES_STORAGE_KEY, JSON.stringify(adminResources));
             if (typeof window.invalidateTtSuggestionCatalog === 'function') window.invalidateTtSuggestionCatalog(true);
         }
@@ -8485,6 +8491,105 @@ async function initSubstitutionModal() {
             };
         };
 
+        function _isValidExtractedCourseTitle(raw) {
+            const clean = String(raw || '').replace(/[|¦—–_]+/g, ' ').replace(/\s+/g, ' ').trim();
+            if (!clean) return false;
+            if (clean.replace(/[^A-Za-z]/g, '').length < 4) return false;
+            return !/^(?:wr|borer|peal|gg|sos|ot|eos|tba|free|nil|none|na|unknown|undefined)$/i.test(clean);
+        }
+
+        function _sanitizeExtractedCourseMeta(shortName, rawCode, rawTitle) {
+            const sName = String(shortName || '').trim();
+            const sUpper = sName.toUpperCase();
+            const canonRe = /(?:^|\b)(?:[1I|])?([UP]\d{2}[A-Z]{2,3}\d{2,3})(?:\b|$)/i;
+            const canonGlobalRe = /(?:[1I|])?([UP]\d{2}[A-Z]{2,3}\d{2,3})/i;
+
+            const codeCand = String(rawCode || '').replace(/[|¦—–]+/g, ' ').trim();
+            let titleWork = String(rawTitle || '')
+                .replace(/[|¦]+/g, ' ')
+                .replace(/-{2,}/g, ' ')
+                .replace(/[—–]+/g, ' ')
+                .replace(/#/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            let bestCode = '';
+            const mC = codeCand.match(canonRe);
+            if (mC) bestCode = mC[1].toUpperCase();
+            if (!bestCode) {
+                const mT = titleWork.match(canonGlobalRe);
+                if (mT) bestCode = mT[1].toUpperCase();
+            }
+
+            const keptWords = [];
+            for (const w of titleWork.split(/\s+/)) {
+                if (!w) continue;
+                const core = w.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+                if (!core) continue;
+                if (canonRe.test(core)) continue;
+                if (/^\d{5,7}$/.test(core)) continue;
+                if (core.length >= 5 && /[A-Za-z]/.test(core) && /\d/.test(core)) continue;
+                keptWords.push(w);
+            }
+            let cleanTitle = keptWords.join(' ')
+                .replace(/^[,.;:\-]+|[,.;:\-]+$/g, '')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            // Remove stray 1-2 char OCR noise fragments before capitalized course words (e.g. "N So Cloud Computing")
+            cleanTitle = cleanTitle.replace(/^(?:(?!AI\b|IT\b|ML\b|OS\b|CN\b|PS\b|DM\b|SE\b|CC\b|Of\b|In\b|To\b|On\b)[A-Za-z]{1,2}\s+){1,3}(?=[A-Z][a-z]{2,})/, '').trim();
+            cleanTitle = cleanTitle.replace(/(\((?:Laboratory|Project|Practical|Tutorial)\))(?:\s*\1)+/gi, '$1').trim();
+
+            const wantsLab = /\b(?:LAB|PRACTICAL)\b/i.test(sUpper);
+            const wantsProject = /\bPROJECT\b/i.test(sUpper);
+            if (!wantsLab && !wantsProject) {
+                let splitIdx = cleanTitle.indexOf(' (Project)');
+                const labIdx = cleanTitle.indexOf(' (Laboratory)');
+                if (labIdx > 0 && (splitIdx < 0 || labIdx < splitIdx)) splitIdx = labIdx;
+                if (splitIdx > 6) {
+                    let head = cleanTitle.slice(0, splitIdx).trim();
+                    const hw = head.split(/\s+/);
+                    if (hw.length >= 2) {
+                        const pair = `${hw[0]} ${hw[1]}`.toLowerCase();
+                        const dupIdx = head.toLowerCase().indexOf(pair, Math.max(1, hw[0].length + 1));
+                        if (dupIdx > 0) head = head.slice(0, dupIdx).trim();
+                        cleanTitle = head;
+                    }
+                } else {
+                    const words = cleanTitle.split(/\s+/);
+                    if (words.length >= 4) {
+                        const firstTwo = `${words[0]} ${words[1]}`.toLowerCase();
+                        const dupIdx = cleanTitle.toLowerCase().indexOf(firstTwo, words[0].length + words[1].length + 1);
+                        if (dupIdx > 0) cleanTitle = cleanTitle.slice(0, dupIdx).trim();
+                    }
+                }
+            } else {
+                const words = cleanTitle.split(/\s+/);
+                if (words.length >= 4) {
+                    const firstTwo = `${words[0]} ${words[1]}`.toLowerCase();
+                    const dupIdx = cleanTitle.toLowerCase().indexOf(firstTwo, words[0].length + words[1].length + 1);
+                    if (dupIdx > 0) {
+                        const tail = cleanTitle.slice(dupIdx).trim();
+                        if (tail) cleanTitle = tail;
+                    }
+                }
+            }
+
+            const lowT = cleanTitle.toLowerCase();
+            if (sUpper === 'LIB' && !lowT.includes('librar')) cleanTitle = 'Library Hour';
+            else if (sUpper === 'TWM' && (!lowT.includes('tutor') && !lowT.includes('ward'))) cleanTitle = 'Tutor Ward Meet';
+            else if (sUpper === 'SS' && (!lowT.includes('soft') && !lowT.includes('skill'))) cleanTitle = 'Soft Skills';
+            else if (sUpper === 'COE' && (!lowT.includes('excell') && !lowT.includes('centre') && !lowT.includes('center'))) cleanTitle = 'Centres of Excellence';
+            else if (!_isValidExtractedCourseTitle(cleanTitle)) cleanTitle = '';
+
+            return {
+                code: bestCode,
+                title: cleanTitle,
+                fullTitle: bestCode && cleanTitle ? `${bestCode} ${cleanTitle}` : (cleanTitle || bestCode || '')
+            };
+        }
+        window._sanitizeExtractedCourseMeta = _sanitizeExtractedCourseMeta;
+
         window._syncAdminResourcesFromSavedTimetable = function (gridData, courseCatalog, deptCode, semesterVal) {
             const dept = String(deptCode || '').trim().toUpperCase();
             const semNum = parseInt(semesterVal, 10);
@@ -8495,8 +8600,9 @@ async function initSubstitutionModal() {
                 const shortU = String(shortName || '').trim();
                 const cand = { short: shortU, code: subjCode || shortU, faculty, venue };
                 if (!_isValidAdminSubjectRec(cand) || /^(free|tea\s*break|lunch\s*break|activity\s*hour|break)$/i.test(shortU)) return;
-                const cleanCode = String(subjCode || shortU).trim().toUpperCase();
-                const cleanTitle = String(title || shortU).trim();
+                const sanitized = _sanitizeExtractedCourseMeta(shortU, subjCode, title);
+                const cleanCode = (sanitized.code || shortU).toUpperCase();
+                const cleanTitle = sanitized.title || '';
                 const rawFac = String(faculty || '').trim();
                 const cleanFac = /^\[|^activity\s*hour$/i.test(rawFac) ? '' : rawFac;
                 const cleanVenue = _isValidAdminVenueName(venue) ? _canonicalizeVenueName(venue) : '';
@@ -8517,10 +8623,11 @@ async function initSubstitutionModal() {
                 };
                 if (idx >= 0) {
                     const prev = adminResources.subjects[idx];
+                    const prevSan = _sanitizeExtractedCourseMeta(shortU, prev.code, prev.title);
                     adminResources.subjects[idx] = {
                         ...prev,
-                        code: (cleanCode && cleanCode !== shortU.toUpperCase()) ? cleanCode : (prev.code || cleanCode),
-                        title: (cleanTitle && cleanTitle !== shortU) ? cleanTitle : (prev.title || cleanTitle),
+                        code: sanitized.code || prevSan.code || cleanCode,
+                        title: cleanTitle || prevSan.title || shortU,
                         faculty: cleanFac || prev.faculty || '-',
                         venue: cleanVenue || prev.venue || '',
                         dept: dept || prev.dept || '',
@@ -8653,11 +8760,12 @@ async function initSubstitutionModal() {
                                 String(s.dept || '').trim().toUpperCase() === dDept &&
                                 String(s.semester || '') === String(dSem || '')
                             );
+                            const dsSan = _sanitizeExtractedCourseMeta(shortName, ds.subjectCode, ds.title);
                             const merged = {
                                 backendId: ds.id,
                                 short: shortName,
-                                code: String(ds.subjectCode || shortName).trim().toUpperCase(),
-                                title: String(ds.title || shortName).trim(),
+                                code: dsSan.code || shortName.toUpperCase(),
+                                title: dsSan.title || shortName,
                                 faculty: cleanFac,
                                 category: ds.category || (/\blab\b/i.test(shortName) ? 'cat-lab' : 'cat-theory'),
                                 venue: cleanVen,
@@ -8666,11 +8774,12 @@ async function initSubstitutionModal() {
                             };
                             if (idx >= 0) {
                                 const prev = adminResources.subjects[idx];
+                                const prevSan = _sanitizeExtractedCourseMeta(shortName, prev.code, prev.title);
                                 adminResources.subjects[idx] = {
                                     ...prev,
                                     backendId: ds.id,
-                                    code: merged.code || prev.code,
-                                    title: (merged.title && merged.title !== shortName) ? merged.title : (prev.title || merged.title),
+                                    code: dsSan.code || prevSan.code || merged.code,
+                                    title: dsSan.title || prevSan.title || shortName,
                                     faculty: (merged.faculty && merged.faculty !== '-') ? merged.faculty : (prev.faculty || '-'),
                                     venue: merged.venue || prev.venue || '',
                                     dept: dDept || prev.dept || '',
@@ -10550,6 +10659,8 @@ async function initSubstitutionModal() {
             const findSubMeta = (shortStr) => {
                 const su = String(shortStr || '').trim().toUpperCase();
                 return resSubjects.find(s => String(s.short || '').trim().toUpperCase() === su && String(s.dept || '').toUpperCase() === deptCode && String(s.semester || '') === String(semNum))
+                    || resSubjects.find(s => String(s.short || '').trim().toUpperCase() === su && String(s.dept || '').toUpperCase() === deptCode)
+                    || resSubjects.find(s => String(s.short || '').trim().toUpperCase() === su && _sanitizeExtractedCourseMeta(su, s.code, s.title).title)
                     || resSubjects.find(s => String(s.short || '').trim().toUpperCase() === su)
                     || (Array.isArray(courseReferenceList) ? courseReferenceList.find(c => String(c.short || '').trim().toUpperCase() === su) : null);
             };
@@ -10578,35 +10689,42 @@ async function initSubstitutionModal() {
                     const key = sub.toUpperCase();
                     if (!subjectStats.has(key)) {
                         const meta = findSubMeta(sub);
-                        const baseSubKey = sub.replace(/\s+(?:LAB|PROJECT)$/i, '').trim();
+                        const baseSubKey = sub.replace(/\s+(?:LAB|PROJECT|T|-T)$/i, '').trim();
                         const parentMeta = (baseSubKey && baseSubKey.toUpperCase() !== sub.toUpperCase()) ? findSubMeta(baseSubKey) : null;
                         const normAlpha = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-                        let rawTitle = meta?.title || (cell.code && cell.code !== sub ? cell.code : sub);
-                        let codePref = meta?.code && meta.code.toUpperCase() !== sub.toUpperCase() ? meta.code : (cell.code && cell.code.toUpperCase() !== sub.toUpperCase() && !/^MODIFIED$/i.test(cell.code) ? cell.code : '');
-                        if (codePref && (normAlpha(codePref) === normAlpha(rawTitle) || normAlpha(codePref) === normAlpha(sub))) {
-                            codePref = '';
+                        const rawMetaTitle = meta?.title || (cell.code && cell.code !== sub ? cell.code : '');
+                        const rawMetaCode = meta?.code && meta.code.toUpperCase() !== sub.toUpperCase()
+                            ? meta.code
+                            : (cell.code && cell.code.toUpperCase() !== sub.toUpperCase() && !/^MODIFIED$/i.test(cell.code) ? cell.code : '');
+                        const sanSelf = _sanitizeExtractedCourseMeta(sub, rawMetaCode, rawMetaTitle);
+                        let resolvedCode = sanSelf.code;
+                        let resolvedTitle = sanSelf.title;
+                        if (!resolvedCode && sanSelf.title) {
+                            const sib = resSubjects.find(s => {
+                                const sSan = _sanitizeExtractedCourseMeta(s.short || s.code, s.code, s.title);
+                                return sSan.code && normAlpha(sSan.title) === normAlpha(sanSelf.title);
+                            });
+                            if (sib) resolvedCode = _sanitizeExtractedCourseMeta(sib.short || sib.code, sib.code, sib.title).code;
                         }
-                        let fullTitle = codePref && !String(rawTitle).toUpperCase().startsWith(codePref.toUpperCase())
-                            ? `${codePref} ${rawTitle}`.trim() : rawTitle;
-                        // Enrich lab/project/short rows when parent or sibling course entry holds full U23... title
-                        if (parentMeta && (normAlpha(fullTitle) === normAlpha(sub) || /^[A-Z]\d{2}[A-Z0-9]+$/i.test(fullTitle))) {
-                            const pTitle = parentMeta.title && normAlpha(parentMeta.title) !== normAlpha(baseSubKey) ? parentMeta.title : '';
-                            const pCode = parentMeta.code && normAlpha(parentMeta.code) !== normAlpha(baseSubKey) ? parentMeta.code : '';
-                            const suffix = /\bLAB\b/i.test(sub) ? ' (Laboratory)' : (/\bPROJECT\b/i.test(sub) ? ' (Project)' : '');
-                            if (pTitle) fullTitle = `${pCode ? pCode + ' ' : ''}${pTitle}${suffix}`.trim();
-                        } else if (/^[A-Z]\d{2}[A-Z0-9]+$/i.test(fullTitle)) {
-                            const codeU = fullTitle.toUpperCase();
-                            const sib = resSubjects.find(s => String(s.code || '').toUpperCase() === codeU && s.title && normAlpha(s.title) !== codeU);
-                            if (sib) {
-                                const cleanedSibTitle = String(sib.title).replace(/\s+Tutorial$/i, '').trim();
-                                fullTitle = `${codeU} ${cleanedSibTitle}`.trim();
+                        if ((!resolvedTitle || normAlpha(resolvedTitle) === normAlpha(sub)) && parentMeta) {
+                            const pSan = _sanitizeExtractedCourseMeta(baseSubKey, parentMeta.code, parentMeta.title);
+                            if (pSan.title && normAlpha(pSan.title) !== normAlpha(baseSubKey)) {
+                                const suffix = /\bLAB\b/i.test(sub) ? ' (Laboratory)' : (/\bPROJECT\b/i.test(sub) ? ' (Project)' : (/PS-T$/i.test(sub) ? ' Tutorial' : ''));
+                                resolvedTitle = `${pSan.title}${suffix}`.trim();
+                                // Share parent code only for Tutorial / same-base Project (labs like OS LAB have separate U23CB451 codes)
+                                if (!resolvedCode && (/PS-T$/i.test(sub) || /\bPROJECT\b/i.test(sub)) && pSan.code) {
+                                    resolvedCode = pSan.code;
+                                }
                             }
                         }
+                        const finalDisplayTitle = (resolvedCode && resolvedTitle)
+                            ? `${resolvedCode} ${resolvedTitle}`
+                            : (resolvedTitle || resolvedCode || sub);
                         const rawFac = (cell.faculty && cell.faculty !== '-' ? cell.faculty : '') || (meta?.faculty && meta.faculty !== '-' ? meta.faculty : '');
                         const catLabel = /lab|practical|project/i.test(sub) ? 'PC' : (/^evs$/i.test(sub) ? 'MC' : (/^oe$/i.test(sub) ? 'OE' : (/^ps/i.test(sub) ? 'BS' : (/^(ss|lib|twm|coe)$/i.test(sub) ? '-' : 'PC'))));
                         subjectStats.set(key, {
                             short: sub,
-                            title: fullTitle || sub,
+                            title: finalDisplayTitle,
                             faculty: enrichFacDisplay(rawFac),
                             venue: (cell.venue && cell.venue !== '-' ? cell.venue : '') || meta?.venue || '-',
                             cat: catLabel,
@@ -18918,7 +19036,7 @@ async function initSubstitutionModal() {
                     }
                 }
                 const out = [];
-                const titleCrops = refRows.map(rr => _renderSmoothOcrCrop(baseCanvas, vRef[1], rr.y0, vRef[2], rr.y1, 2.5, 1));
+                const titleCrops = refRows.map(rr => _renderSmoothOcrCrop(baseCanvas, vRef[1], rr.y0, vRef[2], rr.y1, 3.2, 3));
                 const titlePadX = 24, titlePadY = 18;
                 const titleMaxW = Math.max(240, ...titleCrops.map(c => c.width)) + titlePadX;
                 const titleRowHeights = titleCrops.map(c => Math.max(48, c.height) + titlePadY);
@@ -19128,17 +19246,15 @@ async function initSubstitutionModal() {
                         ? ''
                         : _deduplicateFacultyString(facLines.slice(0, 6).join(' / '), window._uatTeachersCache);
                     if (!venue && !faculty) return;
-                    const codeMatch = rawTitle.match(/^([A-Z]\d{2}[A-Z0-9]{2,3}[0-9OlI]{2,3}|\d{2}[A-Z0-9]{2,4}[0-9OlI]{2,3})\b\s*(.*)$/i);
-                    const subjectCode = codeMatch
-                        ? codeMatch[1].toUpperCase().replace(/([0-9OlI]{2,3})$/, m => m.replace(/O/g, '0').replace(/[IL]/g, '1'))
-                        : shortName;
-                    const courseTitle = codeMatch ? (codeMatch[2].trim() || rawTitle) : (rawTitle || shortName);
+                    const sanitizedRef = _sanitizeExtractedCourseMeta(shortName, '', rawTitle);
+                    const subjectCode = sanitizedRef.code || shortName;
+                    const courseTitle = sanitizedRef.title || '';
                     const isMergedTheoryLab = !/\bLAB\b/i.test(shortName) && /\blaboratory\b/i.test(rawTitle) && facLines.length > 1;
                     out.push({
                         shortName,
                         subjectCode,
-                        title: courseTitle,
-                        courseTitle,
+                        title: courseTitle || shortName,
+                        courseTitle: courseTitle || shortName,
                         exactKey: shortName.toUpperCase().replace(/[^A-Z0-9]/g, ''),
                         normKey: _normalizeOcrCodeKey(shortName),
                         faculty,
