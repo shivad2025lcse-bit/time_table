@@ -4454,6 +4454,9 @@ async function initSubstitutionModal() {
 
             if (!isLeaveOrSub) {
                 if (src === 'admin_faculty_tt_change') return false;
+                if (src === 'class_tt_update') {
+                    if (role === 'FACULTY') return false;
+                }
                 if (role === 'STUDENT') {
                     const stuSec = studentSecOverride || currentStudentRecord()?.sec || localStorage.getItem('sece_last_viewed_section') || window.currentSection || '';
                     const normStu = normalizeSectionCompare(stuSec);
@@ -4845,8 +4848,30 @@ async function initSubstitutionModal() {
             const adminChangeNotifs = (typeof getFacultyAdminTtNotifications === 'function')
                 ? getFacultyAdminTtNotifications()
                 : [];
+            const classTtUpdateNotifs = (currentUserRole === 'ADMIN' && typeof loadPeriodNotifications === 'function')
+                ? loadPeriodNotifications().filter(n =>
+                    n && n.date && n.date >= today &&
+                    String(n.source || '').toLowerCase() === 'class_tt_update'
+                )
+                : [];
 
             let adminChangeHtml = approvalDecisionHtml + adminPendingBannerHtml;
+            if (currentUserRole === 'ADMIN' && classTtUpdateNotifs.length > 0) {
+                adminChangeHtml += `<div class="mb-3">
+            <h6 class="text-info fw-bold mb-2"><i class="fa-solid fa-calendar-day me-2"></i>Class Timetable Updates Today</h6>
+            <ul class="list-group list-group-flush mb-2">
+                ${classTtUpdateNotifs.map(n => `
+                    <li class="list-group-item bg-dark text-white border-info d-flex justify-content-between align-items-start gap-2">
+                        <div>
+                            <span class="badge bg-info text-dark me-2">${escapeHtml(n.section || 'Class')}</span>
+                            <small class="text-muted">${escapeHtml(n.date || '')}</small>
+                            <div class="small mt-1">${escapeHtml(n.reason || ('Timetable updated today for ' + (n.section || '')))}</div>
+                        </div>
+                    </li>
+                `).join('')}
+            </ul>
+        </div>`;
+            }
             if (currentUserRole === 'FACULTY' && adminChangeNotifs.length > 0) {
                 adminChangeHtml += `<div class="mb-3">
             <h6 class="text-warning fw-bold mb-2"><i class="fa-solid fa-calendar-check me-2"></i>Timetable Changes by Admin</h6>
@@ -6231,6 +6256,11 @@ async function initSubstitutionModal() {
                     if (typeof syncLeavePlannerSectionTimetables === 'function') {
                         syncLeavePlannerSectionTimetables([sectionName], true).catch(() => {});
                     }
+                    if (typeof fetchPeriodNotificationsFromAPI === 'function') {
+                        await fetchPeriodNotificationsFromAPI().catch(() => {});
+                    }
+                    if (typeof window.renderFacultyAdminTtBanner === 'function') window.renderFacultyAdminTtBanner();
+                    if (typeof updateAnnouncementTicker === 'function') updateAnnouncementTicker();
                 } else if (res && res.status === 409) {
                     const errBody = await res.json().catch(() => ({}));
                     showToast('Faculty Already Assigned', errBody.error || 'Faculty is already assigned to another class for this period.', 'warning');
@@ -7901,18 +7931,27 @@ async function initSubstitutionModal() {
         }
 
         function _canonicalizeVenueName(raw) {
-            const clean = String(raw || '').replace(/[_\[\]|]+/g, ' ').replace(/\s+/g, ' ').trim();
+            let clean = String(raw || '').replace(/[_\[\]()\\{}|]+/g, ' ').replace(/\s+/g, ' ').trim();
+            clean = clean.replace(/[.,;:\s]+$/g, '').trim();
             if (!clean) return '';
+            const low = clean.toLowerCase();
+            if (/^(?:sos|s0s|505|sfos|sros|fos)$/i.test(low)) return 'SF 05';
             const fold = clean.replace(/\band\b/gi, '&').replace(/[^A-Za-z0-9&]/g, '').toUpperCase();
             if (fold === 'CLOUD&DEVOPSLAB') return 'Cloud & DevOps Lab';
-            if (fold === 'FULLSTACKLAB') return 'Full Stack Lab';
+            if (fold === 'FULLSTACKLAB' || /^FULL(?:SUCKS|ST[AO]C[HK]|SL[AO]C[HK])LAB$/.test(fold)) return 'Full Stack Lab';
             if (fold === 'INTELAILAB') return 'Intel AI Lab';
             if (fold === 'COELAB') return 'COE Lab';
             if (fold === 'RESPECTIVECOE' || fold === 'RESPECTIVECOELAB') return 'Respective COE Lab';
             if (fold === 'LIBRARY') return 'Library';
             if (fold === '1CLOUDHUB') return '1CloudHub';
-            if (/^(?:sf|ff|tf|gf)\s*0?\d+[a-z]?$/i.test(clean)) {
-                return clean.toUpperCase().replace(/^([A-Z]{2})\s*(\d)/, '$1 $2');
+            const roomM = clean.match(/^((?:SF|FF|TF|GF)\s*-?\s*0?\d+[A-Za-z]?)(?:\s+(.*))?$/i);
+            if (roomM) {
+                const base = roomM[1].toUpperCase().replace(/^([A-Z]{2})\s*-?\s*(\d)/, '$1 $2');
+                const tail = String(roomM[2] || '').trim();
+                if (!tail || !/\b(?:lab|block|hall|room|wing|floor)\b/i.test(tail)) {
+                    return base;
+                }
+                return `${base} ${tail}`;
             }
             return clean;
         }
@@ -7922,7 +7961,11 @@ async function initSubstitutionModal() {
             if (!clean) return false;
             const alnum = clean.replace(/[^A-Za-z0-9]/g, '');
             if (alnum.length < 2) return false;
-            return !/^(?:tba|free|nil|none|not\s*assigned)$/i.test(clean);
+            if (/^(?:tba|free|nil|none|not\s*assigned|undefined|peal|gg|ot|eos)$/i.test(clean)) return false;
+            if (/\b(?:AP|ASP)\s*\//i.test(clean)) return false;
+            const hasDigit = /\d/.test(clean);
+            const hasVenueNoun = /\b(?:lab|laboratory|library|hall|hub|block|center|centre|room|classroom|auditorium|seminar|workshop|studio)\b/i.test(clean);
+            return hasDigit || hasVenueNoun;
         }
 
         function _sanitizeAdminResourcesObject(obj) {
@@ -8025,11 +8068,33 @@ async function initSubstitutionModal() {
             ).sort().join('|');
         }
 
+        function _cleanOcrFacultyToken(tok) {
+            return String(tok || '')
+                .replace(/([A-Za-z]{4,})(?:AP|ASP)(?:\s*\/[A-Za-z&]+)?$/i, '$1')
+                .replace(/[.,;\s]+\b(?:AP|ASP|Prof|Asst|Assoc|Assistant\s*Professor|Associate\s*Professor|Professor|Soft\s*skill(?:\s*Trainer)?)\b.*$/i, '')
+                .replace(/\bKeemh?ka\b/gi, 'Keerthika')
+                .replace(/\bKeerthlka\b/gi, 'Keerthika')
+                .replace(/\bXeerthika\b/gi, 'Keerthika')
+                .replace(/\bXayalvizhi\b/gi, 'Kayalvizhi')
+                .trim();
+        }
+
+        function _isValidOcrFacultyToken(tok) {
+            const clean = String(tok || '').trim();
+            if (!clean || clean === '-') return false;
+            const letters = clean.replace(/[^A-Za-z]/g, '');
+            if (letters.length < 3) return false;
+            if (/^(?:tba|free|nil|none|unassigned|undefined|peal|gg|sos|ot|eos|team|class\s*advisor|placement\s*team|domain\s*experts|respective.*|activity\s*hour|cse|it|ece|eee|mech|aids|aiml|csbs|civil|maths|chemistry|physics|trainer|trianer|irianer|professor)$/i.test(clean)) return false;
+            if (/\b(?:library|lab|hall|hub|block|respective)\b/i.test(clean)) return false;
+            if (/^(?:sf|ff|tf|gf|lh|cr|it)\s*-?\s*\d+/i.test(clean)) return false;
+            return /\./.test(clean) || /[A-Z][a-z]{2,}/.test(clean);
+        }
+
         function _findExistingDbStaffForToken(token, extraList) {
-            const expandedToken = String(token || '')
+            const expandedToken = _cleanOcrFacultyToken(String(token || '')
                 .replace(/^(Dr|Mr|Mrs|Ms)\.?\s*[iIl1|!)\]}]\.?(?=[A-Z][a-z]{2,})/i, 'Ms.J.')
                 .replace(/^(Dr|Mr|Mrs|Ms)\.?\s*([A-Z])\.?(?=[A-Z][a-z]{2,})/i, '$1.$2.')
-                .trim();
+                .trim());
             const qKey = _canonicalSortedFacultyKey(expandedToken || token);
             if (!qKey) return null;
             const pool = [
@@ -8045,7 +8110,6 @@ async function initSubstitutionModal() {
             });
             if (exact) return exact;
             const qTokens = qKey.split('|').filter(Boolean);
-            // Match glued honorific+initial forms or single initial+surname (e.g. "MsiKeerthika" -> "Keerthika J", "DrKSivaranjani" -> "Dr.K.Sivaranjani")
             const qLongWords = qTokens.filter(w => w.length >= 4);
             const strippedLong = [];
             qLongWords.forEach(w => {
@@ -8060,29 +8124,33 @@ async function initSubstitutionModal() {
                 return strippedLong.some(qw => stTokens.includes(qw));
             });
             if (uniqueSurnameHits.length === 1) return uniqueSurnameHits[0];
-            // Fallback: 1-character OCR typo tolerance on surname tokens >= 6 chars (e.g. Sivaraniani -> Sivaranjani, Saranva -> Saranya, Kavalvizhi -> Kayalvizhi)
+            // Fallback: 1-to-2-char OCR typo tolerance on surname tokens (e.g. Sivaraniani -> Sivaranjani, Keemhka -> Keerthika)
             const qWords = strippedLong.filter(w => w.length >= 6);
             if (qWords.length === 0) return null;
-            const isClose1 = (a, b) => {
-                if (a === b) return true;
-                if (Math.abs(a.length - b.length) > 1) return false;
-                let diffs = 0, i = 0, j = 0;
-                while (i < a.length && j < b.length) {
-                    if (a[i] === b[j]) { i++; j++; }
-                    else {
-                        if (++diffs > 1) return false;
-                        if (a.length > b.length) i++;
-                        else if (b.length > a.length) j++;
-                        else { i++; j++; }
+            const ocrFoldWord = w => w.replace(/mh/g, 'rth').replace(/rn/g, 'm').replace(/hl/g, 'thi');
+            const editDist = (a, b, maxD) => {
+                if (a === b) return 0;
+                if (Math.abs(a.length - b.length) > maxD) return maxD + 1;
+                const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+                for (let i = 0; i <= a.length; i++) dp[i][0] = i;
+                for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+                for (let i = 1; i <= a.length; i++) {
+                    for (let j = 1; j <= b.length; j++) {
+                        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+                        dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
                     }
                 }
-                return diffs + (a.length - i) + (b.length - j) <= 1;
+                return dp[a.length][b.length];
             };
             const fuzzyHits = pool.filter(st => {
                 if (!st) return false;
                 const stKey = _canonicalSortedFacultyKey(st.displayName || st.name || '');
                 const stWords = stKey.split('|').filter(w => w.length >= 6);
-                return qWords.some(qw => stWords.some(sw => qw[0] === sw[0] && isClose1(qw, sw)));
+                return qWords.some(qw => stWords.some(sw => {
+                    if (qw[0] !== sw[0]) return false;
+                    const maxAllowed = (qw.length >= 7 && sw.length >= 7) ? 2 : 1;
+                    return editDist(ocrFoldWord(qw), ocrFoldWord(sw), maxAllowed) <= maxAllowed;
+                }));
             });
             return fuzzyHits.length === 1 ? fuzzyHits[0] : null;
         }
@@ -8090,10 +8158,11 @@ async function initSubstitutionModal() {
         function _deduplicateFacultyString(rawFacStr, extraList) {
             const seenKeys = new Set();
             const rawTokens = [];
-            String(rawFacStr || '').split(/[/&+,\n]+/).map(s => s.trim()).forEach(tok => {
-                if (!tok || /^[-]+$/.test(tok) || /^(tba|free|nil|none)$/i.test(tok)) return;
+            String(rawFacStr || '').split(/[/&+,\n]+/).map(s => _cleanOcrFacultyToken(s)).forEach(tok => {
+                if (!tok || /^[-]+$/.test(tok)) return;
                 const dbMatch = _findExistingDbStaffForToken(tok, extraList);
                 const resolved = (dbMatch && (dbMatch.displayName || dbMatch.name)) || tok;
+                if (!dbMatch && !_isValidOcrFacultyToken(resolved)) return;
                 const k = _canonicalSortedFacultyKey(resolved);
                 if (!k || seenKeys.has(k)) return;
                 seenKeys.add(k);
@@ -8114,13 +8183,15 @@ async function initSubstitutionModal() {
             if (!ttData || typeof ttData !== 'object') {
                 return { alreadyInDb: [], newlyExtracted: [], notice: '' };
             }
-            const considerFacStr = (rawFac) => {
+            const considerFacStr = (rawFac, subNameHint) => {
+                if (/^CoE$/i.test(String(subNameHint || '').trim())) return '';
                 const deduped = _deduplicateFacultyString(rawFac, extraTeachersList);
                 if (!deduped) return '';
+                const validToks = [];
                 deduped.split(/\s*\/\s*/).forEach(tok => {
-                    const clean = String(tok || '').trim();
-                    if (!clean || clean.replace(/[^a-zA-Z]/g, '').length < 3) return;
-                    if (/^(activity\s*hour|placement\s*team|domain\s*experts|class\s*advisor|respective.*|tba|free|nil|none)$/i.test(clean)) return;
+                    const clean = _cleanOcrFacultyToken(tok);
+                    if (!_isValidOcrFacultyToken(clean)) return;
+                    validToks.push(clean);
                     const k = _canonicalSortedFacultyKey(clean);
                     if (!k) return;
                     const matched = _findExistingDbStaffForToken(clean, extraTeachersList);
@@ -8132,19 +8203,33 @@ async function initSubstitutionModal() {
                         newlyExtracted.set(k, clean);
                     }
                 });
-                return deduped;
+                return validToks.join(' / ');
             };
 
             if (Array.isArray(ttData.__courseCatalog)) {
                 ttData.__courseCatalog.forEach(item => {
-                    if (item && item.faculty) item.faculty = considerFacStr(item.faculty);
+                    if (!item) return;
+                    if (/^CoE$/i.test(String(item.shortName || '').trim())) {
+                        item.faculty = '';
+                        item.venue = 'Respective COE Lab';
+                    } else {
+                        if (item.faculty) item.faculty = considerFacStr(item.faculty, item.shortName);
+                        if (item.venue) item.venue = _isValidAdminVenueName(item.venue) ? _canonicalizeVenueName(item.venue) : '';
+                    }
                 });
             }
             ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].forEach(day => {
                 const slots = ttData[day];
                 if (!Array.isArray(slots)) return;
                 slots.forEach(cell => {
-                    if (cell && cell.faculty) cell.faculty = considerFacStr(cell.faculty);
+                    if (!cell) return;
+                    if (/^CoE$/i.test(String(cell.sub || '').trim())) {
+                        cell.faculty = '';
+                        cell.venue = 'Respective COE Lab';
+                    } else {
+                        if (cell.faculty) cell.faculty = considerFacStr(cell.faculty, cell.sub);
+                        if (cell.venue) cell.venue = _isValidAdminVenueName(cell.venue) ? _canonicalizeVenueName(cell.venue) : '';
+                    }
                 });
             });
 
@@ -10639,10 +10724,11 @@ async function initSubstitutionModal() {
         function loadPeriodNotifications() {
             // Return the in-memory cache synchronously (populated by fetchPeriodNotificationsFromAPI)
             if (_periodNotifCache !== null) return _periodNotifCache.filter(n => n.date >= todayDateStr());
-            // Fallback: localStorage
+            // Fallback: localStorage (filter out expired past-dated notifications)
             try {
+                const today = todayDateStr();
                 const a = JSON.parse(localStorage.getItem(PERIOD_NOTIFICATIONS_KEY) || '[]');
-                return Array.isArray(a) ? a : [];
+                return Array.isArray(a) ? a.filter(n => n && (!n.date || String(n.date) >= today)) : [];
             } catch (_) { return []; }
         }
 
@@ -10726,6 +10812,7 @@ async function initSubstitutionModal() {
 
                 let rowsHtml = filteredArr.map((n, i) => {
                     const isLeave = n.source === 'leave';
+                    const isClassTtUpdate = String(n.source || '').toLowerCase() === 'class_tt_update';
                     const canRemove = (currentUserRole === 'ADMIN' || currentUserRole === 'FACULTY');
 
                     const secStr = n.section || (typeof currentSection !== 'undefined' ? currentSection : 'II CSE C') || '-';
@@ -10735,6 +10822,35 @@ async function initSubstitutionModal() {
                         const dObj = new Date(n.date);
                         if (!isNaN(dObj.getTime())) dayName = daysArr[dObj.getDay()];
                     }
+                    let year = '-', dept = '-', sec = '-';
+                    if (secStr !== '-' && secStr !== 'All') {
+                        const parts = secStr.split(' ');
+                        if (parts.length >= 3) {
+                            year = parts[0];
+                            sec = parts[parts.length - 1];
+                            dept = parts.slice(1, -1).join(' ');
+                        } else {
+                            dept = secStr;
+                        }
+                    }
+
+                    const btnHtml = canRemove ? `<button class="btn btn-sm btn-outline-danger" onclick="window.removePeriodNotification('${n._id || i}', ${n._id ? 'true' : 'false'})" title="Remove"><i class="fa-solid fa-trash"></i></button>` : '-';
+
+                    if (isClassTtUpdate) {
+                        return `
+        <tr class="align-middle table-info text-dark">
+            <td class="fw-bold">${escapeHtml(dayName || 'Today')}<br><small class="text-muted">${escapeHtml(n.date || '')}</small></td>
+            <td><span class="badge bg-info text-dark">Full Timetable</span></td>
+            <td class="fw-semibold text-start">${escapeHtml(n.reason || ('Your timetable for ' + secStr + ' is updated today.'))}</td>
+            <td><span class="badge bg-primary">Updated Today</span></td>
+            <td>${escapeHtml(dept)}</td>
+            <td>${escapeHtml(year)}</td>
+            <td>${escapeHtml(sec)}</td>
+            <td>-</td>
+            <td>${btnHtml}</td>
+        </tr>`;
+                    }
+
                     const pIdx = parseInt(n.period) - 1;
                     let actualSubject = n.subject || n.reason || '-';
                     let actualFaculty = n.originalFaculty;
@@ -10766,23 +10882,6 @@ async function initSubstitutionModal() {
                     } else {
                         facDisplay = `<span class="fw-bold">${actualFaculty}</span><br><span class="text-success fw-bold">Handled By:<br>${staffDisp}</span>`;
                     }
-
-                    let year = '-', dept = '-', sec = '-';
-                    if (secStr !== '-' && secStr !== 'All') {
-                        const parts = secStr.split(' ');
-                        if (parts.length >= 3) {
-                            year = parts[0];
-                            sec = parts[parts.length - 1];
-                            dept = parts.slice(1, -1).join(' ');
-                        } else {
-                            dept = secStr;
-                        }
-                    }
-
-                    const btnHtml = canRemove ? `<button class="btn btn-sm btn-outline-danger" onclick="window.removePeriodNotification('${n._id || i}', ${n._id ? 'true' : 'false'})" title="Remove"><i class="fa-solid fa-trash"></i></button>` : '-';
-
-                    // Use alert-style backgrounds for rows
-                    const rowClass = isLeave ? 'table-danger' : (n.source === 'auto' ? 'table-warning' : 'table-info');
 
                     return `
         <tr class="align-middle">
@@ -12554,12 +12653,21 @@ async function initSubstitutionModal() {
                             announcements.push({ text: n.reason || `Your coverage request (${n.date}) is approved by Admin.` });
                         } else if (n.source === 'sub_rejected' || n.source === 'leave_rejected') {
                             announcements.push({ text: n.reason || `Your request (${n.date}) was declined by Admin.` });
+                        } else if (n.source === 'class_tt_update') {
+                            announcements.push({ text: n.reason || `Your timetable for ${n.section} has been updated today.` });
                         } else if (n.source === 'auto') {
                             announcements.push({ text: `${periodLabel} assignment updated ${whenText} to ${n.staff}.` });
                         } else {
                             announcements.push({ text: `${periodLabel} handled ${whenText} by ${n.staff}.` });
                         }
                     });
+
+                    if (role === 'FACULTY' && typeof getFacultyAdminTtNotifications === 'function') {
+                        const facTtUpdates = getFacultyAdminTtNotifications();
+                        facTtUpdates.forEach(n => {
+                            announcements.push({ text: n.reason || `Your timetable was updated today for ${n.section || 'your class'}.` });
+                        });
+                    }
 
                     if (role === 'STUDENT') {
                         badgeCount = visibleLeaveAndSubAlerts.length + otherNotifs.length;
@@ -12569,7 +12677,7 @@ async function initSubstitutionModal() {
                             : 0;
                         const approvalDecisionCount = (role === 'FACULTY')
                             ? otherNotifs.filter(n => n.source === 'leave_approved' || n.source === 'leave_rejected' || n.source === 'sub_approved' || n.source === 'sub_rejected').length
-                            : 0;
+                            : otherNotifs.length;
                         badgeCount = visibleLeaveAndSubAlerts.length + adminFacCount + approvalDecisionCount;
                     }
                 }
@@ -13375,11 +13483,16 @@ async function initSubstitutionModal() {
                             return;
                         }
                         const subject = String(item?.sub || item?.subject || item?.subjectName || '').trim();
-                        const faculty = String(item?.faculty || item?.teacherName || '').trim();
+                        const rawFac = String(item?.faculty || item?.teacherName || '').trim();
+                        const faculty = /^respective/i.test(rawFac) ? '' : rawFac;
                         const venue = String(item?.venue || item?.roomNumber || item?.labName || '').trim();
-                        input.value = subject && !/^(FREE|BREAK|ACTIVITY|ACTIVITY HOUR)$/i.test(subject)
-                            ? [subject, faculty, venue].filter(Boolean).join(', ')
-                            : '';
+                        if (!subject || /^(FREE|BREAK|ACTIVITY|ACTIVITY HOUR)$/i.test(subject)) {
+                            input.value = '';
+                        } else if (!faculty && venue) {
+                            input.value = `${subject}, -, ${venue}`;
+                        } else {
+                            input.value = [subject, faculty, venue].filter(Boolean).join(', ');
+                        }
                     });
                 });
             }
@@ -13940,6 +14053,9 @@ async function initSubstitutionModal() {
                         if (typeof populateEditSubjectSelect === 'function') populateEditSubjectSelect();
                         if (typeof populateEditVenueSelect === 'function') populateEditVenueSelect();
                         if (typeof window.renderAdminResourcesUI === 'function') window.renderAdminResourcesUI();
+                        if (typeof fetchPeriodNotificationsFromAPI === 'function') await fetchPeriodNotificationsFromAPI().catch(() => {});
+                        if (typeof window.renderFacultyAdminTtBanner === 'function') window.renderFacultyAdminTtBanner();
+                        if (typeof updateAnnouncementTicker === 'function') updateAnnouncementTicker();
                         showToast('Success', resData.message || `Timetable for ${section} saved to database!`);
                         if (resData.facultySyncNotice) {
                             showToast(
@@ -17445,19 +17561,26 @@ async function initSubstitutionModal() {
 
             function getFacultyAdminTtNotifications() {
                 if (currentUserRole !== 'FACULTY') return [];
+                const today = typeof todayDateStr === 'function' ? todayDateStr() : '';
                 const uname = String(localStorage.getItem('sece_logged_in_user') || '').trim().toLowerCase();
                 let userNameAlt = '';
                 try {
                     const ui = JSON.parse(localStorage.getItem('user_info') || '{}');
                     if (ui && ui.name) userNameAlt = String(ui.name).trim().toLowerCase();
                 } catch (_) { }
+                const myRec = typeof resolveLoggedInFacultyRecord === 'function' ? resolveLoggedInFacultyRecord() : null;
 
                 const all = loadPeriodNotifications();
                 return all.filter(n => {
-                    if (n.source !== 'admin_faculty_tt_change') return false;
+                    if (!n || n.source !== 'admin_faculty_tt_change') return false;
+                    if (today && n.date && String(n.date) < today) return false;
                     const targetUser = String(n.originalFaculty || '').trim().toLowerCase();
                     const targetName = String(n.staff || '').trim().toLowerCase();
-                    return (uname && targetUser === uname) || (userNameAlt && targetName === userNameAlt);
+                    if ((uname && targetUser === uname) || (userNameAlt && targetName === userNameAlt)) return true;
+                    if (myRec && typeof isMatchingFaculty === 'function') {
+                        return Boolean((targetUser && isMatchingFaculty(targetUser, myRec)) || (targetName && isMatchingFaculty(targetName, myRec)));
+                    }
+                    return false;
                 });
             }
 
@@ -17476,9 +17599,9 @@ async function initSubstitutionModal() {
         <div class="alert alert-warning d-flex align-items-center justify-content-between gap-3 shadow-sm mb-2" role="alert" style="border-left: 4px solid #f59e0b;">
             <div>
                 <h6 class="alert-heading mb-1 fw-bold">
-                    <i class="fa-solid fa-bell me-2"></i>Timetable Changed by Admin (${n.day || ''}${n.date ? ' - ' + n.date : ''})
+                    <i class="fa-solid fa-bell me-2"></i>Timetable Updated (${escapeHtml(n.day || '')}${n.date ? ' - ' + escapeHtml(n.date) : ''})
                 </h6>
-                <p class="mb-0 small text-dark">${n.reason || n.section || 'Your timetable was updated by Admin.'}</p>
+                <p class="mb-0 small text-dark">${escapeHtml(n.reason || n.section || 'Your timetable was updated by Admin.')}</p>
             </div>
             <button type="button" class="btn btn-sm btn-outline-dark flex-shrink-0" onclick="window.dismissFacultyAdminTtNotif?.('${n._id || ''}')">
                 <i class="fa-solid fa-check me-1"></i>Dismiss
@@ -17500,12 +17623,12 @@ async function initSubstitutionModal() {
 
             if (window.__facultyAdminTtPollInterval) clearInterval(window.__facultyAdminTtPollInterval);
             window.__facultyAdminTtPollInterval = setInterval(() => {
-                if (localStorage.getItem('sece_logged_in_role') === 'FACULTY' && localStorage.getItem('jwt_token')) {
+                if (localStorage.getItem('jwt_token')) {
                     if (typeof fetchPeriodNotificationsFromAPI === 'function') {
                         fetchPeriodNotificationsFromAPI().then(() => {
                             if (typeof window.renderFacultyAdminTtBanner === 'function') window.renderFacultyAdminTtBanner();
                             if (typeof updateAnnouncementTicker === 'function') updateAnnouncementTicker();
-                        });
+                        }).catch(() => {});
                     }
                 }
             }, 30000);
@@ -18084,9 +18207,9 @@ async function initSubstitutionModal() {
                         }
                     });
                     const rawVenueJoined = venueLines.join(' ').replace(/\b(SF\s*05)\s+SF\b/gi, '$1').trim();
-                    const venue = _isValidAdminVenueName(rawVenueJoined)
+                    let venue = _isValidAdminVenueName(rawVenueJoined)
                         ? _canonicalizeVenueName(rawVenueJoined)
-                        : rawVenueJoined;
+                        : '';
 
                     if (/^(?:li|u)?brary$/i.test(venue) && (!rawShort || !/LIB/i.test(rawShort))) {
                         rawShort = 'LIB';
@@ -18095,49 +18218,59 @@ async function initSubstitutionModal() {
                     }
                     if (!rawShort) return;
                     const shortName = /^coe$/i.test(rawShort) ? 'CoE' : rawShort.toUpperCase();
+                    if (shortName === 'CoE' && !venue) {
+                        venue = 'Respective COE Lab';
+                    }
 
                     const seenFac = new Set();
                     const facLines = [];
-                    const combinedFacRaw = colLines[1].join('\n');
-                    combinedFacRaw.split(/[,\n/&+]+/).forEach(seg => {
-                        let f = seg
-                            .replace(/\|/g, '')
-                            .replace(/(\b(?:Ms|Mr|Mrs|Dr))\.?\s*\)\s*/gi, '$1.J.')
-                            .replace(/^lrs\.?(?=[A-Z])/i, 'Dr.S.')
-                            .replace(/^MeS\.?(?:\s+|(?=[A-Z]))/i, 'Mr.S.')
-                            .replace(/^(?:Dr|Xr|0r)\.?R\.?(?=[A-Z])/i, 'Dr.R.')
-                            .replace(/^(?:vis|Ivs|Mis|IMs|[NM]s)[.\s]*[iIl1|!)\]}]\.?(?=[A-Z][a-z]{2,})/i, 'Ms.J.')
-                            .replace(/^(?:Dr|Xr|0r)\.?([A-Z])\.?(?=[A-Z][a-z]{2,})/i, 'Dr.$1.')
-                            .replace(/^(?:Mr|vr|vir)\.?([A-Z])\.?(?=[A-Z][a-z]{2,})/i, 'Mr.$1.')
-                            .replace(/^(?:Ms|Mrs)\.?([A-Z])\.?(?=[A-Z][a-z]{2,})/i, 'Ms.$1.')
-                            .replace(/^(?:vis|Ivs|Mis|IMs|[NM]s)[.\s)]+(?=[A-Z])/i, 'Ms.')
-                            .replace(/^(?:vr|vir|IvIr|Mlr|nr)[.\s)]+(?=[A-Z])/i, 'Mr.')
-                            .replace(/^(?:Xr|0r|Or)[.\s)]+(?=[A-Z])/i, 'Dr.')
-                            .replace(/^(?:§|o£|[a-z0-9][£€])\s*(?=[A-Z])/i, 'Ms.E.')
-                            .replace(/\bXayalvizhi\b/g, 'Kayalvizhi')
-                            .replace(/\bXeerthika\b/g, 'Keerthika')
-                            .replace(/^([A-Z])\.?\s+(Ms|Mr|Mrs|Dr)\.?\s+/i, '$2.$1.')
-                            .replace(/\b(Ms|Mr|Mrs|Dr)\.?\s+([A-Z])\s+/g, '$1.$2.')
-                            .replace(/_/g, '.')
-                            .replace(/^[.,;\s]+|[.,;\s]+$/g, '')
-                            .replace(/[.,;\s]+\b(?:AP|ASP|Prof|Asst|Assoc|Soft\s*skill)\b.*$/i, '')
-                            .replace(/\s+[A-Z]{2}\/[A-Za-z]+$/i, '')
-                            .replace(/\s+(?:AP[A-Z]{2,6}|API[A-Z]*)$/i, '')
-                            .trim();
-                        if (!f || /^[=\-|—–\s]+$/.test(f) || /^[A-Z]{2,5}$/.test(f) || f.replace(/[^a-zA-Z]/g, '').length < 3) return;
-                        if (/^(?:AP|ASP|Prof|Asst|Assoc|Professor|Assistant|Associate|CSE|IT|ECE|EEE|MECH|CIVIL|AIDS|AIML|CSBS|Maths|Chemistry|Soft\s*s?k?ill.*|Trainer|Trianer|Irianer|ioftskill.*|Aptitude.*|Faculty.*)$/i.test(f)) return;
-                        if (/^(?:AP|ASP)\s*\/?\s*[A-Za-z]*$/i.test(f) || /\b(?:trainer|trianer|irianer|professor|ioftskill)\b/i.test(f)) return;
-                        const looksLikeRealPerson = /\b(?:Dr|Mr|Mrs|Ms|Prof)\./i.test(f)
-                            || /[A-Z][a-z]{3,}/.test(f)
-                            || Boolean(_findExistingDbStaffForToken(f, window._uatTeachersCache));
-                        if (!looksLikeRealPerson) return;
-                        const k = f.toLowerCase().replace(/[^a-z]/g, '');
-                        if (k && !seenFac.has(k)) {
-                            seenFac.add(k);
-                            facLines.push(f);
-                        }
-                    });
-                    const faculty = _deduplicateFacultyString(facLines.slice(0, 6).join(' / '), window._uatTeachersCache);
+                    if (shortName !== 'CoE') {
+                        const combinedFacRaw = colLines[1].join('\n');
+                        combinedFacRaw.split(/[,\n/&+]+/).forEach(seg => {
+                            let f = seg
+                                .replace(/\|/g, '')
+                                .replace(/(\b(?:Ms|Mr|Mrs|Dr))\.?\s*\)\s*/gi, '$1.J.')
+                                .replace(/^lrs\.?(?=[A-Z])/i, 'Dr.S.')
+                                .replace(/^MeS\.?(?:\s+|(?=[A-Z]))/i, 'Mr.S.')
+                                .replace(/^(?:Dr|Xr|0r)\.?R\.?(?=[A-Z])/i, 'Dr.R.')
+                                .replace(/^(?:vis|Ivs|Mis|IMs|[NM]s)[.\s]*[iIl1|!)\]}]\.?(?=[A-Z][a-z]{2,})/i, 'Ms.J.')
+                                .replace(/^(?:Dr|Xr|0r)\.?([A-Z])\.?(?=[A-Z][a-z]{2,})/i, 'Dr.$1.')
+                                .replace(/^(?:Mr|vr|vir)\.?([A-Z])\.?(?=[A-Z][a-z]{2,})/i, 'Mr.$1.')
+                                .replace(/^(?:Ms|Mrs)\.?([A-Z])\.?(?=[A-Z][a-z]{2,})/i, 'Ms.$1.')
+                                .replace(/^(?:vis|Ivs|Mis|IMs|[NM]s)[.\s)]+(?=[A-Z])/i, 'Ms.')
+                                .replace(/^(?:vr|vir|IvIr|Mlr|nr)[.\s)]+(?=[A-Z])/i, 'Mr.')
+                                .replace(/^(?:Xr|0r|Or)[.\s)]+(?=[A-Z])/i, 'Dr.')
+                                .replace(/^(?:§|o£|[a-z0-9][£€])\s*(?=[A-Z])/i, 'Ms.E.')
+                                .replace(/\bXayalvizhi\b/g, 'Kayalvizhi')
+                                .replace(/\bXeerthika\b/g, 'Keerthika')
+                                .replace(/\bKeemh?ka\b/gi, 'Keerthika')
+                                .replace(/\bKeerthlka\b/gi, 'Keerthika')
+                                .replace(/^([A-Z])\.?\s+(Ms|Mr|Mrs|Dr)\.?\s+/i, '$2.$1.')
+                                .replace(/\b(Ms|Mr|Mrs|Dr)\.?\s+([A-Z])\s+/g, '$1.$2.')
+                                .replace(/_/g, '.')
+                                .replace(/^[.,;\s]+|[.,;\s]+$/g, '')
+                                .replace(/([A-Za-z]{4,})(?:AP|ASP)(?:\s*\/[A-Za-z&]+)?$/i, '$1')
+                                .replace(/[.,;\s]+\b(?:AP|ASP|Prof|Asst|Assoc|Soft\s*skill)\b.*$/i, '')
+                                .replace(/\s+[A-Z]{2}\/[A-Za-z]+$/i, '')
+                                .replace(/\s+(?:AP[A-Z]{2,6}|API[A-Z]*)$/i, '')
+                                .trim();
+                            f = _cleanOcrFacultyToken(f);
+                            if (!f || /^[=\-|—–\s]+$/.test(f) || /^[A-Z]{2,5}$/.test(f) || f.replace(/[^a-zA-Z]/g, '').length < 3) return;
+                            if (/^(?:AP|ASP|Prof|Asst|Assoc|Professor|Assistant|Associate|CSE|IT|ECE|EEE|MECH|CIVIL|AIDS|AIML|CSBS|Maths|Chemistry|Soft\s*s?k?ill.*|Trainer|Trianer|Irianer|ioftskill.*|Aptitude.*|Faculty.*)$/i.test(f)) return;
+                            if (/^(?:AP|ASP)\s*\/?\s*[A-Za-z]*$/i.test(f) || /\b(?:trainer|trianer|irianer|professor|ioftskill)\b/i.test(f)) return;
+                            const dbMatch = _findExistingDbStaffForToken(f, window._uatTeachersCache);
+                            const resolvedName = (dbMatch && (dbMatch.displayName || dbMatch.name)) || f;
+                            if (!dbMatch && !_isValidOcrFacultyToken(resolvedName)) return;
+                            const k = _canonicalSortedFacultyKey(resolvedName) || resolvedName.toLowerCase().replace(/[^a-z]/g, '');
+                            if (k && !seenFac.has(k)) {
+                                seenFac.add(k);
+                                facLines.push(resolvedName);
+                            }
+                        });
+                    }
+                    const faculty = shortName === 'CoE'
+                        ? ''
+                        : _deduplicateFacultyString(facLines.slice(0, 6).join(' / '), window._uatTeachersCache);
                     if (!venue && !faculty) return;
                     const codeMatch = rawTitle.match(/^([A-Z]\d{2}[A-Z0-9]{2,3}[0-9OlI]{2,3}|\d{2}[A-Z0-9]{2,4}[0-9OlI]{2,3})\b\s*(.*)$/i);
                     const subjectCode = codeMatch
@@ -18709,17 +18842,28 @@ async function initSubstitutionModal() {
                     }
                     const parts = raw.split(/[,|/]+/).map(s => s.trim()).filter(Boolean);
                     let subName = parts[0] || raw;
-                    let faculty = parts[1] || '';
-                    let venue = parts[2] || '';
+                    let faculty = _deduplicateFacultyString(parts[1] || '', window._uatTeachersCache);
+                    let venue = _isValidAdminVenueName(parts[2] || '') ? _canonicalizeVenueName(parts[2] || '') : '';
+                    if (!venue && parts[1] && _isValidAdminVenueName(parts[1]) && !_isValidOcrFacultyToken(parts[1])) {
+                        venue = _canonicalizeVenueName(parts[1]);
+                        faculty = '';
+                    }
 
-                    const refHit = _matchCourseRefEntry(subName, refMap);
+                    const refHit = _matchCourseRefEntry(subName, refMap)
+                        || _matchCourseRefEntry(raw, refMap)
+                        || _matchCourseRefEntry(raw.replace(/\s+[a-z]{1,5}$/g, '').trim(), refMap);
                     if (refHit) {
                         subName = refHit.shortName;
-                        if (!faculty && refHit.faculty) {
-                            const wantsLabFac = /\bLAB\b/i.test(subName) || /\bLAB\b/i.test(raw) || !refHit.isMergedTheoryLab;
-                            faculty = wantsLabFac ? refHit.faculty : (refHit.theoryFaculty || refHit.faculty);
+                        if (/^CoE$/i.test(subName)) {
+                            faculty = '';
+                            venue = refHit.venue || 'Respective COE Lab';
+                        } else {
+                            if (!faculty && refHit.faculty) {
+                                const wantsLabFac = /\bLAB\b/i.test(subName) || /\bLAB\b/i.test(raw) || !refHit.isMergedTheoryLab;
+                                faculty = wantsLabFac ? refHit.faculty : (refHit.theoryFaculty || refHit.faculty);
+                            }
+                            if (!venue && refHit.venue) venue = refHit.venue;
                         }
-                        if (!venue && refHit.venue) venue = refHit.venue;
                     }
                     if (cell.isAct) {
                         grid[cell.day][7] = { sub: subName, code: '', faculty, venue };
@@ -18970,7 +19114,10 @@ async function initSubstitutionModal() {
                         const item = periods[p - 1];
                         let val = '';
                         if (item && item.sub && item.sub.toUpperCase() !== 'FREE' && item.sub.toUpperCase() !== 'BREAK') {
-                            val = [item.sub, item.faculty, item.venue].filter(Boolean).join(', ');
+                            const fStr = /^respective/i.test(String(item.faculty || '').trim()) ? '' : String(item.faculty || '').trim();
+                            const vStr = String(item.venue || '').trim();
+                            if (!fStr && vStr) val = `${item.sub}, -, ${vStr}`;
+                            else val = [item.sub, fStr, vStr].filter(Boolean).join(', ');
                         }
                         cells += `<td><input type="text" id="uat_${day}_P${p}" class="form-control form-control-sm bg-dark text-white border-secondary text-center" value="${esc(val)}" placeholder="FREE" /></td>`;
                     }
@@ -19130,6 +19277,19 @@ async function initSubstitutionModal() {
                         if ((!Array.isArray(ttData.__courseCatalog) || ttData.__courseCatalog.length === 0) && Array.isArray(payload.courseCatalog)) {
                             ttData.__courseCatalog = payload.courseCatalog;
                         }
+                    }
+                    if (!window._dbTeachersSynced && (!Array.isArray(window._uatTeachersCache) || window._uatTeachersCache.length === 0)) {
+                        try {
+                            const token = localStorage.getItem('jwt_token') || '';
+                            const tRes = await fetch('/api/teachers', { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+                            if (tRes.ok) {
+                                const tList = await tRes.json();
+                                if (Array.isArray(tList) && tList.length > 0) {
+                                    window._uatTeachersCache = tList;
+                                    window._dbTeachersSynced = true;
+                                }
+                            }
+                        } catch (_) { }
                     }
                     const uatFacDedup = typeof window._analyzeAndDeduplicateExtractedFaculty === 'function'
                         ? window._analyzeAndDeduplicateExtractedFaculty(ttData, window._uatTeachersCache)
@@ -19307,6 +19467,9 @@ async function initSubstitutionModal() {
                     }
                     if (typeof renderTimetableGrid === 'function') renderTimetableGrid();
                     if (typeof renderCourseRefTable === 'function') renderCourseRefTable();
+                    if (typeof fetchPeriodNotificationsFromAPI === 'function') await fetchPeriodNotificationsFromAPI().catch(() => {});
+                    if (typeof window.renderFacultyAdminTtBanner === 'function') window.renderFacultyAdminTtBanner();
+                    if (typeof updateAnnouncementTicker === 'function') updateAnnouncementTicker();
 
                     if (alertEl) {
                         alertEl.className = 'alert alert-success small py-2 mt-2 mb-0';
@@ -20608,6 +20771,7 @@ async function initSubstitutionModal() {
                 };
 
                 const addVenue = (name, building, type) => {
+                    if (typeof _isValidAdminVenueName === 'function' && !_isValidAdminVenueName(name)) return;
                     const clean = typeof _canonicalizeVenueName === 'function' ? _canonicalizeVenueName(name) : String(name || '').trim();
                     if (!clean || clean === '-' || /^(tba|free|nil|none|not\s*assigned)$/i.test(clean) || clean.replace(/[^A-Za-z0-9]/g, '').length < 2) return;
                     const k = clean.replace(/\band\b/gi, '&').replace(/[^A-Za-z0-9]/g, '').toUpperCase();

@@ -1436,7 +1436,7 @@ public class FacultyTimetableSyncService {
         return norm;
     }
 
-    private List<Teacher> resolveTeachersForEntry(TimetableEntry entry, List<Teacher> allTeachers) {
+    public List<Teacher> resolveTeachersForEntry(TimetableEntry entry, List<Teacher> allTeachers) {
         String assignedFac = entry.getAssignedFaculty();
         if (assignedFac != null && !assignedFac.trim().isEmpty()) {
             String trimmed = assignedFac.trim();
@@ -1580,7 +1580,7 @@ public class FacultyTimetableSyncService {
         return out;
     }
 
-    private String resolveCanonicalUsername(Teacher t) {
+    public String resolveCanonicalUsername(Teacher t) {
         if (t == null) return null;
         if (t.getUser() != null && t.getUser().getUsername() != null && !t.getUser().getUsername().isBlank()) {
             return t.getUser().getUsername().trim().toLowerCase(Locale.ROOT);

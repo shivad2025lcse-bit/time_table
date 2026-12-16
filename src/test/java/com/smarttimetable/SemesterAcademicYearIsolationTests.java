@@ -3,9 +3,11 @@ package com.smarttimetable;
 import com.smarttimetable.admin.entity.*;
 import com.smarttimetable.admin.repository.*;
 import com.smarttimetable.admin.service.AiTimetableParserService;
+import com.smarttimetable.advisor.entity.PeriodNotification;
 import com.smarttimetable.advisor.entity.Section;
 import com.smarttimetable.advisor.entity.SectionSemesterTimetable;
 import com.smarttimetable.advisor.entity.TimetableEntry;
+import com.smarttimetable.advisor.repository.PeriodNotificationRepository;
 import com.smarttimetable.advisor.repository.SectionRepository;
 import com.smarttimetable.advisor.repository.SectionSemesterTimetableRepository;
 import com.smarttimetable.advisor.repository.TimetableRepository;
@@ -32,6 +34,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -64,6 +68,7 @@ class SemesterAcademicYearIsolationTests {
     @Autowired private TimetableRepository timetableRepository;
     @Autowired private FacultyTimetableRepository facultyTimetableRepository;
     @Autowired private AiTimetableParserService aiTimetableParserService;
+    @Autowired private PeriodNotificationRepository periodNotificationRepository;
 
     private User adminUser;
     private Teacher facSem3Only;
@@ -284,5 +289,169 @@ class SemesterAcademicYearIsolationTests {
         assertThat(cols).isNotNull();
         List<String> keys = cols.stream().map(c -> String.valueOf(c.get("key"))).toList();
         assertThat(keys).containsExactly("P1", "P2", "TEA", "P3", "P4", "LUNCH", "P5", "P6", "P7");
+    }
+
+    @Test
+    void timetableUpdateNotifiesSectionStudentsAndOnlyAffectedFacultyWithEndOfDayExpiry() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+        String stu4Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("iso_stu4_zz"), "ROLE_STUDENT");
+
+        Department cseDept = departmentRepository.findByCode("CSE").orElseThrow();
+        User fac5u = userRepository.save(new User("iso_fac5_zz", passwordEncoder.encode("pass123"), "pass123", Role.ROLE_FACULTY, "iso_f5@test.edu", true));
+        Teacher fac5 = new Teacher("ISO_EMP_5", "Third", "Faculty", "f5p@test.edu", "f5@test.edu", "9000000005", "", "CC", cseDept, fac5u);
+        fac5.setDisplayName("Prof. Third Faculty");
+        fac5 = teacherRepository.save(fac5);
+
+        String initialPayload = """
+            {
+              "section": "II ZZT C",
+              "semester": 4,
+              "academicYear": "2026-2027",
+              "grid": {
+                "Monday": { "P1": "PS, Ms. SemThree Faculty, SF 05" },
+                "Tuesday": { "P2": "OS, Dr. SemFour Faculty, SF 05" }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(initialPayload))
+                .andExpect(status().isOk());
+
+        periodNotificationRepository.deleteAll();
+
+        // Update ONLY Tuesday P2 (Dr. SemFour Faculty -> Prof. Third Faculty); Monday P1 stays unchanged for Ms. SemThree Faculty
+        String updatedPayload = """
+            {
+              "section": "II ZZT C",
+              "semester": 4,
+              "academicYear": "2026-2027",
+              "grid": {
+                "Monday": { "P1": "PS, Ms. SemThree Faculty, SF 05" },
+                "Tuesday": { "P2": "CC, Prof. Third Faculty, SF 05" }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updatedPayload))
+                .andExpect(status().isOk());
+
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        List<PeriodNotification> allToday = periodNotificationRepository.findByDate(today);
+
+        // 1. Class notification for II ZZT C today
+        assertThat(allToday).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("class_tt_update");
+            assertThat(n.getSectionName()).isEqualTo("II ZZT C");
+            assertThat(n.getReason()).contains("II ZZT C").contains("updated today");
+        });
+
+        // 2. Affected faculty (iso_fac4_zz removed from Tue P2, iso_fac5_zz assigned Tue P2) are notified
+        assertThat(allToday).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("admin_faculty_tt_change");
+            assertThat(n.getOriginalFaculty()).isEqualTo("iso_fac4_zz");
+            assertThat(n.getReason()).contains("II ZZT C").contains("Removed Tue P2");
+        });
+        assertThat(allToday).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("admin_faculty_tt_change");
+            assertThat(n.getOriginalFaculty()).isEqualTo("iso_fac5_zz");
+            assertThat(n.getReason()).contains("II ZZT C").contains("Assigned Tue P2");
+        });
+
+        // 3. Unaffected faculty (iso_fac3_zz whose Mon P1 did not change) is NOT notified
+        assertThat(allToday).noneSatisfy(n ->
+                assertThat(n.getOriginalFaculty()).isEqualTo("iso_fac3_zz"));
+
+        // 4. Past-dated notifications (yesterday -> after end of that day) are excluded from API
+        PeriodNotification expiredNotif = new PeriodNotification();
+        expiredNotif.setDate(today.minusDays(1));
+        expiredNotif.setDay("Monday");
+        expiredNotif.setPeriodIndex(0);
+        expiredNotif.setSectionName("II ZZT C");
+        expiredNotif.setSource("class_tt_update");
+        expiredNotif.setReason("EXPIRED_YESTERDAY_CLASS_TT");
+        periodNotificationRepository.save(expiredNotif);
+
+        mockMvc.perform(get("/api/operations/period-notifications")
+                        .header("Authorization", "Bearer " + stu4Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].reason", not(hasItem(containsString("EXPIRED_YESTERDAY_CLASS_TT")))))
+                .andExpect(jsonPath("$[*].source", hasItem("class_tt_update")));
+    }
+
+    @Test
+    void sanitizesOcrFacultyAndVenueNoiseAndSeparatesCoeVenueFromFaculty() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        String noisyPayload = """
+            {
+              "section": "II ZZT C",
+              "semester": 4,
+              "academicYear": "2026-2027",
+              "courseCatalog": [
+                { "shortName": "OS", "subjectCode": "U23CB401", "title": "Operating Systems", "faculty": "Ms.J.KeemhkaAP", "venue": "sos" },
+                { "shortName": "OS LAB", "subjectCode": "U23CB451", "title": "Operating Systems Laboratory", "faculty": "gg", "venue": "Full Stack Lab" },
+                { "shortName": "CoE", "subjectCode": "CoE", "title": "Centres of Excellence", "faculty": "peal", "venue": "Respective COE" }
+              ],
+              "grid": {
+                "Monday": {
+                  "P1": "OS, Ms.J.KeemhkaAP, sos",
+                  "P2": "FSD, Ms. SemThree Faculty, SF 05 EE eos",
+                  "P3": "CN, Ms. SemThree Faculty, SF 05 )",
+                  "P4": "OS LAB, gg, Full Stack Lab",
+                  "P5": "CoE, Respective COE Lab",
+                  "P6": "CoE, peal"
+                }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(noisyPayload))
+                .andExpect(status().isOk());
+
+        // No fake teachers ("peal", "gg", "Ms.J.KeemhkaAP") created
+        List<Teacher> teachers = teacherRepository.findAll();
+        assertThat(teachers).noneSatisfy(t -> {
+            String full = (t.getDisplayName() + " " + t.getName()).toLowerCase();
+            assertThat(full).containsAnyOf("peal", "keemhka");
+        });
+
+        List<TimetableEntry> saved = timetableRepository.findBySectionId(sec2CseC.getId()).stream()
+                .filter(e -> Integer.valueOf(4).equals(e.getSemester()))
+                .toList();
+        assertThat(saved).anySatisfy(e -> {
+            assertThat(e.getSubject().getSubjectName()).isEqualTo("OS");
+            assertThat(e.getAssignedFaculty()).isEqualTo("Ms.J.Keerthika");
+            assertThat(e.getAssignedVenue()).isEqualTo("SF 05");
+        });
+        assertThat(saved).anySatisfy(e -> {
+            assertThat(e.getSubject().getSubjectName()).isEqualTo("FSD");
+            assertThat(e.getAssignedVenue()).isEqualTo("SF 05");
+        });
+        assertThat(saved).anySatisfy(e -> {
+            assertThat(e.getSubject().getSubjectName()).isEqualTo("CN");
+            assertThat(e.getAssignedVenue()).isEqualTo("SF 05");
+        });
+        assertThat(saved).anySatisfy(e -> {
+            assertThat(e.getSubject().getSubjectName()).isEqualTo("OS LAB");
+            assertThat(e.getAssignedFaculty()).isEqualTo("-");
+            assertThat(e.getAssignedVenue()).isEqualTo("Full Stack Lab");
+        });
+        assertThat(saved).filteredOn(e -> "CoE".equalsIgnoreCase(e.getSubject().getSubjectName()))
+                .allSatisfy(e -> {
+                    assertThat(e.getAssignedFaculty()).isEqualTo("-");
+                    assertThat(e.getAssignedVenue()).isEqualTo("Respective COE Lab");
+                });
+
+        mockMvc.perform(get("/api/operations/tt-suggestions")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.venues[*].label", not(hasItem(anyOf(equalTo("sos"), equalTo("gg"), equalTo("peal"), equalTo("SF 05 EE eos"), equalTo("SF 05 )"))))))
+                .andExpect(jsonPath("$.venues[*].label", hasItem("Respective COE Lab")));
     }
 }

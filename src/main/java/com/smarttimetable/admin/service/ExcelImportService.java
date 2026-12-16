@@ -8,6 +8,7 @@ import com.smarttimetable.admin.entity.CustomSubject;
 import com.smarttimetable.admin.entity.CustomVenue;
 import com.smarttimetable.admin.entity.Department;
 import com.smarttimetable.admin.entity.Laboratory;
+import com.smarttimetable.advisor.entity.PeriodNotification;
 import com.smarttimetable.advisor.entity.Section;
 import com.smarttimetable.advisor.entity.SectionSemesterTimetable;
 import com.smarttimetable.admin.entity.Subject;
@@ -22,6 +23,7 @@ import com.smarttimetable.admin.repository.CustomSubjectRepository;
 import com.smarttimetable.admin.repository.CustomVenueRepository;
 import com.smarttimetable.admin.repository.DepartmentRepository;
 import com.smarttimetable.admin.repository.LaboratoryRepository;
+import com.smarttimetable.advisor.repository.PeriodNotificationRepository;
 import com.smarttimetable.advisor.repository.SectionRepository;
 import com.smarttimetable.advisor.repository.SectionSemesterTimetableRepository;
 import com.smarttimetable.admin.repository.SubjectRepository;
@@ -36,7 +38,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.TextStyle;
 import java.util.*;
 
 @Service
@@ -74,6 +79,8 @@ public class ExcelImportService {
     private SectionSemesterTimetableRepository sectionSemesterTimetableRepository;
     @Autowired(required = false)
     private AcademicYearRepository academicYearRepository;
+    @Autowired(required = false)
+    private PeriodNotificationRepository periodNotificationRepository;
 
     private String resolveTargetAcademicYear(String explicitAcademicYear, Section section) {
         String norm = AcademicYearUtils.normalizeAcademicYear(explicitAcademicYear);
@@ -837,7 +844,16 @@ public class ExcelImportService {
         if (!conflicts.isEmpty()) {
             throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
         }
-        return persistGridEntries(section, semester, academicYear, gridData);
+        String normAy = resolveTargetAcademicYear(academicYear, section);
+        List<Teacher> allTeachers = teacherRepository.findAll();
+        Map<String, SlotDiffSnapshot> beforeMap = snapshotSectionSlots(findSectionEntriesForSemesterAndAy(section, semester, normAy), allTeachers);
+        int savedCount = persistGridEntries(section, semester, normAy, gridData);
+        if (savedCount > 0) {
+            List<Teacher> updatedTeachers = teacherRepository.findAll();
+            Map<String, SlotDiffSnapshot> afterMap = snapshotSectionSlots(findSectionEntriesForSemesterAndAy(section, semester, normAy), updatedTeachers);
+            emitClassTimetableUpdateNotifications(section, semester, beforeMap, afterMap);
+        }
+        return savedCount;
     }
 
     private int replaceSectionTimetableFromGrid(Section section, int semester, String academicYear, Map<String, Map<String, String>> gridData) {
@@ -848,7 +864,24 @@ public class ExcelImportService {
         }
 
         String normAy = resolveTargetAcademicYear(academicYear, section);
-        List<TimetableEntry> existing = timetableRepository.findBySectionId(section.getId()).stream()
+        List<TimetableEntry> existing = findSectionEntriesForSemesterAndAy(section, semester, normAy);
+        List<Teacher> allTeachersBefore = teacherRepository.findAll();
+        Map<String, SlotDiffSnapshot> beforeMap = snapshotSectionSlots(existing, allTeachersBefore);
+
+        if (!existing.isEmpty()) {
+            timetableRepository.deleteAll(existing);
+        }
+        int savedCount = persistGridEntries(section, semester, normAy, gridData);
+
+        List<Teacher> allTeachersAfter = teacherRepository.findAll();
+        Map<String, SlotDiffSnapshot> afterMap = snapshotSectionSlots(findSectionEntriesForSemesterAndAy(section, semester, normAy), allTeachersAfter);
+        emitClassTimetableUpdateNotifications(section, semester, beforeMap, afterMap);
+        return savedCount;
+    }
+
+    private List<TimetableEntry> findSectionEntriesForSemesterAndAy(Section section, int semester, String normAy) {
+        if (section == null || section.getId() == null) return Collections.emptyList();
+        return timetableRepository.findBySectionId(section.getId()).stream()
                 .filter(e -> {
                     boolean semMatches = Objects.equals(e.getSemester(), semester)
                             || (e.getSemester() == null && Objects.equals(section.getSemester(), semester));
@@ -857,10 +890,190 @@ public class ExcelImportService {
                     return eAy.isEmpty() || AcademicYearUtils.academicYearMatches(eAy, normAy);
                 })
                 .collect(java.util.stream.Collectors.toList());
-        if (!existing.isEmpty()) {
-            timetableRepository.deleteAll(existing);
+    }
+
+    private record SlotDiffSnapshot(
+            String day,
+            int slotNumber,
+            String subject,
+            String venue,
+            Map<Long, Teacher> teachersById
+    ) {
+        String label() {
+            String d = day != null && day.length() >= 3 ? day.substring(0, 3) : String.valueOf(day);
+            String p = slotNumber == 8 ? "Activity" : ("P" + slotNumber);
+            return d + " " + p;
         }
-        return persistGridEntries(section, semester, normAy, gridData);
+
+        String detailsSummary() {
+            String sub = subject != null ? subject.trim() : "";
+            String ven = venue != null ? venue.trim() : "";
+            if (!sub.isEmpty() && !ven.isEmpty()) return sub + " @ " + ven;
+            return !sub.isEmpty() ? sub : ven;
+        }
+    }
+
+    private Map<String, SlotDiffSnapshot> snapshotSectionSlots(List<TimetableEntry> entries, List<Teacher> allTeachers) {
+        Map<String, SlotDiffSnapshot> map = new LinkedHashMap<>();
+        if (entries == null) return map;
+        for (TimetableEntry e : entries) {
+            String day = normalizeDayName(e.getDay());
+            Integer slotNum = e.getTimeSlot() != null ? e.getTimeSlot().getSlotNumber() : null;
+            if (day == null || slotNum == null || slotNum < 1) continue;
+
+            String sub = e.getSubject() != null
+                    ? firstNonBlank(e.getSubject().getSubjectName(), e.getSubject().getSubjectCode(), "")
+                    : "";
+            if (sub.isEmpty() || "FREE".equalsIgnoreCase(sub) || "-".equals(sub)) continue;
+
+            String ven = firstNonBlank(
+                    e.getAssignedVenue(),
+                    e.getClassroom() != null ? e.getClassroom().getRoomNumber() : null,
+                    e.getLaboratory() != null ? e.getLaboratory().getLabName() : null,
+                    ""
+            );
+            if ("-".equals(ven) || "FREE".equalsIgnoreCase(ven) || "TBA".equalsIgnoreCase(ven)) ven = "";
+
+            Map<Long, Teacher> tMap = new LinkedHashMap<>();
+            List<Teacher> resolved = facultyTimetableSyncService.resolveTeachersForEntry(e, allTeachers);
+            for (Teacher t : resolved) {
+                if (t != null && t.getId() != null) {
+                    tMap.putIfAbsent(t.getId(), t);
+                }
+            }
+            map.put(day + "|" + slotNum, new SlotDiffSnapshot(day, slotNum, sub, ven, tMap));
+        }
+        return map;
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) return "";
+        for (String v : values) {
+            if (v != null && !v.trim().isEmpty()) return v.trim();
+        }
+        return "";
+    }
+
+    private static boolean normTextEq(String a, String b) {
+        String na = a == null ? "" : a.trim().replaceAll("\\s+", " ");
+        String nb = b == null ? "" : b.trim().replaceAll("\\s+", " ");
+        return na.equalsIgnoreCase(nb);
+    }
+
+    private void emitClassTimetableUpdateNotifications(
+            Section section,
+            int semester,
+            Map<String, SlotDiffSnapshot> beforeMap,
+            Map<String, SlotDiffSnapshot> afterMap) {
+        if (periodNotificationRepository == null || section == null || section.getSectionName() == null) {
+            return;
+        }
+        if ((beforeMap == null || beforeMap.isEmpty()) && (afterMap == null || afterMap.isEmpty())) {
+            return;
+        }
+        String secName = section.getSectionName().trim();
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        String todayDayName = today.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH);
+        List<PeriodNotification> todayExisting = periodNotificationRepository.findByDate(today);
+
+        // 1. Class-specific student notification (expires automatically after today)
+        String classMsg = "Your timetable for " + secName + " (Sem " + semester + ") is updated today (" + today + ").";
+        PeriodNotification classNotif = todayExisting.stream()
+                .filter(n -> "class_tt_update".equalsIgnoreCase(n.getSource())
+                        && n.getSectionName() != null
+                        && n.getSectionName().trim().equalsIgnoreCase(secName))
+                .findFirst()
+                .orElseGet(PeriodNotification::new);
+        classNotif.setDate(today);
+        classNotif.setDay(todayDayName);
+        classNotif.setPeriodIndex(0);
+        classNotif.setSectionName(secName);
+        classNotif.setOriginalFaculty("");
+        classNotif.setStaff("");
+        classNotif.setSource("class_tt_update");
+        classNotif.setReason(classMsg);
+        periodNotificationRepository.save(classNotif);
+
+        // 2. Notify ONLY faculty whose periods in this class were added, removed, or modified
+        List<String> orderedDays = List.of("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday");
+        Map<Long, Teacher> teachersById = new LinkedHashMap<>();
+        Map<Long, List<String>> changesByTeacherId = new LinkedHashMap<>();
+
+        for (String day : orderedDays) {
+            for (int slot = 1; slot <= 8; slot++) {
+                String key = day + "|" + slot;
+                SlotDiffSnapshot oldSlot = beforeMap != null ? beforeMap.get(key) : null;
+                SlotDiffSnapshot newSlot = afterMap != null ? afterMap.get(key) : null;
+                if (oldSlot == null && newSlot == null) continue;
+
+                Set<Long> slotTeacherIds = new LinkedHashSet<>();
+                if (oldSlot != null) {
+                    teachersById.putAll(oldSlot.teachersById());
+                    slotTeacherIds.addAll(oldSlot.teachersById().keySet());
+                }
+                if (newSlot != null) {
+                    teachersById.putAll(newSlot.teachersById());
+                    slotTeacherIds.addAll(newSlot.teachersById().keySet());
+                }
+
+                for (Long tid : slotTeacherIds) {
+                    boolean inBefore = oldSlot != null && oldSlot.teachersById().containsKey(tid);
+                    boolean inAfter = newSlot != null && newSlot.teachersById().containsKey(tid);
+                    if (!inBefore && inAfter) {
+                        changesByTeacherId.computeIfAbsent(tid, k -> new ArrayList<>())
+                                .add("Assigned " + newSlot.label() + " (" + newSlot.detailsSummary() + ")");
+                    } else if (inBefore && !inAfter) {
+                        changesByTeacherId.computeIfAbsent(tid, k -> new ArrayList<>())
+                                .add("Removed " + oldSlot.label() + " (" + oldSlot.subject() + ")");
+                    } else if (inBefore && inAfter) {
+                        if (!normTextEq(oldSlot.subject(), newSlot.subject())
+                                || !normTextEq(oldSlot.venue(), newSlot.venue())) {
+                            changesByTeacherId.computeIfAbsent(tid, k -> new ArrayList<>())
+                                    .add("Updated " + newSlot.label() + " (" + newSlot.detailsSummary() + ")");
+                        }
+                    }
+                }
+            }
+        }
+
+        for (Map.Entry<Long, List<String>> entry : changesByTeacherId.entrySet()) {
+            List<String> changes = entry.getValue();
+            if (changes == null || changes.isEmpty()) continue;
+            Teacher t = teachersById.get(entry.getKey());
+            if (t == null) continue;
+
+            String uname = facultyTimetableSyncService.resolveCanonicalUsername(t);
+            if (uname == null || uname.isBlank()) {
+                uname = (t.getEmployeeId() != null && !t.getEmployeeId().isBlank()) ? t.getEmployeeId().trim() : t.getName().trim();
+            }
+            String dispName = (t.getDisplayName() != null && !t.getDisplayName().isBlank()) ? t.getDisplayName().trim() : t.getName().trim();
+            List<String> preview = changes.size() > 4 ? changes.subList(0, 4) : changes;
+            String summary = String.join(", ", preview) + (changes.size() > 4 ? (", +" + (changes.size() - 4) + " more") : "");
+            String facMsg = "Your timetable is updated today (" + today + ") — periods changed for " + secName + " (Sem " + semester + "): " + summary;
+            if (facMsg.length() > 980) {
+                facMsg = facMsg.substring(0, 977) + "...";
+            }
+
+            final String targetUname = uname;
+            final String targetDisp = dispName;
+            PeriodNotification facNotif = todayExisting.stream()
+                    .filter(n -> "admin_faculty_tt_change".equalsIgnoreCase(n.getSource())
+                            && n.getSectionName() != null
+                            && n.getSectionName().trim().equalsIgnoreCase(secName)
+                            && ((n.getOriginalFaculty() != null && n.getOriginalFaculty().trim().equalsIgnoreCase(targetUname))
+                                || (n.getStaff() != null && n.getStaff().trim().equalsIgnoreCase(targetDisp))))
+                    .findFirst()
+                    .orElseGet(PeriodNotification::new);
+            facNotif.setDate(today);
+            facNotif.setDay(todayDayName);
+            facNotif.setPeriodIndex(0);
+            facNotif.setSectionName(secName);
+            facNotif.setOriginalFaculty(targetUname);
+            facNotif.setStaff(targetDisp);
+            facNotif.setSource("admin_faculty_tt_change");
+            facNotif.setReason(facMsg);
+            periodNotificationRepository.save(facNotif);
+        }
     }
 
     private int persistGridEntries(Section section, int semester, String academicYear, Map<String, Map<String, String>> gridData) {
@@ -899,7 +1112,12 @@ public class ExcelImportService {
                     String facText = "";
                     String venueText = "";
                     if (parts.length == 2) {
-                        facText = parts[1].trim();
+                        String p1 = parts[1].trim();
+                        if (isValidVenueName(p1) && !isValidOcrFacultyToken(p1)) {
+                            venueText = canonicalizeVenueName(p1);
+                        } else {
+                            facText = p1;
+                        }
                     } else if (parts.length == 3) {
                         facText = parts[1].trim();
                         venueText = parts[2].trim();
@@ -908,6 +1126,15 @@ public class ExcelImportService {
                         venueText = parts[parts.length - 1].trim();
                     }
                     if (subText.isEmpty() || subText.equalsIgnoreCase("FREE")) continue;
+                    facText = sanitizeOcrFacultyText(facText);
+                    if (isValidVenueName(venueText)) {
+                        venueText = canonicalizeVenueName(venueText);
+                    } else {
+                        venueText = "";
+                    }
+                    if (subText.equalsIgnoreCase("CoE") && venueText.isEmpty()) {
+                        venueText = "Respective COE Lab";
+                    }
 
                     TimeSlot timeSlot = ensureTimeSlotForNumber(slots, periodIdx);
 
@@ -1049,31 +1276,97 @@ public class ExcelImportService {
                 .findFirst().orElse(null);
     }
 
-    private static String canonicalizeVenueName(String raw) {
+    public static String canonicalizeVenueName(String raw) {
         if (raw == null) return "";
-        String clean = raw.replaceAll("[_\\[\\]|]+", " ").replaceAll("\\s+", " ").trim();
+        String clean = raw.replaceAll("[_\\[\\]()\\]{}|]+", " ").replaceAll("\\s+", " ").trim();
+        clean = clean.replaceAll("[.,;:\\s]+$", "").trim();
         if (clean.isEmpty()) return "";
+
+        String low = clean.toLowerCase(Locale.ROOT);
+        if ("sos".equals(low) || "s0s".equals(low) || "505".equals(low) || "sfos".equals(low)
+                || "sros".equals(low) || "fos".equals(low)) {
+            return "SF 05";
+        }
         String key = clean.replaceAll("(?i)\\band\\b", "&").replaceAll("[^A-Za-z0-9&]", "").toUpperCase(Locale.ROOT);
         if ("CLOUD&DEVOPSLAB".equals(key)) return "Cloud & DevOps Lab";
-        if ("FULLSTACKLAB".equals(key)) return "Full Stack Lab";
+        if ("FULLSTACKLAB".equals(key) || key.matches("FULL(?:SUCKS|ST[AO]C[HK]|SL[AO]C[HK])LAB")) return "Full Stack Lab";
         if ("INTELAILAB".equals(key)) return "Intel AI Lab";
         if ("COELAB".equals(key)) return "COE Lab";
+        if ("RESPECTIVECOE".equals(key) || "RESPECTIVECOELAB".equals(key)) return "Respective COE Lab";
         if ("LIBRARY".equals(key)) return "Library";
         if ("1CLOUDHUB".equals(key)) return "1CloudHub";
-        if (clean.matches("(?i)^(?:sf|ff|tf|gf)\\s*0?\\d+[a-z]?$")) {
-            return clean.toUpperCase(Locale.ROOT).replaceAll("^([A-Z]{2})\\s*(\\d)", "$1 $2");
+
+        // Normalize floor-block rooms followed by stray OCR suffixes (e.g. "SF 05 ot", "SF 05 EE eos", "SF 05 )")
+        java.util.regex.Matcher roomMatcher = java.util.regex.Pattern
+                .compile("(?i)^((?:SF|FF|TF|GF)\\s*-?\\s*0?\\d+[A-Za-z]?)(?:\\s+(.*))?$")
+                .matcher(clean);
+        if (roomMatcher.matches()) {
+            String base = roomMatcher.group(1).toUpperCase(Locale.ROOT)
+                    .replaceAll("^([A-Z]{2})\\s*-?\\s*(\\d)", "$1 $2");
+            String tail = roomMatcher.group(2) != null ? roomMatcher.group(2).trim() : "";
+            if (tail.isEmpty() || !tail.matches("(?i).*\\b(?:lab|block|hall|room|wing|floor)\\b.*")) {
+                return base;
+            }
+            return base + " " + tail;
         }
         return clean;
     }
 
-    private static boolean isValidVenueName(String raw) {
+    public static boolean isValidVenueName(String raw) {
         String clean = canonicalizeVenueName(raw);
         if (clean.isEmpty()) return false;
         String alnum = clean.replaceAll("[^A-Za-z0-9]", "");
         if (alnum.length() < 2) return false;
         String low = clean.toLowerCase(Locale.ROOT);
-        return !"tba".equals(low) && !"free".equals(low) && !"nil".equals(low)
-                && !"none".equals(low) && !"not assigned".equals(low);
+        if ("tba".equals(low) || "free".equals(low) || "nil".equals(low)
+                || "none".equals(low) || "not assigned".equals(low) || "undefined".equals(low)
+                || "peal".equals(low) || "gg".equals(low) || "ot".equals(low) || "eos".equals(low)) {
+            return false;
+        }
+        if (clean.matches("(?i).*\\b(?:AP|ASP)\\s*/.*")) return false;
+        boolean hasDigit = clean.matches(".*\\d.*");
+        boolean hasVenueNoun = clean.matches("(?i).*\\b(?:lab|laboratory|library|hall|hub|block|center|centre|room|classroom|auditorium|seminar|workshop|studio)\\b.*");
+        return hasDigit || hasVenueNoun;
+    }
+
+    public static boolean isValidOcrFacultyToken(String raw) {
+        if (raw == null) return false;
+        String clean = raw.trim();
+        if (clean.isEmpty() || "-".equals(clean)) return false;
+        String letters = clean.replaceAll("[^A-Za-z]", "");
+        if (letters.length() < 3) return false;
+        String low = clean.toLowerCase(Locale.ROOT);
+        if (low.matches("^(?:tba|free|nil|none|unassigned|undefined|peal|gg|sos|ot|eos|cse|it|ece|eee|mech|civil|aids|aiml|csbs|csd|maths|chemistry|physics|trainer|trianer|irianer|professor)$")
+                || low.contains("activity hour") || low.contains("team") || low.contains("expert")
+                || low.contains("advisor") || low.contains("incharge") || low.contains("respective")
+                || low.contains("library") || low.matches(".*\\b(?:lab|hall|hub|block)\\b.*")) {
+            return false;
+        }
+        if (clean.matches("(?i)^(?:sf|ff|tf|gf|lh|cr|it)\\s*-?\\s*\\d+.*")) return false;
+        return clean.contains(".") || clean.matches(".*[A-Z][a-z]{2,}.*");
+    }
+
+    public static String sanitizeOcrFacultyText(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (String seg : raw.split("[/&+\\n]+")) {
+            String tok = seg.trim()
+                    .replaceAll("([A-Za-z]{4,})(?:AP|ASP)(?:/[A-Za-z&]+)?$", "$1")
+                    .replaceAll("(?i)[.,;\\s]+\\b(?:AP|ASP|Prof|Asst|Assoc|Assistant\\s*Professor|Associate\\s*Professor|Professor|Soft\\s*skill(?:\\s*Trainer)?)\\b.*$", "")
+                    .replaceAll("(?i)\\bKeemh?ka\\b", "Keerthika")
+                    .replaceAll("(?i)\\bKeerthlka\\b", "Keerthika")
+                    .replaceAll("(?i)\\bXeerthika\\b", "Keerthika")
+                    .replaceAll("(?i)\\bXayalvizhi\\b", "Kayalvizhi")
+                    .trim();
+            if (!isValidOcrFacultyToken(tok)) continue;
+            String key = tok.replaceAll("(?i)^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s*", "")
+                    .replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
+            if (!key.isEmpty() && seen.add(key)) {
+                out.add(tok);
+            }
+        }
+        return String.join(" / ", out);
     }
 
     private static boolean isValidSubjectShortName(String raw) {
@@ -1188,8 +1481,9 @@ public class ExcelImportService {
                 String key = shortName.toUpperCase(Locale.ROOT);
                 String rawTitleVal = String.valueOf(item.getOrDefault("title", item.getOrDefault("courseTitle", ""))).trim();
                 String itemCode = String.valueOf(item.getOrDefault("subjectCode", "")).trim();
-                String itemFac = String.valueOf(item.getOrDefault("faculty", "")).trim();
-                String itemVen = String.valueOf(item.getOrDefault("venue", "")).trim();
+                String itemFac = sanitizeOcrFacultyText(String.valueOf(item.getOrDefault("faculty", "")).trim());
+                String rawItemVen = String.valueOf(item.getOrDefault("venue", "")).trim();
+                String itemVen = isValidVenueName(rawItemVen) ? canonicalizeVenueName(rawItemVen) : "";
                 Map<String, String> existingRow = uniqueCourses.get(key);
                 if (existingRow == null) {
                     Map<String, String> row = new LinkedHashMap<>();
@@ -1222,7 +1516,12 @@ public class ExcelImportService {
                     String fac = "";
                     String ven = "";
                     if (parts.length == 2) {
-                        fac = parts[1].trim();
+                        String p1 = parts[1].trim();
+                        if (isValidVenueName(p1) && !isValidOcrFacultyToken(p1)) {
+                            ven = canonicalizeVenueName(p1);
+                        } else {
+                            fac = p1;
+                        }
                     } else if (parts.length == 3) {
                         fac = parts[1].trim();
                         ven = parts[2].trim();
@@ -1230,6 +1529,8 @@ public class ExcelImportService {
                         fac = String.join(" / ", Arrays.copyOfRange(parts, 1, parts.length - 1)).trim();
                         ven = parts[parts.length - 1].trim();
                     }
+                    fac = sanitizeOcrFacultyText(fac);
+                    ven = isValidVenueName(ven) ? canonicalizeVenueName(ven) : "";
                     String k = shortName.toUpperCase(Locale.ROOT);
                     Map<String, String> prev = uniqueCourses.computeIfAbsent(k, unused -> {
                         Map<String, String> m = new LinkedHashMap<>();
@@ -1258,7 +1559,7 @@ public class ExcelImportService {
             String shortName = c.get("shortName");
             String subjectCode = c.get("subjectCode");
             String title = c.get("title");
-            String facultyStr = c.get("faculty");
+            String facultyStr = sanitizeOcrFacultyText(c.get("faculty"));
             String venueStr = c.get("venue");
             boolean isLab = shortName.toUpperCase(Locale.ROOT).contains("LAB")
                     || title.toUpperCase(Locale.ROOT).contains("LAB")
@@ -1284,8 +1585,14 @@ public class ExcelImportService {
                 match.setShortName(shortName);
                 match.setSubjectCode(!subjectCode.isEmpty() ? subjectCode : shortName);
                 match.setTitle(!title.isEmpty() ? title : (match.getTitle() != null && !match.getTitle().isBlank() ? match.getTitle() : shortName));
-                if (!facultyStr.isEmpty()) match.setFaculty(facultyStr);
-                if (!venueStr.isEmpty()) match.setVenue(venueStr);
+                if (!facultyStr.isEmpty()) {
+                    match.setFaculty(facultyStr);
+                } else if (match.getFaculty() != null && !isValidOcrFacultyToken(match.getFaculty())) {
+                    match.setFaculty("-");
+                }
+                if (isValidVenueName(venueStr)) {
+                    match.setVenue(canonicalizeVenueName(venueStr));
+                }
                 match.setCategory(isLab ? "cat-lab" : "cat-theory");
                 match.setDepartmentCode(deptCode);
                 match.setSemester(semester);
@@ -1349,17 +1656,8 @@ public class ExcelImportService {
             if (!facultyStr.isEmpty()) {
                 String sanitizedFacLine = facultyStr.replaceAll("(?i),?\\s*\\b(?:AP|ASP|Prof|Asst|Assoc|Assistant\\s*Professor|Associate\\s*Professor|Professor|Soft\\s*skill(?:\\s*Trainer)?)\\b(?:\\s*/\\s*[A-Za-z]+)?", "");
                 for (String rawFac : sanitizedFacLine.split("[/&+,\\n]+")) {
-                    String fac = rawFac.replaceAll("(?i),?\\s*\\b(?:AP|ASP|Prof|Asst|Assoc|Soft\\s*skill)\\b.*$", "").trim();
-                    String lettersOnly = fac.replaceAll("[^A-Za-z]", "");
-                    if (fac.length() < 3 || "-".equals(fac) || "TBA".equalsIgnoreCase(fac)
-                            || fac.matches("^[A-Z]{2,4}$")
-                            || fac.matches("(?i)^(?:CSE|IT|ECE|EEE|MECH|CIVIL|AIDS|AIML|CSBS|CSD|S&H)$")
-                            || fac.startsWith("[") || lettersOnly.length() < 3
-                            || fac.toLowerCase(Locale.ROOT).contains("activity hour")
-                            || fac.toLowerCase(Locale.ROOT).contains("team")
-                            || fac.toLowerCase(Locale.ROOT).contains("expert")
-                            || fac.toLowerCase(Locale.ROOT).contains("advisor")
-                            || fac.toLowerCase(Locale.ROOT).contains("respective")) {
+                    String fac = sanitizeOcrFacultyText(rawFac);
+                    if (!isValidOcrFacultyToken(fac)) {
                         continue;
                     }
                     Teacher matched = facultyTimetableSyncService.matchBestTeacher(fac, allTeachers);

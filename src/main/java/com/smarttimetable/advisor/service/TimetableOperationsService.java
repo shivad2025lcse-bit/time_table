@@ -1,6 +1,7 @@
 package com.smarttimetable.advisor.service;
 
 
+import com.smarttimetable.admin.service.ExcelImportService;
 import com.smarttimetable.faculty.service.FacultyTimetableSyncService;
 import com.smarttimetable.admin.entity.Classroom;
 import com.smarttimetable.faculty.entity.CoverageRequest;
@@ -30,6 +31,8 @@ import com.smarttimetable.faculty.repository.SubstitutionRepository;
 import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.advisor.repository.TimetableOverrideRepository;
 import com.smarttimetable.advisor.repository.TimetableRepository;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -440,9 +443,14 @@ public class TimetableOperationsService {
         venueRepo.deleteById(id);
     }
 
-    // Period Notifications
+    // Period Notifications (automatically expire past-dated entries after end of day)
     public List<PeriodNotification> getAllPeriodNotifications() {
-        return notificationRepo.findAll();
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        return notificationRepo.findAll().stream()
+                .filter(n -> n.getDate() != null && !n.getDate().isBefore(today))
+                .sorted(Comparator.comparing(PeriodNotification::getDate)
+                        .thenComparing(PeriodNotification::getId, Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
     }
 
     public PeriodNotification savePeriodNotification(PeriodNotification notif) {
@@ -487,10 +495,10 @@ public class TimetableOperationsService {
             String type) {
         if (rawName == null)
             return;
-        String clean = rawName.trim();
-        if (clean.isEmpty() || clean.equals("-") || clean.equalsIgnoreCase("TBA") || clean.equalsIgnoreCase("FREE"))
+        String clean = ExcelImportService.canonicalizeVenueName(rawName);
+        if (!ExcelImportService.isValidVenueName(clean))
             return;
-        String key = clean.toUpperCase();
+        String key = clean.replaceAll("(?i)\\band\\b", "&").replaceAll("[^A-Za-z0-9&]", "").toUpperCase(Locale.ROOT);
         Map<String, Object> item = venues.computeIfAbsent(key, k -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("label", clean);
@@ -518,18 +526,8 @@ public class TimetableOperationsService {
 
     private String cleanSuggestionFacultyName(String raw) {
         if (raw == null) return "";
-        String s = raw.trim().replaceAll(",\\s*(?:AP|ASP|Prof|Asst|Assoc|Professor|Assistant|Associate|Soft\\s*skill).*$", "").trim();
-        s = s.replaceAll("\\s+(?:AP|ASP)/[A-Za-z&]+$", "").trim();
-        if (s.isEmpty() || "-".equals(s) || s.replaceAll("[^A-Za-z]", "").length() < 3) return "";
-        String lower = s.toLowerCase(Locale.ROOT);
-        if (lower.matches("^(?:tba|free|nil|none|team|domain\\s*experts|placement\\s*team|activity\\s*hour|class\\s*tutor|respective.*|cse|it|ece|eee|mech|aids|aiml|csbs|civil|maths|chemistry|physics|english|tamil)$")
-                || lower.contains("incharge")) {
-            return "";
-        }
-        if (!s.contains(".") && !s.matches(".*[A-Z][a-z]{3,}.*")) {
-            return "";
-        }
-        return s;
+        String s = ExcelImportService.sanitizeOcrFacultyText(raw);
+        return ExcelImportService.isValidOcrFacultyToken(s) ? s : "";
     }
 
     private String canonicalSuggestionStaffKey(String raw) {
@@ -564,8 +562,10 @@ public class TimetableOperationsService {
             if (!isValidSuggestionSubject(label)) {
                 continue;
             }
-            String facClean = cs.getFaculty() != null ? cs.getFaculty().trim() : "";
-            if ("undefined".equalsIgnoreCase(facClean)) facClean = "";
+            String facClean = ExcelImportService.sanitizeOcrFacultyText(cs.getFaculty());
+            String venueClean = ExcelImportService.isValidVenueName(cs.getVenue())
+                    ? ExcelImportService.canonicalizeVenueName(cs.getVenue())
+                    : "";
             String deptCode = cs.getDepartmentCode() != null ? cs.getDepartmentCode().trim().toUpperCase(Locale.ROOT) : "";
             Integer sem = cs.getSemester();
             String sk = label.toUpperCase() + "|" + deptCode + "|" + (sem != null ? sem : "");
@@ -574,10 +574,10 @@ public class TimetableOperationsService {
             m.put("code", cs.getSubjectCode() != null ? cs.getSubjectCode().trim() : label);
             m.put("title", cs.getTitle() != null ? cs.getTitle().trim() : "");
             m.put("faculty", facClean);
-            m.put("venue", cs.getVenue() != null ? cs.getVenue().trim() : "");
+            m.put("venue", venueClean);
             m.put("dept", deptCode);
             if (sem != null) m.put("semester", sem);
-            addVenueIfPresent(venueMap, cs.getVenue(), "", "Custom");
+            addVenueIfPresent(venueMap, venueClean, "", "Custom");
         }
 
         for (Subject s : coreSubjectRepo.findAll()) {

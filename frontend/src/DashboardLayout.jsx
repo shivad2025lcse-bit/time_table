@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import "./index.css";
 
-const EXPECTED_LEGACY_VER = "88";
+const EXPECTED_LEGACY_VER = "90";
 
 export default function DashboardLayout() {
     const location = useLocation();
