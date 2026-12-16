@@ -1312,14 +1312,73 @@ function resolveLoggedInFacultyRecord() {
     return uFullName ? { name: uFullName, displayName: uFullName, userUsername: uname, dept: '' } : null;
 }
 
+function _detectFacTitleGender(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (/^mr\.?\s*/.test(s)) return 1;
+    if (/^(?:ms|mrs|miss|smt)\.?\s*/.test(s)) return -1;
+    return 0;
+}
+
+function _normFacCompareTokens(str) {
+    let cleaned = String(str || '').trim();
+    const commaIdx = cleaned.indexOf(',');
+    if (commaIdx > 0) cleaned = cleaned.substring(0, commaIdx).trim();
+    cleaned = cleaned.replace(/^(?:(?:dr|mr|mrs|ms|miss|prof|smt|sri)\.?\s*)+/i, '').trim()
+        .toLowerCase()
+        .replace(/\bkarthi?ck\s+raja\b/g, 'karthickraja')
+        .replace(/\bhari\s+karthi?ck\b/g, 'harikarthick')
+        .replace(/\bsampath\s+kumar\b/g, 'sampathkumar')
+        .replace(/\bmohana\s+priya\b/g, 'mohanapriya')
+        .replace(/\bsummia\s+parveen\b/g, 'summiaparveen')
+        .replace(/\bjenifer\s+sofia\b/g, 'jenifersofiya')
+        .replace(/\bnithya\s+karthi?ck\b/g, 'nithyakarthick')
+        .replace(/rn/g, 'm');
+    return cleaned.split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+function _areFacultyNamesEquivalent(nameA, nameB) {
+    if (!nameA || !nameB) return false;
+    const gA = _detectFacTitleGender(nameA);
+    const gB = _detectFacTitleGender(nameB);
+    if (gA !== 0 && gB !== 0 && gA !== gB) return false;
+
+    const tokA = _normFacCompareTokens(nameA);
+    const tokB = _normFacCompareTokens(nameB);
+    if (tokA.length === 0 || tokB.length === 0) return false;
+    if ([...tokA].sort().join('|') === [...tokB].sort().join('|')) return true;
+
+    const longA = tokA.filter(t => t.length >= 2);
+    const initA = tokA.filter(t => t.length === 1);
+    const longB = tokB.filter(t => t.length >= 2);
+    const initB = tokB.filter(t => t.length === 1);
+    if (initA.length > 0 && initB.length > 0 && !initA.some(i => initB.includes(i))) return false;
+
+    const fold = arr => arr.join('').replace(/ck/g, 'k').replace(/ee/g, 'i').replace(/oo/g, 'u').replace(/iy/g, 'i').replace(/y/g, 'i');
+    const foldA = fold(longA);
+    const foldB = fold(longB);
+    if (foldA.length >= 4 && foldA === foldB) return true;
+
+    const extraB = longB.filter(w => w.length >= 3 && !longA.includes(w));
+    const extraA = longA.filter(w => w.length >= 3 && !longB.includes(w));
+    if (extraB.some(ew => !initA.includes(ew[0]))) return false;
+    if (extraA.some(ew => !initB.includes(ew[0]))) return false;
+    if (extraB.length > 0 && initA.some(qi => !initB.includes(qi) && !extraB.some(ew => ew.startsWith(qi)))) return false;
+    if (extraA.length > 0 && initB.some(ci => !initA.includes(ci) && !extraA.some(ew => ew.startsWith(ci)))) return false;
+
+    const mainA = tokA.filter(t => t.length >= 3);
+    const mainB = tokB.filter(t => t.length >= 3);
+    if (mainA.length === 0 || mainB.length === 0) return false;
+    return mainA.every(t => longB.includes(t)) || mainB.every(t => longA.includes(t));
+}
+
 function isMatchingFaculty(candidateName, staffRec) {
     if (!candidateName || !staffRec) return false;
-    const cNorm = normalizeStaffCompare(candidateName);
-    const s1 = normalizeStaffCompare(staffRec.name);
-    const s2 = normalizeStaffCompare(staffRec.displayName);
-    if (!cNorm) return false;
-    return (s1 && (cNorm === s1 || cNorm.includes(s1) || s1.includes(cNorm))) ||
-        (s2 && (cNorm === s2 || cNorm.includes(s2) || s2.includes(cNorm)));
+    const raw = String(candidateName || '').trim().toLowerCase();
+    if (!raw) return false;
+    if (staffRec.userUsername && staffRec.userUsername.trim().toLowerCase() === raw) return true;
+    if (staffRec.employeeId && staffRec.employeeId.trim().toLowerCase() === raw) return true;
+    return _areFacultyNamesEquivalent(candidateName, staffRec.displayName || '')
+        || _areFacultyNamesEquivalent(candidateName, staffRec.name || '');
 }
 
 async function notifyClassStudentsViaEmail(eventType, details) {
@@ -6213,7 +6272,7 @@ async function initSubstitutionModal() {
             return conflict;
         };
 
-        function _syncSectionTimetableAndRefreshFaculty(sectionName, explicitGrid) {
+        function _syncSectionTimetableAndRefreshFaculty(sectionName, explicitGrid, allowConflictOverride = false) {
             if (!sectionName || !localStorage.getItem('jwt_token')) return;
             const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
             let grid = explicitGrid;
@@ -6242,7 +6301,7 @@ async function initSubstitutionModal() {
             const ay = (secObj && secObj.activeAcademicYear) || window.currentTimetableAcademicYear || '';
             apiFetch('/api/timetable/save-manual', {
                 method: 'POST',
-                body: JSON.stringify({ section: sectionName, semester: sem, academicYear: ay, grid })
+                body: JSON.stringify({ section: sectionName, semester: sem, academicYear: ay, grid, allowConflictOverride: Boolean(allowConflictOverride) })
             }).then(async res => {
                 if (res && res.ok) {
                     _facultyTimetableBackfillToken = null;
@@ -6263,13 +6322,20 @@ async function initSubstitutionModal() {
                     if (typeof updateAnnouncementTicker === 'function') updateAnnouncementTicker();
                 } else if (res && res.status === 409) {
                     const errBody = await res.json().catch(() => ({}));
+                    if (!allowConflictOverride && typeof window.confirmFacultyConflictOverride === 'function') {
+                        const proceed = await window.confirmFacultyConflictOverride(errBody.conflicts || [{ message: errBody.error || 'Faculty is already assigned to another class for this period.' }], sectionName);
+                        if (proceed) {
+                            _syncSectionTimetableAndRefreshFaculty(sectionName, grid, true);
+                            return;
+                        }
+                    }
                     showToast('Faculty Already Assigned', errBody.error || 'Faculty is already assigned to another class for this period.', 'warning');
                 }
             }).catch(err => console.warn('Could not sync section edit to backend:', err));
         }
 
         // Save Period Changes
-        function savePeriodChanges() {
+        async function savePeriodChanges() {
             const day = document.getElementById('editDay').value;
             const pIdx = parseInt(document.getElementById('editPeriod').value);
 
@@ -6279,11 +6345,19 @@ async function initSubstitutionModal() {
             const cat = document.getElementById('editCategory').value;
 
             const isTemporary = document.getElementById('editTypeTemporary') && document.getElementById('editTypeTemporary').checked;
+            let allowConflictOverride = false;
             const conflict = window.checkEditPeriodFacultyConflict ? window.checkEditPeriodFacultyConflict() : null;
             if (conflict && !isTemporary && sub && sub.toUpperCase() !== 'FREE') {
-                showToast('Faculty Already Assigned', conflict.message, 'danger');
-                return;
+                const proceed = typeof window.confirmFacultyConflictOverride === 'function'
+                    ? await window.confirmFacultyConflictOverride([conflict], typeof currentSection !== 'undefined' ? currentSection : '')
+                    : false;
+                if (!proceed) {
+                    showToast('Faculty Already Assigned', conflict.message, 'warning');
+                    return;
+                }
+                allowConflictOverride = true;
             }
+            window._pendingEditPeriodAllowConflictOverride = allowConflictOverride;
 
             if (isTemporary) {
                 const dateStr = todayDateStr();
@@ -6316,7 +6390,8 @@ async function initSubstitutionModal() {
                 timetableData[currentSection][day][pIdx] = updatedSlot;
 
                 saveTimetableEdit(currentSection, day, pIdx, updatedSlot);
-                _syncSectionTimetableAndRefreshFaculty(currentSection);
+                _syncSectionTimetableAndRefreshFaculty(currentSection, null, Boolean(window._pendingEditPeriodAllowConflictOverride));
+                window._pendingEditPeriodAllowConflictOverride = false;
                 createFacultyChangeNotification(day, pIdx, originalSlot, updatedSlot, currentSection);
                 showToast('Period Permanently Updated!', `Updated base schedule for ${day} Period ${pIdx + 1}. SMS sent to students.`);
             }
@@ -8059,8 +8134,15 @@ async function initSubstitutionModal() {
             const cleaned = String(rawName || '')
                 .replace(/,.*$/, '')
                 .replace(/\s*\b(?:AP|ASP|Prof|Asst|Assoc|Assistant\s*Professor|Associate\s*Professor|Professor|Soft\s*skill(?:\s*Trainer)?)\b.*$/i, '')
-                .replace(/^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\.?\s*/i, '')
+                .replace(/^(?:(?:dr|mr|mrs|ms|miss|prof|smt|sri)\.?\s*)+/i, '')
                 .toLowerCase()
+                .replace(/\bkarthi?ck\s+raja\b/g, 'karthickraja')
+                .replace(/\bhari\s+karthi?ck\b/g, 'harikarthick')
+                .replace(/\bsampath\s+kumar\b/g, 'sampathkumar')
+                .replace(/\bmohana\s+priya\b/g, 'mohanapriya')
+                .replace(/\bsummia\s+parveen\b/g, 'summiaparveen')
+                .replace(/\bjenifer\s+sofia\b/g, 'jenifersofiya')
+                .replace(/\bnithya\s+karthi?ck\b/g, 'nithyakarthick')
                 .trim();
             if (!cleaned) return '';
             return cleaned.split(/[^a-z0-9]+/).filter(Boolean).map(tok =>
@@ -8117,12 +8199,12 @@ async function initSubstitutionModal() {
                 const stripped = w.replace(/^(?:ms[ij]|dr[krs]?|mr[ras]?|[a-z](?=[a-z]{4,}))/, '');
                 if (stripped.length >= 5) strippedLong.push(stripped);
             });
-            const uniqueSurnameHits = pool.filter(st => {
-                if (!st) return false;
-                const stKey = _canonicalSortedFacultyKey(st.displayName || st.name || '');
-                const stTokens = stKey.split('|').filter(w => w.length >= 4);
-                return strippedLong.some(qw => stTokens.includes(qw));
-            });
+            const uniqueSurnameHits = (qLongWords.length === 1)
+                ? pool.filter(st => {
+                    if (!st) return false;
+                    return _areFacultyNamesEquivalent(expandedToken || token, st.displayName || st.name || '');
+                })
+                : [];
             if (uniqueSurnameHits.length === 1) return uniqueSurnameHits[0];
             // Fallback: 1-to-2-char OCR typo tolerance on surname tokens (e.g. Sivaraniani -> Sivaranjani, Keemhka -> Keerthika)
             const qWords = strippedLong.filter(w => w.length >= 6);
@@ -13283,6 +13365,89 @@ async function initSubstitutionModal() {
                 }
             };
 
+            function _defaultAvtHeaderAy() {
+                const domAy = (document.getElementById('ayTextHeader')?.value || document.getElementById('ayTextHeader')?.innerText || '').trim();
+                return _normalizeAy(domAy) || '2026-2027';
+            }
+
+            function _resolveAvtSectionMetadata(sectionName, desiredSemester = null) {
+                const secNorm = normalizeSectionCompare(sectionName);
+                if (!secNorm) return null;
+                const matches = Array.isArray(window.sectionSemesterLayoutsCache)
+                    ? window.sectionSemesterLayoutsCache.filter(l => normalizeSectionCompare(l?.sectionName) === secNorm)
+                    : [];
+                const secObj = Array.isArray(window.dbSectionsCache)
+                    ? window.dbSectionsCache.find(s => normalizeSectionCompare(s?.sectionName || s?.name) === secNorm)
+                    : null;
+                const wantedSem = desiredSemester != null && desiredSemester !== '' ? parseInt(desiredSemester, 10) : null;
+                if (wantedSem && !Number.isNaN(wantedSem)) {
+                    const lay = matches.find(l => Number(l?.semester) === wantedSem && _normalizeAy(l?.academicYear))
+                        || matches.find(l => Number(l?.semester) === wantedSem)
+                        || null;
+                    const secMatchesSem = secObj && Number(secObj.semester) === wantedSem;
+                    const ay = _normalizeAy(lay?.academicYear || (secMatchesSem ? secObj?.activeAcademicYear : '') || '');
+                    const batch = lay?.batchStartYear || (secMatchesSem ? secObj?.batchStartYear : null) || null;
+                    return {
+                        semester: wantedSem,
+                        academicYear: ay,
+                        batchStartYear: batch,
+                        matchedDbRecord: !!(lay || secMatchesSem)
+                    };
+                }
+                const latestLay = matches.find(l => l?.semester || _normalizeAy(l?.academicYear)) || matches[0] || null;
+                const sem = latestLay?.semester || secObj?.semester || null;
+                const ay = _normalizeAy(latestLay?.academicYear || secObj?.activeAcademicYear || '');
+                const batch = latestLay?.batchStartYear || secObj?.batchStartYear || null;
+                return {
+                    semester: sem ? Number(sem) : null,
+                    academicYear: ay,
+                    batchStartYear: batch,
+                    matchedDbRecord: !!(latestLay || (secObj && (secObj.semester || secObj.activeAcademicYear)))
+                };
+            }
+
+            function _syncAvtMetadataDefaultsFromSelection(options = {}) {
+                const secEl = document.getElementById('avtSectionSelect');
+                const yearEl = document.getElementById('avtYearSelect');
+                const semEl = document.getElementById('avtSemesterSelect');
+                const ayEl = document.getElementById('avtAcademicYearInput');
+                const batchEl = document.getElementById('avtBatchInput');
+                const sectionName = (secEl?.value || '').trim();
+                if (!sectionName) return;
+
+                if (options.updateYear !== false && yearEl) {
+                    const mYr = sectionName.match(/^(IV|III|II|I|4|3|2|1)\b/i);
+                    const yrMap = { I: '1', II: '2', III: '3', IV: '4', '1': '1', '2': '2', '3': '3', '4': '4' };
+                    const yrVal = mYr ? (yrMap[mYr[1].toUpperCase()] || '') : '';
+                    if (yrVal) yearEl.value = yrVal;
+                }
+
+                let targetSem = (options.preserveSemester && semEl?.value) ? parseInt(semEl.value, 10) : null;
+                let resolved = _resolveAvtSectionMetadata(sectionName, targetSem);
+                if (!options.preserveSemester) {
+                    if (resolved?.semester && semEl) {
+                        semEl.value = String(resolved.semester);
+                        targetSem = resolved.semester;
+                    } else if (yearEl && semEl) {
+                        const yInt = parseInt(yearEl.value, 10);
+                        if (!Number.isNaN(yInt)) {
+                            targetSem = yInt * 2 - 1;
+                            semEl.value = String(targetSem);
+                        }
+                    }
+                    if (targetSem) {
+                        resolved = _resolveAvtSectionMetadata(sectionName, targetSem);
+                    }
+                }
+
+                if (ayEl && (options.forceAy || ayEl.dataset.userEdited !== '1')) {
+                    ayEl.value = resolved?.academicYear || _defaultAvtHeaderAy();
+                }
+                if (batchEl && (options.forceBatch || batchEl.dataset.userEdited !== '1') && resolved?.batchStartYear) {
+                    batchEl.value = String(resolved.batchStartYear);
+                }
+            }
+
             window.initAdminViewEditTimetableModal = function () {
                 const deptSelect = document.getElementById('avtDeptSelect');
                 if (!deptSelect) return;
@@ -13297,9 +13462,13 @@ async function initSubstitutionModal() {
 
                 document.getElementById('avtSectionSelect').innerHTML = '<option value="">Select Department First...</option>';
                 const ayInput = document.getElementById('avtAcademicYearInput');
-                if (ayInput && !ayInput.value.trim()) {
-                    const domAy = (document.getElementById('ayTextHeader')?.value || document.getElementById('ayTextHeader')?.innerText || '').trim();
-                    ayInput.value = _normalizeAy(domAy) || '2026-2027';
+                if (ayInput) {
+                    ayInput.dataset.userEdited = '0';
+                    ayInput.value = _defaultAvtHeaderAy();
+                }
+                const batchInput = document.getElementById('avtBatchInput');
+                if (batchInput) {
+                    batchInput.dataset.userEdited = '0';
                 }
                 const fileInput = document.getElementById('avtOcrFileInput');
                 if (fileInput) fileInput.value = '';
@@ -13308,12 +13477,27 @@ async function initSubstitutionModal() {
                     uploadStatus.className = 'small mt-2 d-none';
                     uploadStatus.textContent = '';
                 }
-                apiFetch('/api/sections/semester-timetables').then(async r => {
-                    if (r && r.ok) {
-                        const list = await r.json().catch(() => null);
-                        if (Array.isArray(list)) window.sectionSemesterLayoutsCache = list;
+                const needsSecFetch = !Array.isArray(window.dbSectionsCache) || window.dbSectionsCache.length === 0;
+                Promise.all([
+                    apiFetch('/api/sections/semester-timetables').then(async r => {
+                        if (r && r.ok) {
+                            const list = await r.json().catch(() => null);
+                            if (Array.isArray(list)) window.sectionSemesterLayoutsCache = list;
+                        }
+                    }).catch(() => {}),
+                    needsSecFetch
+                        ? apiFetch('/api/sections').then(async r => {
+                            if (r && r.ok) {
+                                const list = await r.json().catch(() => null);
+                                if (Array.isArray(list)) window.dbSectionsCache = list;
+                            }
+                        }).catch(() => {})
+                        : Promise.resolve()
+                ]).then(() => {
+                    if (document.getElementById('avtSectionSelect')?.value) {
+                        _syncAvtMetadataDefaultsFromSelection({ preserveSemester: true });
                     }
-                }).catch(() => {});
+                });
             };
 
             function _applyExtractedAvtMetadata(meta) {
@@ -13376,6 +13560,11 @@ async function initSubstitutionModal() {
                 const sectionSelect = document.getElementById('avtSectionSelect');
                 if (!sectionSelect) return;
 
+                const ayInput = document.getElementById('avtAcademicYearInput');
+                const batchInput = document.getElementById('avtBatchInput');
+                if (ayInput) ayInput.dataset.userEdited = '0';
+                if (batchInput) batchInput.dataset.userEdited = '0';
+
                 if (!deptName || deptName === 'Select Department...') {
                     sectionSelect.innerHTML = '<option value="">Select Department First...</option>';
                     return;
@@ -13384,6 +13573,29 @@ async function initSubstitutionModal() {
                 const sections = activeSections.filter(s => s.dept === deptName).sort((a, b) => a.name.localeCompare(b.name));
                 sectionSelect.innerHTML = '<option value="">Select Section...</option>' +
                     sections.map(s => `<option value="${s.name}">${s.name}</option>`).join('');
+            };
+
+            window.avtSectionChanged = function (sectionName) {
+                const ayInput = document.getElementById('avtAcademicYearInput');
+                const batchInput = document.getElementById('avtBatchInput');
+                if (ayInput) ayInput.dataset.userEdited = '0';
+                if (batchInput) batchInput.dataset.userEdited = '0';
+                if (!sectionName || sectionName.startsWith('Select ')) return;
+                _syncAvtMetadataDefaultsFromSelection({
+                    updateYear: true,
+                    preserveSemester: false,
+                    forceAy: true,
+                    forceBatch: true
+                });
+            };
+
+            window.avtSemesterChanged = function () {
+                const sectionName = (document.getElementById('avtSectionSelect')?.value || '').trim();
+                if (!sectionName || sectionName.startsWith('Select ')) return;
+                _syncAvtMetadataDefaultsFromSelection({
+                    updateYear: false,
+                    preserveSemester: true
+                });
             };
 
             let builderTtColumns = [];
@@ -13862,17 +14074,27 @@ async function initSubstitutionModal() {
                     builderAlertEl.textContent = '';
                 }
 
-                // Pre-check client conflict catalog before overwriting
+                // Pre-check client conflict catalog — ask admin/faculty whether to assign anyway (supports either/or co-faculty & shared slots)
+                let allowConflictOverride = false;
                 if (typeof window.findGridFacultyConflicts === 'function') {
-                    const localConflicts = window.findGridFacultyConflicts(data.grid, section);
+                    const localConflicts = window.findGridFacultyConflicts(data.grid, section, {
+                        semester: parseInt(data.metadata.semester, 10) || null,
+                        academicYear: normAySave
+                    });
                     if (localConflicts.length > 0) {
                         const msg = localConflicts.map(c => c.message).join(' | ');
-                        if (builderAlertEl) {
-                            builderAlertEl.className = 'alert alert-danger py-2 px-3 small mt-2 mb-0';
-                            builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Faculty Already Assigned:</strong> ${msg}`;
+                        const proceed = typeof window.confirmFacultyConflictOverride === 'function'
+                            ? await window.confirmFacultyConflictOverride(localConflicts, section)
+                            : false;
+                        if (!proceed) {
+                            if (builderAlertEl) {
+                                builderAlertEl.className = 'alert alert-warning py-2 px-3 small mt-2 mb-0';
+                                builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Faculty Already Assigned:</strong> ${escapeHtml(msg)}`;
+                            }
+                            showToast('Assignment Cancelled', localConflicts[0].message, 'warning');
+                            return;
                         }
-                        showToast('Faculty Already Assigned', localConflicts[0].message, 'danger');
-                        return;
+                        allowConflictOverride = true;
                     }
                 }
 
@@ -13997,7 +14219,7 @@ async function initSubstitutionModal() {
                     const batchInt = parseInt(data.metadata.batch, 10) || null;
                     const scopedKeySave = _ttBuiltStorageKey(section, semInt, normAySave);
                     const catalogPayload = Array.isArray(window._pendingOcrCourseCatalog) ? window._pendingOcrCourseCatalog : [];
-                    const res = await apiFetch('/api/timetable/save-manual', {
+                    const postSaveManual = (overrideFlag) => apiFetch('/api/timetable/save-manual', {
                         method: 'POST',
                         body: JSON.stringify({
                             section: section,
@@ -14008,9 +14230,33 @@ async function initSubstitutionModal() {
                             grid: data.grid,
                             columns: data.columns,
                             headers: data.headers,
-                            courseCatalog: catalogPayload
+                            courseCatalog: catalogPayload,
+                            allowConflictOverride: Boolean(overrideFlag)
                         })
                     });
+
+                    let res = await postSaveManual(allowConflictOverride);
+                    if (res && res.status === 409 && !allowConflictOverride) {
+                        const errData = await res.json().catch(() => ({}));
+                        const errMsg = errData.error || 'Selected faculty is already assigned to another class for this period.';
+                        const serverConflicts = (Array.isArray(errData.conflicts) && errData.conflicts.length > 0)
+                            ? errData.conflicts
+                            : [{ message: errMsg }];
+                        const proceed = typeof window.confirmFacultyConflictOverride === 'function'
+                            ? await window.confirmFacultyConflictOverride(serverConflicts, section)
+                            : false;
+                        if (proceed) {
+                            res = await postSaveManual(true);
+                        } else {
+                            if (builderAlertEl) {
+                                builderAlertEl.className = 'alert alert-warning py-2 px-3 small mt-2 mb-0';
+                                builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Faculty Already Assigned:</strong> ${escapeHtml(errMsg)}`;
+                            }
+                            showToast('Assignment Cancelled', errMsg, 'warning');
+                            return;
+                        }
+                    }
+
                     if (res && res.ok) {
                         const resData = await res.json();
                         _facultyTimetableBackfillToken = null;
@@ -14123,7 +14369,12 @@ async function initSubstitutionModal() {
                 window.currentTimetableSemester = semester;
                 window.currentTimetableAcademicYear = academicYear;
 
+                let effectiveBatch = batch;
+                let effectiveAy = academicYear;
                 const roleNow = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+                const ayInputEl = document.getElementById('avtAcademicYearInput');
+                const batchInputEl = document.getElementById('avtBatchInput');
+                const ayUserEdited = ayInputEl?.dataset?.userEdited === '1';
                 const avtFormEl = document.getElementById('adminViewEditTimetableForm');
                 const submitBtn = avtFormEl ? avtFormEl.querySelector('button[type="submit"]') : null;
                 const prevBtnText = submitBtn ? submitBtn.textContent : '';
@@ -14135,10 +14386,10 @@ async function initSubstitutionModal() {
                 let sectionDbEntries = null;
                 let entriesLoadedFromSectionApi = false;
                 try {
-                    if (!pendingClassTimetableOcr && roleNow === 'FACULTY') {
+                    if (!pendingClassTimetableOcr) {
                         const secNormTarget = normalizeSectionCompare(section);
                         const findMatchedSec = () => Array.isArray(window.dbSectionsCache)
-                            ? window.dbSectionsCache.find(s => normalizeSectionCompare(s?.sectionName) === secNormTarget)
+                            ? window.dbSectionsCache.find(s => normalizeSectionCompare(s?.sectionName || s?.name) === secNormTarget)
                             : null;
 
                         const [secsRes, layoutsRes] = await Promise.all([
@@ -14157,7 +14408,7 @@ async function initSubstitutionModal() {
                         const matchedSec = findMatchedSec();
                         if (matchedSec && matchedSec.id != null) {
                             const ttRes = await apiFetch(
-                                `/api/timetable/section/${matchedSec.id}?semester=${encodeURIComponent(semester)}&academicYear=${encodeURIComponent(academicYear)}`
+                                `/api/timetable/section/${matchedSec.id}?semester=${encodeURIComponent(semester)}&academicYear=${encodeURIComponent(effectiveAy)}`
                             ).catch(() => null);
                             if (ttRes && ttRes.ok) {
                                 const parsed = await ttRes.json().catch(() => null);
@@ -14166,23 +14417,55 @@ async function initSubstitutionModal() {
                                     entriesLoadedFromSectionApi = true;
                                 }
                             }
+                            // If (section, semester, chosenAY) had 0 rows and the caller is viewing or left default AY untouched,
+                            // resolve the saved academicYear for that (section, semester) instead of showing an empty grid.
+                            if ((!Array.isArray(sectionDbEntries) || sectionDbEntries.length === 0)
+                                && (roleNow === 'FACULTY' || !ayUserEdited)) {
+                                const fallbackRes = await apiFetch(
+                                    `/api/timetable/section/${matchedSec.id}?semester=${encodeURIComponent(semester)}`
+                                ).catch(() => null);
+                                if (fallbackRes && fallbackRes.ok) {
+                                    const fallbackParsed = await fallbackRes.json().catch(() => null);
+                                    if (Array.isArray(fallbackParsed) && fallbackParsed.length > 0) {
+                                        sectionDbEntries = fallbackParsed;
+                                        entriesLoadedFromSectionApi = true;
+                                        const resolvedMeta = _resolveAvtSectionMetadata(section, semester);
+                                        const entryAy = _normalizeAy(
+                                            fallbackParsed.find(e => e?.academicYear)?.academicYear
+                                            || resolvedMeta?.academicYear
+                                            || ''
+                                        );
+                                        if (entryAy) {
+                                            effectiveAy = entryAy;
+                                            window.currentTimetableAcademicYear = entryAy;
+                                            if (ayInputEl) ayInputEl.value = entryAy;
+                                        }
+                                        if (resolvedMeta?.batchStartYear && batchInputEl?.dataset?.userEdited !== '1') {
+                                            effectiveBatch = String(resolvedMeta.batchStartYear);
+                                            window.currentTimetableBatch = effectiveBatch;
+                                            batchInputEl.value = effectiveBatch;
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
+                    const hasDbRows = Array.isArray(sectionDbEntries) && sectionDbEntries.length > 0;
                     window.renderTimetableBuilderGrid(section, {
                         semester,
-                        academicYear,
+                        academicYear: effectiveAy,
                         entriesOverride: sectionDbEntries,
                         entriesLoadedFromSectionApi,
-                        preferDbEntries: roleNow === 'FACULTY'
+                        preferDbEntries: roleNow === 'FACULTY' || hasDbRows
                     });
 
                     if (pendingClassTimetableOcr) {
                         applyExtractedClassTimetable(pendingClassTimetableOcr);
                         pendingClassTimetableOcr = null;
-                        showToast('Timetable Extracted', `Review the OCR results for ${section} (Sem ${semester}, AY ${academicYear}) and save the timetable when ready.`, 'success');
+                        showToast('Timetable Extracted', `Review the OCR results for ${section} (Sem ${semester}, AY ${effectiveAy}) and save the timetable when ready.`, 'success');
                     } else if (roleNow === 'FACULTY' && entriesLoadedFromSectionApi && Array.isArray(sectionDbEntries) && sectionDbEntries.length === 0) {
-                        showToast('No Timetable Found', `No saved student timetable found for ${section} (Sem ${semester}, AY ${academicYear}).`, 'info');
+                        showToast('No Timetable Found', `No saved student timetable found for ${section} (Sem ${semester}, AY ${effectiveAy}).`, 'info');
                     }
 
                     const selectionModalEl = bootstrap.Modal.getInstance(document.getElementById('adminViewEditTimetableModal'));
@@ -19388,8 +19671,29 @@ async function initSubstitutionModal() {
                 });
 
                 try {
+                    let allowConflictOverride = false;
+                    if (typeof window.findGridFacultyConflicts === 'function') {
+                        const localConflicts = window.findGridFacultyConflicts(grid, fullSectionName, {
+                            semester: semester,
+                            academicYear: ''
+                        });
+                        if (localConflicts.length > 0) {
+                            const proceed = typeof window.confirmFacultyConflictOverride === 'function'
+                                ? await window.confirmFacultyConflictOverride(localConflicts, fullSectionName)
+                                : false;
+                            if (!proceed) {
+                                const msg = localConflicts.map(c => c.message).join(' | ');
+                                if (alertEl) {
+                                    alertEl.className = 'alert alert-warning small py-2 mt-2 mb-0';
+                                    alertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Faculty Already Assigned:</strong> ${escapeHtml(msg)}`;
+                                }
+                                return;
+                            }
+                            allowConflictOverride = true;
+                        }
+                    }
                     const uatCatalogPayload = Array.isArray(window._uatPendingCourseCatalog) ? window._uatPendingCourseCatalog : [];
-                    const res = await apiFetch('/api/timetable/assign-class', {
+                    const postAssignClass = (overrideFlag) => apiFetch('/api/timetable/assign-class', {
                         method: 'POST',
                         body: JSON.stringify({
                             department: dept,
@@ -19401,10 +19705,31 @@ async function initSubstitutionModal() {
                             grid: grid,
                             columns: window._uatPendingColumns || null,
                             headers: window._uatPendingHeaders || null,
-                            courseCatalog: uatCatalogPayload
+                            courseCatalog: uatCatalogPayload,
+                            allowConflictOverride: Boolean(overrideFlag)
                         })
                     });
-                    const data = await res.json().catch(() => ({}));
+                    let res = await postAssignClass(allowConflictOverride);
+                    let data = await res.json().catch(() => ({}));
+                    if (!res.ok && res.status === 409 && !allowConflictOverride) {
+                        const errMsg = data.error || 'Selected faculty is already assigned to another class.';
+                        const serverConflicts = (Array.isArray(data.conflicts) && data.conflicts.length > 0)
+                            ? data.conflicts
+                            : [{ message: errMsg }];
+                        const proceed = typeof window.confirmFacultyConflictOverride === 'function'
+                            ? await window.confirmFacultyConflictOverride(serverConflicts, fullSectionName)
+                            : false;
+                        if (proceed) {
+                            res = await postAssignClass(true);
+                            data = await res.json().catch(() => ({}));
+                        } else {
+                            if (alertEl) {
+                                alertEl.className = 'alert alert-warning small py-2 mt-2 mb-0';
+                                alertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Faculty Already Assigned:</strong> ${escapeHtml(errMsg)}`;
+                            }
+                            return;
+                        }
+                    }
                     if (!res.ok) {
                         if (res.status === 409) {
                             showToast('Faculty Already Assigned', data.error || 'Selected faculty is already assigned to another class.', 'danger');
@@ -20899,26 +21224,8 @@ async function initSubstitutionModal() {
                 if (assignment.teacherUsername && assignment.teacherUsername.toLowerCase() === qRaw) return true;
                 if (assignment.teacherEmployeeId && assignment.teacherEmployeeId.toLowerCase() === qRaw) return true;
 
-                const qTokens = _normFacTokens(queryStr);
-                if (qTokens.length === 0) return false;
-                const qInitials = qTokens.filter(t => t.length === 1);
-                const qLongJoined = _phoneticFacCompact(qTokens);
-
                 const cands = [assignment.teacherDisplayName, assignment.teacherName, assignment.facultyText].filter(Boolean);
-                for (const cand of cands) {
-                    const cTokens = _normFacTokens(cand);
-                    if (cTokens.length === 0) continue;
-                    if ([...qTokens].sort().join('|') === [...cTokens].sort().join('|')) return true;
-                    const cInitials = cTokens.filter(t => t.length === 1);
-                    if (qInitials.length > 0 && cInitials.length > 0 && !qInitials.some(i => cInitials.includes(i))) {
-                        continue;
-                    }
-                    const cLongJoined = _phoneticFacCompact(cTokens);
-                    if (qLongJoined.length >= 4 && qLongJoined === cLongJoined) return true;
-                    const qMain = qTokens.filter(t => t.length >= 3);
-                    if (qMain.length > 0 && qMain.every(tok => cTokens.includes(tok))) return true;
-                }
-                return false;
+                return cands.some(cand => _areFacultyNamesEquivalent(queryStr, cand));
             }
 
             function _resolveClientSlotNumFromKey(rawKey) {
@@ -21200,7 +21507,7 @@ async function initSubstitutionModal() {
                 return null;
             }
 
-            window.findFacultyClassConflict = function (facultyText, day, slotNumber, targetSectionName) {
+            window.findFacultyClassConflict = function (facultyText, day, slotNumber, targetSectionName, scopeOpts) {
                 if (!facultyText || !day || !slotNumber) return null;
                 const cat = window._ttSuggestionCatalog || {};
                 const list = Array.isArray(cat.assignments) ? cat.assignments : [];
@@ -21209,6 +21516,9 @@ async function initSubstitutionModal() {
                 const cleanDay = String(day).trim().toLowerCase();
                 const slotInt = parseInt(slotNumber, 10);
                 const cleanSec = String(targetSectionName || '').trim().toLowerCase();
+                const targetSem = parseInt(scopeOpts?.semester ?? window.currentTimetableSemester ?? '', 10);
+                const hasTargetSem = !isNaN(targetSem) && targetSem > 0;
+                const targetAy = _normalizeAy ? _normalizeAy(scopeOpts?.academicYear ?? window.currentTimetableAcademicYear ?? '') : '';
 
                 const facSegments = String(facultyText).split(/[/&+]/).map(s => s.trim()).filter(Boolean);
                 for (const a of list) {
@@ -21216,6 +21526,14 @@ async function initSubstitutionModal() {
                     if (parseInt(a.slotNumber || 0, 10) !== slotInt) continue;
                     const existingSec = String(a.sectionName || '').trim();
                     if (cleanSec && existingSec.toLowerCase() === cleanSec) continue;
+                    const existingSem = parseInt(a.semester || '', 10);
+                    if (hasTargetSem && !isNaN(existingSem) && existingSem > 0 && (targetSem % 2) !== (existingSem % 2)) {
+                        continue;
+                    }
+                    const existingAy = _normalizeAy ? _normalizeAy(a.academicYear || '') : '';
+                    if (targetAy && existingAy && typeof _ayMatches === 'function' && !_ayMatches(targetAy, existingAy)) {
+                        continue;
+                    }
                     if (facSegments.some(seg => _facultyNamesMatchClient(seg, a))) {
                         const tLabel = a.teacherDisplayName || a.teacherName || facultyText;
                         const detail = [a.subjectName, a.venue].filter(Boolean).join(', ');
@@ -21233,7 +21551,7 @@ async function initSubstitutionModal() {
                 return null;
             };
 
-            window.findGridFacultyConflicts = function (gridData, targetSectionName) {
+            window.findGridFacultyConflicts = function (gridData, targetSectionName, scopeOpts) {
                 const conflicts = [];
                 if (!gridData || typeof gridData !== 'object') return conflicts;
                 for (const [day, periods] of Object.entries(gridData)) {
@@ -21245,11 +21563,102 @@ async function initSubstitutionModal() {
                         const sub = parts[0] || '';
                         const fac = parts[1] || '';
                         if (!sub || sub.toUpperCase() === 'FREE' || !fac) continue;
-                        const c = window.findFacultyClassConflict(fac, day, slotNum, targetSectionName);
+                        const c = window.findFacultyClassConflict(fac, day, slotNum, targetSectionName, scopeOpts);
                         if (c) conflicts.push(c);
                     }
                 }
                 return conflicts;
+            };
+
+            window.confirmFacultyConflictOverride = function (conflicts, targetSectionName) {
+                const list = Array.isArray(conflicts) ? conflicts.filter(Boolean) : [];
+                if (list.length === 0) return Promise.resolve(true);
+                return new Promise(resolve => {
+                    let modalEl = document.getElementById('facultyConflictConfirmModal');
+                    if (!modalEl) {
+                        modalEl = document.createElement('div');
+                        modalEl.id = 'facultyConflictConfirmModal';
+                        modalEl.className = 'modal fade';
+                        modalEl.tabIndex = -1;
+                        modalEl.style.zIndex = '1090';
+                        modalEl.setAttribute('aria-hidden', 'true');
+                        modalEl.innerHTML = `
+                            <div class="modal-dialog modal-dialog-centered">
+                                <div class="modal-content bg-white text-dark border-warning shadow-lg">
+                                    <div class="modal-header bg-warning text-dark">
+                                        <h5 class="modal-title fw-bold mb-0">
+                                            <i class="fa-solid fa-triangle-exclamation me-2"></i>Faculty Already Assigned
+                                        </h5>
+                                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                                    </div>
+                                    <div class="modal-body bg-white text-dark">
+                                        <p class="small mb-2" id="fcConfirmLead"></p>
+                                        <ul class="list-group list-group-flush border rounded mb-3 small" id="fcConfirmList" style="max-height: 220px; overflow-y: auto;"></ul>
+                                        <p class="small fw-semibold mb-0">Do you want to further assign <span id="fcConfirmTargetSec"></span> anyway?</p>
+                                    </div>
+                                    <div class="modal-footer bg-light">
+                                        <button type="button" class="btn btn-outline-secondary" id="fcConfirmCancelBtn" data-bs-dismiss="modal">No, Edit Timetable</button>
+                                        <button type="button" class="btn btn-warning fw-semibold" id="fcConfirmProceedBtn">
+                                            <i class="fa-solid fa-check me-1"></i>Yes, Assign Anyway
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>`;
+                        document.body.appendChild(modalEl);
+                    }
+
+                    const leadEl = document.getElementById('fcConfirmLead');
+                    const listEl = document.getElementById('fcConfirmList');
+                    const secEl = document.getElementById('fcConfirmTargetSec');
+                    const proceedBtn = document.getElementById('fcConfirmProceedBtn');
+                    const cancelBtn = document.getElementById('fcConfirmCancelBtn');
+
+                    const secLabel = String(targetSectionName || 'this class').trim();
+                    if (leadEl) {
+                        leadEl.textContent = `The following faculty assignment(s) overlap with existing classes. If this is an either/or choice or intentional shared period, you can proceed:`;
+                    }
+                    if (secEl) secEl.textContent = secLabel;
+                    if (listEl) {
+                        listEl.innerHTML = list.map(c =>
+                            `<li class="list-group-item py-2"><i class="fa-solid fa-circle-info text-warning me-2"></i>${escapeHtml(c.message || 'Faculty is already assigned to another class.')}</li>`
+                        ).join('');
+                    }
+
+                    let settled = false;
+                    const finish = (val) => {
+                        if (settled) return;
+                        settled = true;
+                        resolve(val);
+                    };
+
+                    const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl, { backdrop: 'static', keyboard: false });
+                    const onShown = () => {
+                        const backdrops = document.querySelectorAll('.modal-backdrop');
+                        if (backdrops.length > 0) {
+                            backdrops[backdrops.length - 1].style.zIndex = '1085';
+                        }
+                    };
+                    const onHidden = () => {
+                        modalEl.removeEventListener('shown.bs.modal', onShown);
+                        modalEl.removeEventListener('hidden.bs.modal', onHidden);
+                        finish(false);
+                    };
+                    modalEl.addEventListener('shown.bs.modal', onShown);
+                    modalEl.addEventListener('hidden.bs.modal', onHidden);
+
+                    if (proceedBtn) {
+                        proceedBtn.onclick = () => {
+                            finish(true);
+                            bsModal.hide();
+                        };
+                    }
+                    if (cancelBtn) {
+                        cancelBtn.onclick = () => {
+                            finish(false);
+                        };
+                    }
+                    bsModal.show();
+                });
             };
 
             function _notifyInputSlotConflict(input, conflict) {
@@ -21259,12 +21668,10 @@ async function initSubstitutionModal() {
                     : (ctx.prefix === 'uat' ? document.getElementById('uatAssignAlert') : null);
                 if (alertEl) {
                     if (conflict) {
-                        alertEl.className = ctx.prefix === 'ttb'
-                            ? 'alert alert-danger py-2 px-3 small mt-2 mb-0'
-                            : 'alert alert-warning py-2 mt-2 mb-0 small';
-                        alertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Faculty Already Assigned:</strong> ${conflict.message}`;
+                        alertEl.className = 'alert alert-warning py-2 px-3 small mt-2 mb-0';
+                        alertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Faculty Already Assigned:</strong> ${escapeHtml(conflict.message)} You will be prompted to confirm or adjust on Save.`;
                     } else if (ctx.prefix === 'ttb') {
-                        alertEl.className = 'alert alert-danger py-2 px-3 small d-none mt-2 mb-0';
+                        alertEl.className = 'alert alert-warning py-2 px-3 small d-none mt-2 mb-0';
                         alertEl.textContent = '';
                     }
                 }

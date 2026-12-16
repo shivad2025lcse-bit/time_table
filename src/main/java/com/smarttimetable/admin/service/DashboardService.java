@@ -83,13 +83,28 @@ public class DashboardService {
         }
         dto.setStudentsByDepartment(studentDeptMap);
 
-        // Faculty Workload (active-semester assigned timetable periods)
-        Map<String, Long> workloadMap = new HashMap<>();
+        // Faculty Workload (active-semester assigned timetable periods - single O(E) pass)
+        Map<Long, Long> countByTeacherId = new HashMap<>();
         List<Teacher> teachers = teacherRepository.findAll();
+        if (facultyTimetableSyncService != null) {
+            for (TimetableEntry e : entries) {
+                if (e == null) continue;
+                for (Teacher assigned : facultyTimetableSyncService.resolveTeachersForEntry(e, teachers)) {
+                    if (assigned != null && assigned.getId() != null) {
+                        countByTeacherId.merge(assigned.getId(), 1L, Long::sum);
+                    }
+                }
+            }
+        } else {
+            for (TimetableEntry e : entries) {
+                if (e != null && e.getTeacher() != null && e.getTeacher().getId() != null) {
+                    countByTeacherId.merge(e.getTeacher().getId(), 1L, Long::sum);
+                }
+            }
+        }
+        Map<String, Long> workloadMap = new HashMap<>();
         for (Teacher t : teachers) {
-            long count = facultyTimetableSyncService != null
-                    ? facultyTimetableSyncService.findActiveEntriesForTeacher(t).size()
-                    : entries.stream().filter(e -> e.getTeacher() != null && Objects.equals(e.getTeacher().getId(), t.getId())).count();
+            long count = t.getId() != null ? countByTeacherId.getOrDefault(t.getId(), 0L) : 0L;
             String label = t.getDisplayName() != null && !t.getDisplayName().isBlank() ? t.getDisplayName() : t.getName();
             if (workloadMap.containsKey(label) && t.getEmployeeId() != null) {
                 label = label + " (" + t.getEmployeeId() + ")";

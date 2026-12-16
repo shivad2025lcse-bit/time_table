@@ -454,4 +454,185 @@ class SemesterAcademicYearIsolationTests {
                 .andExpect(jsonPath("$.venues[*].label", not(hasItem(anyOf(equalTo("sos"), equalTo("gg"), equalTo("peal"), equalTo("SF 05 EE eos"), equalTo("SF 05 )"))))))
                 .andExpect(jsonPath("$.venues[*].label", hasItem("Respective COE Lab")));
     }
+
+    @Test
+    void facultyOverlapReturns409ByDefaultAndSavesWhenAllowConflictOverrideIsTrue() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        Department cseDept = departmentRepository.findByCode("CSE").orElseThrow();
+        User nithyaU = userRepository.save(new User("iso_nithya_zz", passwordEncoder.encode("pass123"), "pass123", Role.ROLE_FACULTY, "nithya_zz@test.edu", true));
+        Teacher nithya = new Teacher("ISO_NITHYA", "Nithya", "Karthick", "nithyap@test.edu", "nithya@test.edu", "9000000011", "", "SS", cseDept, nithyaU);
+        nithya.setDisplayName("Ms.Nithya Karthick");
+        teacherRepository.save(nithya);
+
+        User karthickRU = userRepository.save(new User("iso_karthickr_zz", passwordEncoder.encode("pass123"), "pass123", Role.ROLE_FACULTY, "karthickr_zz@test.edu", true));
+        Teacher karthickR = new Teacher("ISO_KARTHICK_R", "Karthick", "R", "karthickrp@test.edu", "karthickr@test.edu", "9000000012", "", "LIB", cseDept, karthickRU);
+        teacherRepository.save(karthickR);
+
+        User karthickRajaU = userRepository.save(new User("iso_karthickraja_zz", passwordEncoder.encode("pass123"), "pass123", Role.ROLE_FACULTY, "karthickraja_zz@test.edu", true));
+        Teacher karthickRaja = new Teacher("ISO_KARTHICK_RAJA", "Karthickraja", "M", "karthickrajap@test.edu", "karthickraja@test.edu", "9000000013", "", "JAVA", cseDept, karthickRajaU);
+        teacherRepository.save(karthickRaja);
+
+        String firstSectionPayload = """
+            {
+              "section": "II ZZT C",
+              "semester": 3,
+              "academicYear": "2025-2026",
+              "grid": {
+                "Monday": { "P2": "CC, Dr. SemFour Faculty, SF 05" },
+                "Wednesday": { "P3": "SS, Ms.Nithya Karthick, SF 05" }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(firstSectionPayload))
+                .andExpect(status().isOk());
+
+        // Mr.M.Karthick Raja and Karthick R must NOT match Ms.Nithya Karthick on Wednesday P3
+        mockMvc.perform(post("/api/timetable/check-faculty-conflicts")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                              "section": "II ZZT D",
+                              "semester": 3,
+                              "academicYear": "2025-2026",
+                              "grid": {
+                                "Wednesday": { "P3": "JAVA (Practical), Mr.M.Karthick Raja / Karthick R, FS Lab" }
+                              }
+                            }
+                            """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasConflicts").value(false));
+
+        // Different semester/AY (Sem 4 AY 2026-2027 vs Sem 3 AY 2025-2026) must NOT falsely conflict
+        mockMvc.perform(post("/api/timetable/check-faculty-conflicts")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                              "section": "II ZZT C",
+                              "semester": 4,
+                              "academicYear": "2026-2027",
+                              "grid": {
+                                "Monday": { "P2": "OS, Dr. SemFour Faculty, SF 05" }
+                              }
+                            }
+                            """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasConflicts").value(false));
+
+        // Same semester & same AY (Sem 3, AY 2025-2026) returns 409 by default and succeeds with allowConflictOverride=true
+        String overlappingWithoutOverride = """
+            {
+              "section": "II ZZT A",
+              "semester": 3,
+              "academicYear": "2025-2026",
+              "grid": {
+                "Monday": { "P2": "SE LAB, Dr. SemFour Faculty, FS Lab" }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(overlappingWithoutOverride))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.conflicts[0].existingSection").value("II ZZT C"));
+
+        String overlappingWithOverride = """
+            {
+              "section": "II ZZT A",
+              "semester": 3,
+              "academicYear": "2025-2026",
+              "allowConflictOverride": true,
+              "grid": {
+                "Monday": { "P2": "SE LAB, Dr. SemFour Faculty, FS Lab" }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(overlappingWithOverride))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entriesSaved").value(1));
+
+        String assignClassOverridePayload = """
+            {
+              "department": "CSE",
+              "year": "II",
+              "semester": 3,
+              "sectionCode": "ZZB",
+              "sectionName": "II CSE ZZB",
+              "allowConflictOverride": true,
+              "grid": {
+                "Monday": { "P2": "SE LAB, Dr. SemFour Faculty, FS Lab" }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/assign-class")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(assignClassOverridePayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entriesSaved").value(1));
+    }
+
+    @Test
+    void facultySectionTimetableResolvesStoredSem3AcademicYearFallbackAndPreservesStrictAyWhenExplicit() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+        String facJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("iso_fac3_zz"), "ROLE_FACULTY");
+
+        String sem3SavePayload = """
+            {
+              "section": "II ZZT B",
+              "semester": 3,
+              "academicYear": "2025-2026",
+              "grid": {
+                "Monday": { "P1": "DBMS, Ms. SemThree Faculty, FF 03" }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(sem3SavePayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entriesSaved").value(1));
+
+        Section secB = sectionRepository.findBySectionNameIgnoreCase("II ZZT B").orElseThrow();
+        // Simulate section's activeAcademicYear moving forward to 2026-2027 while Sem 3 was stored in 2025-2026
+        secB.setActiveAcademicYear("2026-2027");
+        sectionRepository.save(secB);
+
+        // Explicit mismatched AY stays strictly isolated -> returns []
+        mockMvc.perform(get("/api/timetable/section/" + secB.getId())
+                        .param("semester", "3")
+                        .param("academicYear", "2026-2027")
+                        .header("Authorization", "Bearer " + facJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        // Explicit matching AY returns Sem 3 AY 2025-2026 entries
+        mockMvc.perform(get("/api/timetable/section/" + secB.getId())
+                        .param("semester", "3")
+                        .param("academicYear", "2025-2026")
+                        .header("Authorization", "Bearer " + facJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].subjectName").value("DBMS"))
+                .andExpect(jsonPath("$[0].academicYear").value("2025-2026"));
+
+        // Omitting academicYear (?semester=3) automatically resolves stored 2025-2026 entries (even when Section activeAcademicYear moved on)
+        mockMvc.perform(get("/api/timetable/section/" + secB.getId())
+                        .param("semester", "3")
+                        .header("Authorization", "Bearer " + facJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].subjectName").value("DBMS"))
+                .andExpect(jsonPath("$[0].academicYear").value("2025-2026"));
+    }
 }

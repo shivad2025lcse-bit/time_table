@@ -81,6 +81,13 @@ public class TimetableController {
         }
     }
 
+    private boolean parseOptionalBoolean(Object raw) {
+        if (raw == null) return false;
+        if (raw instanceof Boolean b) return b;
+        String s = raw.toString().trim();
+        return "true".equalsIgnoreCase(s) || "1".equals(s) || "yes".equalsIgnoreCase(s);
+    }
+
     private Integer parseOptionalInteger(Object raw) {
         if (raw == null) return null;
         String s = raw.toString().trim();
@@ -122,8 +129,10 @@ public class TimetableController {
                     ? (List<java.util.Map<String, Object>>) request.get("courseCatalog")
                     : null;
             String layoutJson = extractLayoutJson(request);
+            boolean allowConflictOverride = parseOptionalBoolean(request.get("allowConflictOverride"));
             return ResponseEntity.ok(excelImportService.assignUploadedClassTimetable(
-                    dept, year, sec, sectionName, classAdvisor, semester, academicYear, batchStartYear, gridData, layoutJson, courseCatalog));
+                    dept, year, sec, sectionName, classAdvisor, semester, academicYear, batchStartYear,
+                    gridData, layoutJson, courseCatalog, allowConflictOverride));
         } catch (com.smarttimetable.faculty.service.FacultyTimetableSyncService.FacultyConflictException conflictEx) {
             return ResponseEntity.status(409).body(java.util.Map.of(
                     "error", conflictEx.getMessage(),
@@ -342,7 +351,9 @@ public class TimetableController {
         Section sec = sectionRepository != null ? sectionRepository.findById(sectionId).orElse(null) : null;
         Integer studentSem = null;
         String studentAy = null;
-        if (authentication != null && authentication.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"))) {
+        final boolean isStudentRole = authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"));
+        if (isStudentRole) {
             String username = authentication.getName();
             User user = userRepository.findByUsername(username).orElse(null);
             if (user != null) {
@@ -356,6 +367,7 @@ public class TimetableController {
                 studentAy = resolved.academicYear();
             }
         }
+        final boolean strictAyRequested = isStudentRole || (academicYear != null && !academicYear.isBlank());
         final Integer filterSem;
         final String filterAy;
         if (studentSem != null) {
@@ -382,10 +394,31 @@ public class TimetableController {
                     .collect(Collectors.toList());
         }
         if (filterAy != null && !filterAy.isEmpty()) {
-            entries = entries.stream()
+            List<TimetableEntry> ayMatched = entries.stream()
                     .filter(e -> e.getAcademicYear() == null || e.getAcademicYear().isBlank()
                             || AcademicYearUtils.academicYearMatches(e.getAcademicYear(), filterAy))
                     .collect(Collectors.toList());
+            if (!ayMatched.isEmpty() || strictAyRequested || entries.isEmpty()) {
+                entries = ayMatched;
+            } else {
+                // Caller queried without an explicit academicYear (e.g. ?semester=3) while Section's active AY moved on;
+                // fall back to the most recent academicYear actually present within that semester's rows.
+                String fallbackEntryAy = null;
+                for (int idx = entries.size() - 1; idx >= 0; idx--) {
+                    String candAy = AcademicYearUtils.normalizeAcademicYear(entries.get(idx).getAcademicYear());
+                    if (!candAy.isEmpty()) {
+                        fallbackEntryAy = candAy;
+                        break;
+                    }
+                }
+                if (fallbackEntryAy != null) {
+                    final String targetFallbackAy = fallbackEntryAy;
+                    entries = entries.stream()
+                            .filter(e -> e.getAcademicYear() == null || e.getAcademicYear().isBlank()
+                                    || AcademicYearUtils.academicYearMatches(e.getAcademicYear(), targetFallbackAy))
+                            .collect(Collectors.toList());
+                }
+            }
         }
         return ResponseEntity.ok(entries.stream()
                 .map(timetableGeneratorService::convertToDto)
@@ -448,9 +481,11 @@ public class TimetableController {
         try {
             String sectionName = (String) request.get("section");
             Integer semester = parseOptionalInteger(request.get("semester"));
+            String academicYear = request.get("academicYear") != null ? request.get("academicYear").toString() : null;
             @SuppressWarnings("unchecked")
             java.util.Map<String, java.util.Map<String, String>> gridData = (java.util.Map<String, java.util.Map<String, String>>) request.get("grid");
-            List<java.util.Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(sectionName, semester, gridData);
+            List<java.util.Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
+                    sectionName, semester, academicYear, gridData);
             return ResponseEntity.ok(java.util.Map.of(
                     "hasConflicts", !conflicts.isEmpty(),
                     "conflicts", conflicts));
@@ -478,8 +513,9 @@ public class TimetableController {
                     ? (List<java.util.Map<String, Object>>) request.get("courseCatalog")
                     : null;
             String layoutJson = extractLayoutJson(request);
+            boolean allowConflictOverride = parseOptionalBoolean(request.get("allowConflictOverride"));
             java.util.Map<String, Object> result = excelImportService.saveManualTimetable(
-                    sectionName, semester, academicYear, yearLevel, batchStartYear, gridData, layoutJson, courseCatalog);
+                    sectionName, semester, academicYear, yearLevel, batchStartYear, gridData, layoutJson, courseCatalog, allowConflictOverride);
             return ResponseEntity.ok(result);
         } catch (com.smarttimetable.faculty.service.FacultyTimetableSyncService.FacultyConflictException conflictEx) {
             return ResponseEntity.status(409).body(java.util.Map.of(

@@ -575,6 +575,21 @@ public class ExcelImportService {
             Map<String, Map<String, String>> gridData,
             String layoutJson,
             List<Map<String, Object>> courseCatalog) throws Exception {
+        return saveManualTimetable(sectionName, explicitSemester, explicitAcademicYear, explicitYearLevel,
+                explicitBatchStartYear, gridData, layoutJson, courseCatalog, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveManualTimetable(
+            String sectionName,
+            Integer explicitSemester,
+            String explicitAcademicYear,
+            Integer explicitYearLevel,
+            Integer explicitBatchStartYear,
+            Map<String, Map<String, String>> gridData,
+            String layoutJson,
+            List<Map<String, Object>> courseCatalog,
+            boolean allowConflictOverride) throws Exception {
         String cleanSection = (sectionName != null && !sectionName.trim().isEmpty()) ? sectionName.trim() : "II CSE C";
         Section section = sectionRepository.findBySectionName(cleanSection).orElse(null);
 
@@ -583,7 +598,8 @@ public class ExcelImportService {
             String yr = tokens.length >= 1 ? tokens[0] : "II";
             String dp = tokens.length >= 2 ? tokens[1] : "CSE";
             String sc = tokens.length >= 3 ? tokens[2] : "A";
-            return assignUploadedClassTimetable(dp, yr, sc, cleanSection, null, explicitSemester, explicitAcademicYear, explicitBatchStartYear, gridData, layoutJson, courseCatalog);
+            return assignUploadedClassTimetable(dp, yr, sc, cleanSection, null, explicitSemester, explicitAcademicYear,
+                    explicitBatchStartYear, gridData, layoutJson, courseCatalog, allowConflictOverride);
         }
 
         int semester = (explicitSemester != null && explicitSemester >= 1 && explicitSemester <= 8)
@@ -602,14 +618,16 @@ public class ExcelImportService {
         }
         section = sectionRepository.save(section);
 
-        List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
-                section.getSectionName(), semester, gridData);
-        if (!conflicts.isEmpty()) {
-            throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
+        if (!allowConflictOverride) {
+            List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
+                    section.getSectionName(), semester, resolvedAcademicYear, gridData);
+            if (!conflicts.isEmpty()) {
+                throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
+            }
         }
         upsertSectionSemesterSnapshot(section, semester, resolvedAcademicYear, yearLevel, explicitBatchStartYear, layoutJson);
         Map<String, Object> syncSummary = syncTimetableResourcesToDb(section, semester, gridData, courseCatalog);
-        int savedCount = replaceSectionTimetableFromGrid(section, semester, resolvedAcademicYear, gridData);
+        int savedCount = replaceSectionTimetableFromGrid(section, semester, resolvedAcademicYear, gridData, allowConflictOverride);
 
         Map<String, Object> response = new LinkedHashMap<>();
         String syncNotice = String.valueOf(syncSummary.getOrDefault("facultySyncNotice", "")).trim();
@@ -692,6 +710,25 @@ public class ExcelImportService {
             Map<String, Map<String, String>> gridData,
             String layoutJson,
             List<Map<String, Object>> courseCatalog) throws Exception {
+        return assignUploadedClassTimetable(
+                deptCodeOrName, yearRomanOrNum, secCode, sectionName, classAdvisorUsernameOrName,
+                explicitSemester, explicitAcademicYear, explicitBatchStartYear, gridData, layoutJson, courseCatalog, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> assignUploadedClassTimetable(
+            String deptCodeOrName,
+            String yearRomanOrNum,
+            String secCode,
+            String sectionName,
+            String classAdvisorUsernameOrName,
+            Integer explicitSemester,
+            String explicitAcademicYear,
+            Integer explicitBatchStartYear,
+            Map<String, Map<String, String>> gridData,
+            String layoutJson,
+            List<Map<String, Object>> courseCatalog,
+            boolean allowConflictOverride) throws Exception {
 
         String cleanDept = (deptCodeOrName != null && !deptCodeOrName.trim().isEmpty()) ? deptCodeOrName.trim() : "CSE";
         String cleanYear = (yearRomanOrNum != null && !yearRomanOrNum.trim().isEmpty()) ? yearRomanOrNum.trim() : "II";
@@ -787,13 +824,15 @@ public class ExcelImportService {
         }
 
         // 5. Auto-persist new subjects, venues, and faculty for suggestions & resource lists, then replace section timetable
-        List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
-                targetSectionName, semester, gridData);
-        if (!conflicts.isEmpty()) {
-            throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
+        if (!allowConflictOverride) {
+            List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
+                    targetSectionName, semester, resolvedAcademicYear, gridData);
+            if (!conflicts.isEmpty()) {
+                throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
+            }
         }
         Map<String, Object> syncSummary = syncTimetableResourcesToDb(section, semester, gridData, courseCatalog);
-        int savedCount = replaceSectionTimetableFromGrid(section, semester, resolvedAcademicYear, gridData);
+        int savedCount = replaceSectionTimetableFromGrid(section, semester, resolvedAcademicYear, gridData, allowConflictOverride);
 
         Map<String, Object> response = new LinkedHashMap<>();
         String syncNotice = String.valueOf(syncSummary.getOrDefault("facultySyncNotice", "")).trim();
@@ -857,13 +896,19 @@ public class ExcelImportService {
     }
 
     private int replaceSectionTimetableFromGrid(Section section, int semester, String academicYear, Map<String, Map<String, String>> gridData) {
-        List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
-                section != null ? section.getSectionName() : "", semester, gridData);
-        if (!conflicts.isEmpty()) {
-            throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
+        return replaceSectionTimetableFromGrid(section, semester, academicYear, gridData, false);
+    }
+
+    private int replaceSectionTimetableFromGrid(Section section, int semester, String academicYear, Map<String, Map<String, String>> gridData, boolean allowConflictOverride) {
+        String normAy = resolveTargetAcademicYear(academicYear, section);
+        if (!allowConflictOverride) {
+            List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
+                    section != null ? section.getSectionName() : "", semester, normAy, gridData);
+            if (!conflicts.isEmpty()) {
+                throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
+            }
         }
 
-        String normAy = resolveTargetAcademicYear(academicYear, section);
         List<TimetableEntry> existing = findSectionEntriesForSemesterAndAy(section, semester, normAy);
         List<Teacher> allTeachersBefore = teacherRepository.findAll();
         Map<String, SlotDiffSnapshot> beforeMap = snapshotSectionSlots(existing, allTeachersBefore);
@@ -1416,9 +1461,17 @@ public class ExcelImportService {
         }
         List<Subject> existingCoreSubjects = new ArrayList<>(subjectRepository.findAll());
         Set<Long> referencedSubjectIds = new HashSet<>();
+        Set<Long> referencedRoomIds = new HashSet<>();
+        Set<Long> referencedLabIds = new HashSet<>();
         for (TimetableEntry entry : timetableRepository.findAll()) {
             if (entry.getSubject() != null && entry.getSubject().getId() != null) {
                 referencedSubjectIds.add(entry.getSubject().getId());
+            }
+            if (entry.getClassroom() != null && entry.getClassroom().getId() != null) {
+                referencedRoomIds.add(entry.getClassroom().getId());
+            }
+            if (entry.getLaboratory() != null && entry.getLaboratory().getId() != null) {
+                referencedLabIds.add(entry.getLaboratory().getId());
             }
         }
         Iterator<Subject> coreIt = existingCoreSubjects.iterator();
@@ -1451,7 +1504,26 @@ public class ExcelImportService {
             }
         }
         List<Classroom> existingRooms = new ArrayList<>(classroomRepository.findAll());
+        Iterator<Classroom> roomIt = existingRooms.iterator();
+        while (roomIt.hasNext()) {
+            Classroom rm = roomIt.next();
+            String rn = rm.getRoomNumber() != null ? rm.getRoomNumber().trim() : "";
+            if ((!isValidVenueName(rn) || "Respective COE".equalsIgnoreCase(rn))
+                    && rm.getId() != null && !referencedRoomIds.contains(rm.getId())) {
+                classroomRepository.delete(rm);
+                roomIt.remove();
+            }
+        }
         List<Laboratory> existingLabs = new ArrayList<>(laboratoryRepository.findAll());
+        Iterator<Laboratory> labIt = existingLabs.iterator();
+        while (labIt.hasNext()) {
+            Laboratory lb = labIt.next();
+            String ln = lb.getLabName() != null ? lb.getLabName().trim() : "";
+            if (!isValidVenueName(ln) && lb.getId() != null && !referencedLabIds.contains(lb.getId())) {
+                laboratoryRepository.delete(lb);
+                labIt.remove();
+            }
+        }
         List<Teacher> allTeachers = new ArrayList<>(teacherRepository.findAll());
 
         // Gather all distinct (shortName, subjectCode, title, faculty, venue) entries from courseCatalog first, then grid cells

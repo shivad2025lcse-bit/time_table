@@ -1122,25 +1122,37 @@ public class FacultyTimetableSyncService {
                 item.put("day", day);
                 item.put("slotNumber", slotNum);
                 item.put("period", gridKeyForSlotNumber(slotNum));
+                item.put("semester", entry.getSemester() != null ? entry.getSemester() : entry.getSection().getSemester());
+                item.put("academicYear", entry.getAcademicYear() != null ? entry.getAcademicYear() : entry.getSection().getActiveAcademicYear());
                 result.add(item);
             }
         }
         return result;
     }
 
-    /**
-     * Checks whether any cell in gridData assigns a faculty member who is already assigned
-     * to another class/section on the same day and period.
-     */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> findGridFacultyConflicts(
             String targetSectionName,
             Integer targetSemester,
             Map<String, Map<String, String>> gridData) {
+        return findGridFacultyConflicts(targetSectionName, targetSemester, null, gridData);
+    }
+
+    /**
+     * Checks whether any cell in gridData assigns a faculty member who is already assigned
+     * to another class/section in the same semester parity & academic year on the same day and period.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> findGridFacultyConflicts(
+            String targetSectionName,
+            Integer targetSemester,
+            String targetAcademicYear,
+            Map<String, Map<String, String>> gridData) {
         if (gridData == null || gridData.isEmpty()) {
             return Collections.emptyList();
         }
         String cleanTarget = targetSectionName != null ? targetSectionName.trim() : "";
+        String normTargetAy = AcademicYearUtils.normalizeAcademicYear(targetAcademicYear);
         List<Teacher> allTeachers = teacherRepository.findAll();
         List<TimetableEntry> activeEntries = filterActiveSemesterEntries(timetableRepository.findAll());
 
@@ -1150,6 +1162,19 @@ public class FacultyTimetableSyncService {
             String secName = (existing.getSection() != null && existing.getSection().getSectionName() != null)
                     ? existing.getSection().getSectionName().trim() : "";
             if (!cleanTarget.isEmpty() && secName.equalsIgnoreCase(cleanTarget)) {
+                continue;
+            }
+            Integer existingSem = existing.getSemester() != null ? existing.getSemester()
+                    : (existing.getSection() != null ? existing.getSection().getSemester() : null);
+            if (targetSemester != null && existingSem != null && (targetSemester % 2) != (existingSem % 2)) {
+                continue;
+            }
+            String existingAy = AcademicYearUtils.normalizeAcademicYear(
+                    existing.getAcademicYear() != null && !existing.getAcademicYear().isBlank()
+                            ? existing.getAcademicYear()
+                            : (existing.getSection() != null ? existing.getSection().getActiveAcademicYear() : ""));
+            if (!normTargetAy.isEmpty() && !existingAy.isEmpty()
+                    && !AcademicYearUtils.academicYearMatches(normTargetAy, existingAy)) {
                 continue;
             }
             String day = normalizeDay(existing.getDay());
@@ -1357,6 +1382,7 @@ public class FacultyTimetableSyncService {
             return 2000;
         }
 
+        int qGender = detectTitleGender(cleanedQuery);
         String qCompact = compactNameWithoutTitle(cleanedQuery);
         List<String> qTokens = nameTokensWithoutTitle(cleanedQuery);
         if (qTokens.isEmpty()) return 0;
@@ -1370,6 +1396,10 @@ public class FacultyTimetableSyncService {
 
         int best = 0;
         for (String cand : teacherCandidateNames(t)) {
+            int cGender = detectTitleGender(cand);
+            if (qGender != 0 && cGender != 0 && qGender != cGender) {
+                continue;
+            }
             String cCompact = compactNameWithoutTitle(cand);
             List<String> cTokens = nameTokensWithoutTitle(cand);
             if (cTokens.isEmpty()) continue;
@@ -1391,37 +1421,58 @@ public class FacultyTimetableSyncService {
             String cLongJoined = String.join("", cLong);
             String cPhonetic = phoneticKey(cLongJoined);
 
-            boolean initialsCompatible = qInitials.isEmpty() || cInitials.isEmpty()
-                    || qInitials.stream().anyMatch(cInitials::contains);
-            boolean initialsExact = !qInitials.isEmpty() && qInitials.equals(cInitials);
             boolean initialsConflict = !qInitials.isEmpty() && !cInitials.isEmpty()
                     && qInitials.stream().noneMatch(cInitials::contains);
             if (initialsConflict) {
                 continue;
             }
 
-            if (!qLongJoined.isEmpty() && qLongJoined.equals(cLongJoined)) {
+            // Extra full words in C not in Q must match an initial in Q (prevent "Karthick R" matching "Ms.Nithya Karthick")
+            List<String> extraC = cLong.stream().filter(tok -> tok.length() >= 3 && !qLong.contains(tok)).toList();
+            List<String> extraQ = qLong.stream().filter(tok -> tok.length() >= 3 && !cLong.contains(tok)).toList();
+            boolean qInitCoversExtraC = extraC.stream().allMatch(ew -> qInitials.contains(ew.substring(0, 1)));
+            boolean cInitCoversExtraQ = extraQ.stream().allMatch(qw -> cInitials.contains(qw.substring(0, 1)));
+            boolean unmatchedExtraConflict = !extraC.isEmpty() && !qInitCoversExtraC
+                    || (!extraQ.isEmpty() && !cInitCoversExtraQ);
+            boolean longSubsetStrictOk = !unmatchedExtraConflict
+                    && (extraC.isEmpty() || qInitials.stream().allMatch(qi ->
+                        cInitials.contains(qi) || extraC.stream().anyMatch(ew -> ew.startsWith(qi))))
+                    && (extraQ.isEmpty() || cInitials.stream().allMatch(ci ->
+                        qInitials.contains(ci) || extraQ.stream().anyMatch(qw -> qw.startsWith(ci))));
+
+            if (!qLongJoined.isEmpty() && qLongJoined.equals(cLongJoined) && (qInitials.isEmpty() || cInitials.isEmpty() || qInitials.stream().anyMatch(cInitials::contains))) {
+                boolean initialsExact = !qInitials.isEmpty() && qInitials.equals(cInitials);
                 best = Math.max(best, initialsExact ? 1150 : 950);
                 continue;
             }
-            if (qPhonetic.length() >= 4 && qPhonetic.equals(cPhonetic)) {
+            if (qPhonetic.length() >= 4 && qPhonetic.equals(cPhonetic) && (qInitials.isEmpty() || cInitials.isEmpty() || qInitials.stream().anyMatch(cInitials::contains))) {
+                boolean initialsExact = !qInitials.isEmpty() && qInitials.equals(cInitials);
                 best = Math.max(best, initialsExact ? 1100 : 900);
                 continue;
             }
 
             List<String> qMain = qTokens.stream().filter(tok -> tok.length() >= 3).toList();
-            if (!qMain.isEmpty() && qMain.stream().allMatch(cTokens::contains) && initialsCompatible) {
+            if (!qMain.isEmpty() && qMain.stream().allMatch(cTokens::contains) && longSubsetStrictOk) {
+                boolean initialsExact = !qInitials.isEmpty() && qInitials.equals(cInitials);
                 int s = 700 + (initialsExact ? 200 : 0) + qMain.size() * 20;
                 best = Math.max(best, s);
                 continue;
             }
 
             if (qPhonetic.length() >= 5 && cPhonetic.length() >= 5
-                    && (cPhonetic.contains(qPhonetic) || qPhonetic.contains(cPhonetic)) && initialsCompatible) {
+                    && qPhonetic.equals(cPhonetic) && longSubsetStrictOk) {
                 best = Math.max(best, 400);
             }
         }
         return best;
+    }
+
+    private int detectTitleGender(String raw) {
+        if (raw == null) return 0;
+        String s = raw.trim().toLowerCase(Locale.ROOT);
+        if (s.matches("^(?:mr)\\.?\\s*.*")) return 1;
+        if (s.matches("^(?:ms|mrs|miss|smt)\\.?\\s*.*")) return -1;
+        return 0;
     }
 
     private String phoneticKey(String s) {

@@ -2,6 +2,7 @@ package com.smarttimetable.admin.service;
 
 import com.smarttimetable.admin.dto.ConflictDetailDto;
 import com.smarttimetable.admin.dto.ConflictReportDto;
+import com.smarttimetable.common.util.AcademicYearUtils;
 import com.smarttimetable.faculty.entity.FacultyAvailability;
 import com.smarttimetable.faculty.repository.FacultyAvailabilityRepository;
 import com.smarttimetable.faculty.service.FacultyTimetableSyncService;
@@ -25,10 +26,20 @@ public class ConflictService {
     private FacultyTimetableSyncService facultyTimetableSyncService;
 
     private String safeTeacherName(TimetableEntry e) {
-        if (e.getAssignedFaculty() != null && !e.getAssignedFaculty().isBlank() && !"-".equals(e.getAssignedFaculty().trim())) {
-            return e.getAssignedFaculty().trim();
+        if (e.getAssignedFaculty() != null) {
+            String af = e.getAssignedFaculty().trim();
+            if ("-".equals(af) || "FREE".equalsIgnoreCase(af) || "TBA".equalsIgnoreCase(af) || af.isEmpty()) {
+                return "Unassigned";
+            }
+            return af;
         }
         return e.getTeacher() != null && e.getTeacher().getName() != null ? e.getTeacher().getName() : "Unassigned";
+    }
+
+    private static boolean isSharedVirtualLab(String labName) {
+        if (labName == null) return false;
+        String clean = labName.trim().toLowerCase(Locale.ROOT);
+        return clean.contains("respective") || "library".equals(clean) || clean.startsWith("coe based");
     }
 
     private String safeSectionName(TimetableEntry e) {
@@ -61,7 +72,15 @@ public class ConflictService {
                 continue;
             }
             String normDay = e.getDay().trim().toLowerCase(Locale.ROOT);
-            String slotKey = normDay + "_" + e.getTimeSlot().getId();
+            Integer sem = e.getSemester() != null ? e.getSemester()
+                    : (e.getSection() != null ? e.getSection().getSemester() : null);
+            String termParity = sem != null ? ("P" + (sem % 2)) : "P_ALL";
+            String normAy = AcademicYearUtils.normalizeAcademicYear(
+                    e.getAcademicYear() != null && !e.getAcademicYear().isBlank()
+                            ? e.getAcademicYear()
+                            : (e.getSection() != null ? e.getSection().getActiveAcademicYear() : ""));
+            String termPrefix = termParity + "_" + (normAy.isEmpty() ? "AY_ALL" : normAy) + "_";
+            String slotKey = termPrefix + normDay + "_" + e.getTimeSlot().getId();
 
             String af = e.getAssignedFaculty() != null ? e.getAssignedFaculty().trim() : "";
             boolean realTeacher = e.getTeacher() != null && !"-".equals(af) && !"TBA".equalsIgnoreCase(af);
@@ -76,7 +95,7 @@ public class ConflictService {
                 roomSlotMap.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
             }
 
-            if (e.getLaboratory() != null) {
+            if (e.getLaboratory() != null && !isSharedVirtualLab(e.getLaboratory().getLabName())) {
                 String key = "L_" + e.getLaboratory().getId() + "_" + slotKey;
                 labSlotMap.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
             }

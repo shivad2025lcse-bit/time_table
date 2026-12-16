@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import "./index.css";
 
-const EXPECTED_LEGACY_VER = "90";
+const EXPECTED_LEGACY_VER = "94";
 
 export default function DashboardLayout() {
     const location = useLocation();
@@ -3227,7 +3227,7 @@ export default function DashboardLayout() {
                                                 <form id="adminViewEditTimetableForm" onSubmit={(e) => { e.preventDefault(); if (window.submitAdminViewEditTimetable) window.submitAdminViewEditTimetable(); }}>
                                                     <div className="mb-3">
                                                         <label className="form-label small text-muted">Batch Start Year <span className="text-danger">*</span></label>
-                                                        <input type="number" id="avtBatchInput" className="form-control bg-dark text-white border-secondary" min="2020" max="3000" defaultValue="2023" required />
+                                                        <input type="number" id="avtBatchInput" className="form-control bg-dark text-white border-secondary" min="2020" max="3000" defaultValue="2023" required onInput={(e) => { e.target.dataset.userEdited = '1'; }} />
                                                     </div>
                                                     <div className="mb-3">
                                                         <label className="form-label small text-muted">Department <span className="text-danger">*</span></label>
@@ -3237,7 +3237,7 @@ export default function DashboardLayout() {
                                                     </div>
                                                     <div className="mb-3">
                                                         <label className="form-label small text-muted">Section <span className="text-danger">*</span></label>
-                                                        <select id="avtSectionSelect" className="form-select bg-dark text-white border-secondary" required>
+                                                        <select id="avtSectionSelect" className="form-select bg-dark text-white border-secondary" required onChange={(e) => window.avtSectionChanged && window.avtSectionChanged(e.target.value)}>
                                                             <option value="">Select Department First...</option>
                                                         </select>
                                                     </div>
@@ -3248,6 +3248,7 @@ export default function DashboardLayout() {
                                                             const semSelect = document.getElementById('avtSemesterSelect');
                                                             if (semSelect && !isNaN(y)) {
                                                                 semSelect.value = (y * 2 - 1).toString(); // e.g. Year 1 -> Sem 1
+                                                                if (window.avtSemesterChanged) window.avtSemesterChanged(semSelect.value);
                                                             }
                                                         }}>
                                                             <option value="1">1st Year</option>
@@ -3258,7 +3259,7 @@ export default function DashboardLayout() {
                                                     </div>
                                                     <div className="mb-3">
                                                         <label className="form-label small text-muted">Semester <span className="text-danger">*</span></label>
-                                                        <select id="avtSemesterSelect" className="form-select bg-dark text-white border-secondary" required>
+                                                        <select id="avtSemesterSelect" className="form-select bg-dark text-white border-secondary" required onChange={(e) => window.avtSemesterChanged && window.avtSemesterChanged(e.target.value)}>
                                                             <option value="1">I Semester</option>
                                                             <option value="2">II Semester</option>
                                                             <option value="3">III Semester</option>
@@ -3271,7 +3272,7 @@ export default function DashboardLayout() {
                                                     </div>
                                                     <div className="mb-3">
                                                         <label className="form-label small text-muted">Academic Year <span className="text-danger">*</span></label>
-                                                        <input type="text" id="avtAcademicYearInput" list="avtAySuggestions" className="form-control bg-dark text-white border-secondary" defaultValue="2026-2027" placeholder="e.g. 2026-2027 or 2026" required />
+                                                        <input type="text" id="avtAcademicYearInput" list="avtAySuggestions" className="form-control bg-dark text-white border-secondary" defaultValue="2026-2027" placeholder="e.g. 2026-2027 or 2026" required onInput={(e) => { e.target.dataset.userEdited = '1'; }} />
                                                         <datalist id="avtAySuggestions">
                                                             <option value="2025-2026" />
                                                             <option value="2026-2027" />
