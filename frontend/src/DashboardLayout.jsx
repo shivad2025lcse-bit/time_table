@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import "./index.css";
 
-const EXPECTED_LEGACY_VER = "96";
+const EXPECTED_LEGACY_VER = "97";
 
 export default function DashboardLayout() {
     const location = useLocation();
@@ -579,6 +579,7 @@ export default function DashboardLayout() {
                                         </button>
                                         <ul className="dropdown-menu dropdown-menu-dark shadow w-100">
                                             <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetablePNG?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-image me-2 text-info"></i> PNG Image</a></li>
+                                            <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetableExcel?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-excel me-2 text-success"></i> Excel Spreadsheet (.xlsx)</a></li>
                                             <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.exportTimetableCSV?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-csv me-2 text-success"></i> CSV Spreadsheet</a></li>
                                             <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); (window.printTimetableOnly ? window.printTimetableOnly() : window.print()); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-pdf me-2 text-danger"></i> Print / PDF</a></li>
                                         </ul>
@@ -631,6 +632,7 @@ export default function DashboardLayout() {
                                     </button>
                                     <ul className="dropdown-menu dropdown-menu-dark shadow w-100">
                                         <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetablePNG?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-image me-2 text-info"></i> PNG Image</a></li>
+                                        <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetableExcel?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-excel me-2 text-success"></i> Excel Spreadsheet (.xlsx)</a></li>
                                         <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.exportTimetableCSV?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-csv me-2 text-success"></i> CSV Spreadsheet</a></li>
                                         <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); (window.printTimetableOnly ? window.printTimetableOnly() : window.print()); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-pdf me-2 text-danger"></i> Print / PDF</a></li>
                                     </ul>
@@ -1374,10 +1376,10 @@ export default function DashboardLayout() {
                                                                     <input type="text" id="rsRoomNumber" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. 204" />
                                                                 </div>
                                                             </div>
-                                                            <div className="row g-2 mb-3">
+                                                            <div className="row g-2 mb-2">
                                                                 <div className="col-md-3">
                                                                     <label className="form-label small">Department <span className="text-danger">*</span></label>
-                                                                    <input type="text" id="rsDept" list="deptDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. CSE" autoComplete="off" />
+                                                                    <input type="text" id="rsDept" list="deptDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. CSE" autoComplete="off" onChange={() => window.syncStudentEnrollmentFormCohort?.('rs', 'section')} />
                                                                 </div>
                                                                 <div className="col-md-3">
                                                                     <label className="form-label small">Class <span className="text-danger">*</span></label>
@@ -1385,11 +1387,29 @@ export default function DashboardLayout() {
                                                                 </div>
                                                                 <div className="col-md-3">
                                                                     <label className="form-label small">Section <span className="text-danger">*</span></label>
-                                                                    <input type="text" id="rsSection" list="sectionDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. II CSE C" autoComplete="off" />
+                                                                    <input type="text" id="rsSection" list="sectionDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. II CSE C" autoComplete="off" onChange={() => window.syncStudentEnrollmentFormCohort?.('rs', 'section')} />
                                                                 </div>
                                                                 <div className="col-md-3">
                                                                     <label className="form-label small">Semester <span className="text-danger">*</span></label>
-                                                                    <input type="number" id="rsSemester" className="form-control form-control-sm bg-dark text-white" required min="1" max="8" defaultValue="3" />
+                                                                    <input type="number" id="rsSemester" className="form-control form-control-sm bg-dark text-white" required min="1" max="8" defaultValue="3" onChange={() => window.syncStudentEnrollmentFormCohort?.('rs', 'semester')} />
+                                                                </div>
+                                                            </div>
+                                                            <div className="row g-2 mb-3">
+                                                                <div className="col-md-4">
+                                                                    <label className="form-label small">Admission Type</label>
+                                                                    <select id="rsEntryType" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="REGULAR" onChange={() => window.syncStudentEnrollmentFormCohort?.('rs', 'entryType')}>
+                                                                        <option value="REGULAR">Regular</option>
+                                                                        <option value="LATERAL_ENTRY">Lateral Entry (Direct 2nd Year)</option>
+                                                                    </select>
+                                                                </div>
+                                                                <div className="col-md-4">
+                                                                    <label className="form-label small">Joining / Credential Date</label>
+                                                                    <input type="date" id="rsEnrollmentDate" className="form-control form-control-sm bg-dark text-white border-secondary" defaultValue={new Date().toISOString().slice(0, 10)} onChange={() => window.syncStudentEnrollmentFormCohort?.('rs', 'date')} />
+                                                                </div>
+                                                                <div className="col-md-4 d-flex align-items-end">
+                                                                    <div id="rsBatchPreview" className="small text-info fw-semibold py-1 px-2 rounded border border-info w-100 text-truncate" style={{ fontSize: '0.75rem' }}>
+                                                                        Auto Batch &amp; Academic Year
+                                                                    </div>
                                                                 </div>
                                                             </div>
                                                             <button type="submit" className="btn btn-sm btn-warning font-semibold"><i className="fa-solid fa-check me-1"></i> Save Student</button>
@@ -2873,10 +2893,10 @@ export default function DashboardLayout() {
                                                             </select>
                                                         </div>
                                                     </div>
-                                                    <div className="row g-2 mb-3">
+                                                    <div className="row g-2 mb-2">
                                                         <div className="col-md-3">
                                                             <label className="form-label small">Department <span className="text-danger">*</span></label>
-                                                            <input type="text" id="msDept" list="deptDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. CSE" autoComplete="off" />
+                                                            <input type="text" id="msDept" list="deptDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. CSE" autoComplete="off" onChange={() => window.syncStudentEnrollmentFormCohort?.('ms', 'section')} />
                                                             <datalist id="deptDatalist"></datalist>
                                                         </div>
                                                         <div className="col-md-3">
@@ -2886,12 +2906,30 @@ export default function DashboardLayout() {
                                                         </div>
                                                         <div className="col-md-3">
                                                             <label className="form-label small">Section <span className="text-danger">*</span></label>
-                                                            <input type="text" id="msSection" list="sectionDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. II CSE C" autoComplete="off" />
+                                                            <input type="text" id="msSection" list="sectionDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. II CSE C" autoComplete="off" onChange={() => window.syncStudentEnrollmentFormCohort?.('ms', 'section')} />
                                                             <datalist id="sectionDatalist"></datalist>
                                                         </div>
                                                         <div className="col-md-3">
                                                             <label className="form-label small">Semester <span className="text-danger">*</span></label>
-                                                            <input type="number" id="msSemester" className="form-control form-control-sm bg-dark text-white" required min="1" max="8" defaultValue="3" />
+                                                            <input type="number" id="msSemester" className="form-control form-control-sm bg-dark text-white" required min="1" max="8" defaultValue="3" onChange={() => window.syncStudentEnrollmentFormCohort?.('ms', 'semester')} />
+                                                        </div>
+                                                    </div>
+                                                    <div className="row g-2 mb-3">
+                                                        <div className="col-md-4">
+                                                            <label className="form-label small">Admission Type</label>
+                                                            <select id="msEntryType" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="REGULAR" onChange={() => window.syncStudentEnrollmentFormCohort?.('ms', 'entryType')}>
+                                                                <option value="REGULAR">Regular</option>
+                                                                <option value="LATERAL_ENTRY">Lateral Entry (Direct 2nd Year)</option>
+                                                            </select>
+                                                        </div>
+                                                        <div className="col-md-4">
+                                                            <label className="form-label small">Joining / Credential Date</label>
+                                                            <input type="date" id="msEnrollmentDate" className="form-control form-control-sm bg-dark text-white border-secondary" defaultValue={new Date().toISOString().slice(0, 10)} onChange={() => window.syncStudentEnrollmentFormCohort?.('ms', 'date')} />
+                                                        </div>
+                                                        <div className="col-md-4 d-flex align-items-end">
+                                                            <div id="msBatchPreview" className="small text-info fw-semibold py-1 px-2 rounded border border-info w-100 text-truncate" style={{ fontSize: '0.75rem' }}>
+                                                                Auto Batch &amp; Academic Year
+                                                            </div>
                                                         </div>
                                                     </div>
                                                     <button type="submit" className="btn btn-sm btn-primary w-100"><i className="fa-solid fa-plus me-1"></i> Add Student</button>

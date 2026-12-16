@@ -774,4 +774,141 @@ class SemesterAcademicYearIsolationTests {
             assertThat(n.getSectionName()).isEqualTo("II ZZT B");
         });
     }
+
+    @Test
+    void studentBatchAcademicYearProgressesAcrossSemestersAndLateralEntryAlignsWithClassmates() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+
+        // 1. Enroll regular 1st-year student in 2026 -> Batch 2026-2030, Sem 1, AY 2026-2027
+        String regStudentPayload = """
+            {
+              "registerNumber": "718126100001",
+              "rollNumber": "26CS001",
+              "firstName": "Aarav Batch26",
+              "lastName": "",
+              "email": "aarav26@test.edu",
+              "collegeEmail": "aarav26@sece.ac.in",
+              "phone": "9876543210",
+              "parentPhone1": "9876543211",
+              "residentType": "Day Scholar",
+              "semester": 1,
+              "entryType": "REGULAR",
+              "enrollmentDate": "2026-12-16",
+              "department": { "name": "CSE" },
+              "course": { "name": "BTECH-CSE" },
+              "section": { "sectionName": "I ZZT A" }
+            }
+            """;
+        mockMvc.perform(post("/api/students")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(regStudentPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.batchStartYear").value(2026))
+                .andExpect(jsonPath("$.semester").value(1))
+                .andExpect(jsonPath("$.academicYear").value("2026-2027"))
+                .andExpect(jsonPath("$.entryType").value("REGULAR"))
+                .andExpect(jsonPath("$.enrollmentDate").value("2026-12-16"));
+
+        Student aarav = studentRepository.findByRegisterNumber("718126100001").orElseThrow();
+        String aaravJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("718126100001"), "ROLE_STUDENT");
+
+        // Student dashboard reports 2026-2030 cohort & 2026-2027 AY in Year 1
+        mockMvc.perform(get("/api/student/dashboard/current").header("Authorization", "Bearer " + aaravJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.student.batchStartYear").value(2026))
+                .andExpect(jsonPath("$.student.batchEndYear").value(2030))
+                .andExpect(jsonPath("$.student.academicYear").value("2026-2027"));
+
+        // Credentials endpoint exposes batch, AY & creation date for verification
+        mockMvc.perform(get("/api/admin/credentials").param("role", "STUDENT")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.username=='718126100001')].batch", hasItem("2026-2030")))
+                .andExpect(jsonPath("$[?(@.username=='718126100001')].academicYear", hasItem("2026-2027")))
+                .andExpect(jsonPath("$[?(@.username=='718126100001')].enrollmentDate", hasItem("2026-12-16")));
+
+        // 2. Promote Aarav to Sem 3 (2nd Year -> 2027-2028), Sem 5 (3rd Year -> 2028-2029), Sem 7 (4th Year -> 2029-2030)
+        int[][] expectedProgression = { {3, 2027}, {5, 2028}, {7, 2029} };
+        for (int[] step : expectedProgression) {
+            int nextSem = step[0];
+            String expectedAy = step[1] + "-" + (step[1] + 1);
+            String promoPayload = """
+                {
+                  "studentIds": [%d],
+                  "newSemester": %d,
+                  "note": "Promoted"
+                }
+                """.formatted(aarav.getId(), nextSem);
+            mockMvc.perform(post("/api/students/bulk-semester")
+                            .header("Authorization", "Bearer " + adminJwt)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(promoPayload))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.students[0].semester").value(nextSem))
+                    .andExpect(jsonPath("$.students[0].academicYear").value(expectedAy));
+
+            mockMvc.perform(get("/api/student/dashboard/current").header("Authorization", "Bearer " + aaravJwt))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.student.semester").value(nextSem))
+                    .andExpect(jsonPath("$.student.academicYear").value(expectedAy))
+                    .andExpect(jsonPath("$.student.batchStartYear").value(2026));
+        }
+
+        // 3. Lateral Entry (Direct 2nd Year) joining an existing 2nd-year class (II ZZT L with Sem 4, Batch 2025-2029, AY 2026-2027)
+        String basePeerPayload = """
+            {
+              "registerNumber": "718125100002",
+              "rollNumber": "25CS002",
+              "firstName": "Existing Peer",
+              "lastName": "",
+              "email": "peer25@test.edu",
+              "collegeEmail": "peer25@sece.ac.in",
+              "phone": "9876543220",
+              "parentPhone1": "9876543221",
+              "residentType": "Day Scholar",
+              "semester": 4,
+              "batchStartYear": 2025,
+              "academicYear": "2026-2027",
+              "department": { "name": "CSE" },
+              "course": { "name": "BTECH-CSE" },
+              "section": { "sectionName": "II ZZT L" }
+            }
+            """;
+        mockMvc.perform(post("/api/students")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(basePeerPayload))
+                .andExpect(status().isOk());
+
+        // Enroll lateral entry student (even if default semester=1 or 3 was passed) -> verified against II ZZT L classmates -> Sem 4, Batch 2025, AY 2026-2027
+        String lateralPayload = """
+            {
+              "registerNumber": "718125500099",
+              "rollNumber": "25CSL99",
+              "firstName": "Kavin Lateral",
+              "lastName": "",
+              "email": "kavinlat@test.edu",
+              "collegeEmail": "kavinlat@sece.ac.in",
+              "phone": "9876543299",
+              "parentPhone1": "9876543298",
+              "residentType": "Day Scholar",
+              "semester": 1,
+              "entryType": "LATERAL_ENTRY",
+              "enrollmentDate": "2026-12-16",
+              "department": { "name": "CSE" },
+              "course": { "name": "BTECH-CSE" },
+              "section": { "sectionName": "II ZZT L" }
+            }
+            """;
+        mockMvc.perform(post("/api/students")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(lateralPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entryType").value("LATERAL_ENTRY"))
+                .andExpect(jsonPath("$.semester").value(4))
+                .andExpect(jsonPath("$.batchStartYear").value(2025))
+                .andExpect(jsonPath("$.academicYear").value("2026-2027"));
+    }
 }

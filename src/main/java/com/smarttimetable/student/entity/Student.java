@@ -50,6 +50,15 @@ public class Student {
     @Column(name = "academic_year", length = 32)
     private String academicYear;
 
+    @Column(name = "batch_start_year")
+    private Integer batchStartYear;
+
+    @Column(name = "entry_type", length = 32)
+    private String entryType = "REGULAR";
+
+    @Column(name = "enrollment_date")
+    private java.time.LocalDate enrollmentDate;
+
     @Column(name = "phone")
     private String phone;
 
@@ -135,6 +144,15 @@ public class Student {
 
     public String getAcademicYear() { return academicYear; }
     public void setAcademicYear(String academicYear) { this.academicYear = academicYear; }
+
+    public Integer getBatchStartYear() { return batchStartYear; }
+    public void setBatchStartYear(Integer batchStartYear) { this.batchStartYear = batchStartYear; }
+
+    public String getEntryType() { return entryType; }
+    public void setEntryType(String entryType) { this.entryType = entryType; }
+
+    public java.time.LocalDate getEnrollmentDate() { return enrollmentDate; }
+    public void setEnrollmentDate(java.time.LocalDate enrollmentDate) { this.enrollmentDate = enrollmentDate; }
 
     public User getUser() { return user; }
     public void setUser(User user) { this.user = user; }

@@ -6675,6 +6675,99 @@ async function initSubstitutionModal() {
             return `${yrPart} ${deptClean} ${secLetter}`;
         }
 
+        function _resolveEnrollmentFormCohort(prefix, changedField = '') {
+            const deptEl = document.getElementById(`${prefix}Dept`);
+            const secEl = document.getElementById(`${prefix}Section`);
+            const semEl = document.getElementById(`${prefix}Semester`);
+            const entryEl = document.getElementById(`${prefix}EntryType`);
+            const dateEl = document.getElementById(`${prefix}EnrollmentDate`);
+            const previewEl = document.getElementById(`${prefix}BatchPreview`);
+
+            const deptVal = String(deptEl?.value || '').trim();
+            const secVal = String(secEl?.value || '').trim();
+            const entryVal = String(entryEl?.value || 'REGULAR').trim().toUpperCase();
+            const isLateral = entryVal === 'LATERAL_ENTRY';
+            const dateStr = String(dateEl?.value || '').trim() || new Date().toISOString().slice(0, 10);
+            const joinCalYear = /^\d{4}/.test(dateStr) ? parseInt(dateStr.slice(0, 4), 10) : new Date().getFullYear();
+
+            const canonSec = secVal
+                ? (typeof buildCanonicalStudentSection === 'function'
+                    ? buildCanonicalStudentSection('', deptVal || 'CSE', secVal, semEl?.value || (isLateral ? '3' : '1'))
+                    : secVal)
+                : '';
+            const secNorm = canonSec && typeof normalizeSectionCompare === 'function' ? normalizeSectionCompare(canonSec) : canonSec.toLowerCase();
+
+            // Check classmates & section metadata when aligning to an existing class
+            const classmates = secNorm && Array.isArray(window.studentsRoster)
+                ? window.studentsRoster.filter(st => {
+                    const stSec = st?.section?.sectionName || st?.sec || '';
+                    return stSec && (typeof normalizeSectionCompare === 'function' ? normalizeSectionCompare(stSec) : stSec.toLowerCase()) === secNorm;
+                })
+                : [];
+            const secMeta = secNorm && Array.isArray(window.dbSectionsCache)
+                ? window.dbSectionsCache.find(s => (typeof normalizeSectionCompare === 'function' ? normalizeSectionCompare(s?.sectionName) : String(s?.sectionName || '').toLowerCase()) === secNorm)
+                : null;
+
+            let classSem = null;
+            let classBatch = null;
+            let classAy = '';
+            if (classmates.length > 0) {
+                const counts = new Map();
+                classmates.forEach(c => {
+                    const cs = parseInt(c?.semester || 0, 10);
+                    if (cs >= 1 && cs <= 8) counts.set(cs, (counts.get(cs) || 0) + 1);
+                });
+                let bestCnt = 0;
+                counts.forEach((cnt, s) => { if (cnt > bestCnt) { bestCnt = cnt; classSem = s; } });
+                const refMate = classmates.find(c => !classSem || parseInt(c?.semester || 0, 10) === classSem) || classmates[0];
+                if (refMate?.batchStartYear) classBatch = parseInt(refMate.batchStartYear, 10);
+                if (refMate?.academicYear) classAy = String(refMate.academicYear).trim();
+            }
+            if (!classSem && secMeta?.semester) classSem = parseInt(secMeta.semester, 10);
+            if (!classBatch && secMeta?.batchStartYear) classBatch = parseInt(secMeta.batchStartYear, 10);
+            if (!classAy && secMeta?.activeAcademicYear) classAy = String(secMeta.activeAcademicYear).trim();
+
+            let sem = parseInt(semEl?.value || (isLateral ? '3' : '1'), 10) || (isLateral ? 3 : 1);
+            if (isLateral && (changedField === 'entryType' || changedField === 'section' || sem < 3)) {
+                sem = (classSem && classSem >= 3) ? classSem : (sem >= 3 ? sem : 3);
+                if (semEl) semEl.value = String(sem);
+            } else if (!isLateral && changedField === 'section' && classSem) {
+                sem = classSem;
+                if (semEl) semEl.value = String(sem);
+            }
+
+            const yrOfStudy = Math.max(1, Math.min(4, Math.ceil(sem / 2)));
+            let batchStart = null;
+            if ((isLateral || (classSem && Math.ceil(classSem / 2) === yrOfStudy)) && classBatch) {
+                batchStart = classBatch;
+            } else if ((isLateral || (classSem && classSem === sem)) && classAy && /^\d{4}/.test(classAy)) {
+                batchStart = parseInt(classAy.slice(0, 4), 10) - (yrOfStudy - 1);
+            } else {
+                batchStart = joinCalYear - (yrOfStudy - 1);
+            }
+            const ayStart = batchStart + (yrOfStudy - 1);
+            const ayStr = `${ayStart}-${ayStart + 1}`;
+            const batchStr = `${batchStart}-${batchStart + 4}`;
+
+            if (previewEl) {
+                const modeTag = isLateral ? 'Lateral 2nd Yr' : `Year ${yrOfStudy}`;
+                const alignNote = (isLateral && classmates.length > 0) ? ' • Class verified' : '';
+                previewEl.textContent = `${modeTag} • Batch ${batchStr} • Sem ${sem} • AY ${ayStr}${alignNote}`;
+            }
+            return {
+                entryType: isLateral ? 'LATERAL_ENTRY' : 'REGULAR',
+                enrollmentDate: dateStr,
+                semester: sem,
+                yearOfStudy: yrOfStudy,
+                batchStartYear: batchStart,
+                academicYear: ayStr
+            };
+        }
+
+        window.syncStudentEnrollmentFormCohort = function (prefix, changedField) {
+            return _resolveEnrollmentFormCohort(prefix, changedField);
+        };
+
         function handleAddStudent(e) {
             e.preventDefault();
             if (!ensureStudentManagementAccess()) return;
@@ -6732,7 +6825,8 @@ async function initSubstitutionModal() {
                 'ECE': 'BTECH-ECE'
             };
             const actualCourseId = deptCourseMap[deptId] || 'BTECH-' + deptId;
-            const fullSectionName = buildCanonicalStudentSection(courseId, deptId, secId, semester);
+            const cohortMeta = _resolveEnrollmentFormCohort('rs', 'submit');
+            const fullSectionName = buildCanonicalStudentSection(courseId, deptId, secId, cohortMeta.semester || semester);
 
             const payload = {
                 registerNumber: regNo,
@@ -6747,7 +6841,11 @@ async function initSubstitutionModal() {
                 residentType: residentType,
                 hostelBlock: hostelBlock,
                 roomNumber: roomNumber,
-                semester: parseInt(semester),
+                semester: parseInt(cohortMeta.semester || semester, 10),
+                entryType: cohortMeta.entryType,
+                enrollmentDate: cohortMeta.enrollmentDate,
+                batchStartYear: cohortMeta.batchStartYear,
+                academicYear: cohortMeta.academicYear,
                 department: { name: deptId },
                 course: { name: actualCourseId },
                 section: { sectionName: fullSectionName }
@@ -6758,16 +6856,33 @@ async function initSubstitutionModal() {
                 body: JSON.stringify(payload)
             }).then(async res => {
                 if (res.ok) {
+                    const savedStudent = await res.json().catch(() => null);
                     const username = regNo;
-                    const newStudent = { roll: regNo, rollNumber: rollNumber, name: firstName, sec: fullSectionName, email, collegeEmail, phone, parentPhone1, parentPhone2, residentType, hostelBlock, roomNumber, username, registerNumber: regNo };
+                    const newStudent = savedStudent ? {
+                        ...savedStudent,
+                        roll: regNo,
+                        rollNumber: savedStudent.rollNumber || rollNumber,
+                        name: firstName,
+                        sec: savedStudent.section?.sectionName || fullSectionName,
+                        username
+                    } : {
+                        roll: regNo, rollNumber: rollNumber, name: firstName, sec: fullSectionName,
+                        email, collegeEmail, phone, parentPhone1, parentPhone2, residentType,
+                        hostelBlock, roomNumber, username, registerNumber: regNo,
+                        semester: payload.semester, batchStartYear: payload.batchStartYear,
+                        academicYear: payload.academicYear, entryType: payload.entryType,
+                        enrollmentDate: payload.enrollmentDate
+                    };
                     studentsRoster.push(newStudent);
                     saveStudents();
                     if (typeof loadRecentStudents === 'function') loadRecentStudents();
                     renderStudentsRoster();
                     renderSectionsList();
                     document.getElementById('addStudentForm').reset();
+                    const dtInput = document.getElementById('rsEnrollmentDate');
+                    if (dtInput) dtInput.value = new Date().toISOString().slice(0, 10);
                     toggleAddStudentForm();
-                    showToast('Student Enrolled & Saved!', `Added ${firstName}. Username: ${username}. Initial password: ${getStudentPassword(newStudent)}.`);
+                    showToast('Student Enrolled & Saved!', `Added ${firstName} (Batch ${newStudent.batchStartYear || payload.batchStartYear}-${(newStudent.batchStartYear || payload.batchStartYear) + 4}, AY ${newStudent.academicYear || payload.academicYear}). Username: ${username}. Initial password: ${getStudentPassword(newStudent)}.`);
                 } else {
                     const errText = await res.text().catch(() => res.status);
                     alert("Failed to add student: " + errText);
@@ -7985,6 +8100,7 @@ async function initSubstitutionModal() {
 
         function getEffectiveRole() {
             const normalizeRole = value => String(value || '').replace(/^ROLE_/i, '').toUpperCase();
+            if (window.currentUserRole) return normalizeRole(window.currentUserRole);
             if (currentUserRole) return normalizeRole(currentUserRole);
             const legacyRole = localStorage.getItem('sece_logged_in_role');
             if (legacyRole) return normalizeRole(legacyRole);
@@ -10124,12 +10240,12 @@ async function initSubstitutionModal() {
 
         function _buildLiveClassTimetableExportData(targetSecInput) {
             const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-            const roleNow = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
-            let secString = String(targetSecInput || (typeof currentSection !== 'undefined' ? currentSection : '') || '').replace(/_/g, ' ').trim();
+            const roleNow = typeof getEffectiveRole === 'function' ? getEffectiveRole() : (window.currentUserRole || currentUserRole);
+            let secString = String(targetSecInput || window.currentSection || (typeof currentSection !== 'undefined' ? currentSection : '') || '').replace(/_/g, ' ').trim();
             if (!secString) {
                 const thText = document.getElementById('ttTitleHeader')?.innerText || '';
                 const m = thText.match(/\(([^)]+)\)/);
-                if (m) secString = m[1].split('-')[0].trim();
+                secString = m ? m[1].split('-')[0].trim() : thText.trim();
             }
 
             const makeEmptyDay = () => Array.from({ length: 8 }, () => ({ sub: 'FREE', code: '-', faculty: '-', venue: '-', cat: 'cat-theory' }));
@@ -10252,25 +10368,66 @@ async function initSubstitutionModal() {
                 ? window.dbSectionsCache.find(s => normalizeSectionCompare(s?.sectionName) === secNorm)
                 : null;
             const yearIdxMap = { I: 1, II: 2, III: 3, IV: 4 };
-            const yrNum = yearIdxMap[yearRoman] || 2;
-            const semNum = parseInt(detectedSemester || secObj?.semester || (roleNow === 'STUDENT' ? window.currentStudentSemester : null) || (yrNum * 2 - 1), 10) || (yrNum * 2 - 1);
+            const yrNumFromSec = yearIdxMap[yearRoman] || 2;
+            const semNum = parseInt(
+                (roleNow === 'STUDENT' && window.currentStudentSemester ? window.currentStudentSemester : null)
+                || detectedSemester
+                || secObj?.semester
+                || (yrNumFromSec * 2 - 1),
+                10
+            ) || (yrNumFromSec * 2 - 1);
+            const effYrNum = (semNum >= 1 && semNum <= 8) ? Math.ceil(semNum / 2) : yrNumFromSec;
             const romanList = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+            const displayYearRoman = romanList[effYrNum] || yearRoman;
             const semRoman = romanList[semNum] || String(semNum);
 
-            let ayStartYear = 2026;
+            const layoutMatchRow = Array.isArray(window.sectionSemesterLayoutsCache)
+                ? window.sectionSemesterLayoutsCache.find(l =>
+                    normalizeSectionCompare(l?.sectionName) === secNorm
+                    && Number(l?.semester) === semNum)
+                : null;
+
+            let ayStartYear = new Date().getFullYear();
             const calStart = window._activeAcademicCalendar?.startDate || '';
-            if (/^\d{4}/.test(calStart)) ayStartYear = parseInt(calStart.slice(0, 4), 10) || 2026;
-            if (detectedAy && /^\d{4}/.test(detectedAy)) {
-                ayStartYear = parseInt(detectedAy.slice(0, 4), 10) || ayStartYear;
+            if (/^\d{4}/.test(calStart)) ayStartYear = parseInt(calStart.slice(0, 4), 10) || ayStartYear;
+
+            const studentExplicitAy = roleNow === 'STUDENT' ? _normalizeAy(window.currentStudentAcademicYear || '') : '';
+            const preferredAy = studentExplicitAy || _normalizeAy(detectedAy || '') || _normalizeAy(layoutMatchRow?.academicYear || '');
+            if (preferredAy && /^\d{4}/.test(preferredAy)) {
+                ayStartYear = parseInt(preferredAy.slice(0, 4), 10) || ayStartYear;
             }
-            const domAy = (document.getElementById('ayTextHeader')?.value || document.getElementById('ayTextHeader')?.innerText || '').trim();
-            const batchStart = (secObj?.batchStartYear) || (ayStartYear - (yrNum - 1));
-            const batchEnd = (secObj?.batchEndYear) || (batchStart + 4);
+
+            let batchStart = null;
+            if (roleNow === 'STUDENT' && window.currentStudentBatchStartYear) {
+                batchStart = parseInt(window.currentStudentBatchStartYear, 10);
+            } else if (layoutMatchRow?.batchStartYear) {
+                batchStart = parseInt(layoutMatchRow.batchStartYear, 10);
+            } else if (preferredAy && /^\d{4}/.test(preferredAy)) {
+                batchStart = parseInt(preferredAy.slice(0, 4), 10) - (effYrNum - 1);
+            } else if (secObj?.batchStartYear) {
+                batchStart = parseInt(secObj.batchStartYear, 10);
+            } else if (Array.isArray(window.studentsRoster)) {
+                const mateWithBatch = window.studentsRoster.find(st =>
+                    normalizeSectionCompare(st?.section?.sectionName || st?.sec) === secNorm && st?.batchStartYear);
+                if (mateWithBatch?.batchStartYear) batchStart = parseInt(mateWithBatch.batchStartYear, 10);
+            }
+            if (!batchStart || Number.isNaN(batchStart)) {
+                batchStart = ayStartYear - (effYrNum - 1);
+            }
+            const batchEnd = (secObj?.batchEndYear && (!window.currentStudentBatchStartYear || Number(secObj?.batchStartYear) === batchStart))
+                ? secObj.batchEndYear
+                : (batchStart + 4);
             const batchText = `${batchStart} - ${batchEnd}`;
-            const formattedDetectedAy = detectedAy && /^(\d{4})-(\d{4})$/.test(detectedAy)
-                ? `${detectedAy.slice(0, 4)} - ${detectedAy.slice(5, 9)}`
-                : (detectedAy && /^\d{4}$/.test(detectedAy) ? `${detectedAy} - ${parseInt(detectedAy, 10) + 1}` : '');
-            const ayText = formattedDetectedAy || (/^\d{4}\s*-\s*\d{4}$/.test(domAy) ? domAy : `${ayStartYear} - ${ayStartYear + 1}`);
+
+            // Progress academic year deterministically from batch cohort + semester/year of study
+            const derivedAyStart = batchStart + Math.max(0, effYrNum - 1);
+            const resolvedAyStr = (studentExplicitAy && /^\d{4}-\d{4}$/.test(studentExplicitAy))
+                ? studentExplicitAy
+                : ((detectedAy && /^\d{4}-\d{4}$/.test(_normalizeAy(detectedAy)))
+                    ? _normalizeAy(detectedAy)
+                    : `${derivedAyStart}-${derivedAyStart + 1}`);
+            const ayParts = resolvedAyStr.split('-');
+            const ayText = ayParts.length === 2 ? `${ayParts[0]} - ${ayParts[1]}` : `${derivedAyStart} - ${derivedAyStart + 1}`;
             const wefRaw = window._activeAcademicCalendar?.startDate || todayDateStr();
             const wefFormatted = /^\d{4}-\d{2}-\d{2}$/.test(wefRaw) ? `${wefRaw.slice(8, 10)}.${wefRaw.slice(5, 7)}.${wefRaw.slice(0, 4)}` : wefRaw;
 
@@ -10379,11 +10536,27 @@ async function initSubstitutionModal() {
                 });
             });
 
+            window._lastResolvedOfficialTtMeta = {
+                mode: 'CLASS',
+                sectionName: secString || 'Class Timetable',
+                deptFull,
+                batchStart,
+                batchEnd,
+                batchText,
+                yearRoman: displayYearRoman,
+                semNum,
+                semRoman,
+                ayText,
+                ayCompact: ayText.replace(/\s+/g, ''),
+                primaryRoom,
+                batchLine: `Batch : ${batchText} :: ${displayYearRoman} Year / ${semRoman} Semester [Academic Year: ${ayText}]`
+            };
+
             return {
                 mode: 'CLASS',
-                fileBase: `SRI_ESHWAR_TIMETABLE_${(secString || 'CLASS').replace(/[^A-Za-z0-9]+/g, '_')}`,
+                fileBase: `SRI_ESHWAR_TIMETABLE_${(secString || 'CLASS').replace(/[^A-Za-z0-9]+/g, '_')}_AY_${ayText.replace(/\s+/g, '')}`,
                 deptLine: `Department of ${deptFull}`,
-                batchLine: `Batch : ${batchText} :: ${yearRoman} Year / ${semRoman} Semester [Academic Year: ${ayText}]`,
+                batchLine: `Batch : ${batchText} :: ${displayYearRoman} Year / ${semRoman} Semester [Academic Year: ${ayText}]`,
                 scheduleTitle: 'Class Timetable - Academic Schedule',
                 leftTop: secString || 'Class Timetable',
                 leftBottom: `Classroom:[${primaryRoom}]`,
@@ -10401,6 +10574,7 @@ async function initSubstitutionModal() {
                 courseRows: Array.from(subjectStats.values())
             };
         }
+        window._buildLiveClassTimetableExportData = _buildLiveClassTimetableExportData;
 
         function _buildLiveFacultyTimetableExportData() {
             const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -11433,7 +11607,14 @@ async function initSubstitutionModal() {
                             const s = students.find(x => (x.user && x.user.username === c.username) || x.username === c.username || x.registerNumber?.toLowerCase() === c.username || (x.roll && x.roll.toLowerCase() === c.username));
                             if (s) {
                                 extra.name = s.name || s.studentName || s.firstName || '-';
-                                extra.sectionDept = s.section ? s.section.sectionName : (s.department ? s.department.name : (s.sec || '-'));
+                                const baseSec = s.section ? s.section.sectionName : (s.department ? s.department.name : (s.sec || '-'));
+                                const bStart = s.batchStartYear || c.batch?.split('-')?.[0];
+                                const batchPart = bStart ? `Batch ${bStart}-${Number(bStart) + 4}` : (c.batch ? `Batch ${c.batch}` : '');
+                                const ayPart = (s.academicYear || c.academicYear) ? `AY ${s.academicYear || c.academicYear}` : '';
+                                const datePart = (s.enrollmentDate || c.enrollmentDate) ? `Joined ${s.enrollmentDate || c.enrollmentDate}` : '';
+                                const latPart = (s.entryType === 'LATERAL_ENTRY' || c.entryType === 'LATERAL_ENTRY') ? 'Lateral' : '';
+                                const metaBits = [batchPart, ayPart, datePart, latPart].filter(Boolean).join(' • ');
+                                extra.sectionDept = metaBits ? `${baseSec} (${metaBits})` : baseSec;
                                 extra.entityId = s.id || s.registerNumber || s.roll || `'${s.roll}'`;
                             }
                         } else if (normalizedRole === 'FACULTY') {
@@ -11960,7 +12141,8 @@ async function initSubstitutionModal() {
                     'ECE': 'BTECH-ECE'
                 };
                 const actualCourseId = deptCourseMap[deptId] || 'BTECH-' + deptId;
-                const fullSectionName = buildCanonicalStudentSection(courseId, deptId, secId, semester);
+                const cohortMeta = _resolveEnrollmentFormCohort('ms', 'submit');
+                const fullSectionName = buildCanonicalStudentSection(courseId, deptId, secId, cohortMeta.semester || semester);
 
                 const payload = {
                     firstName: firstName,
@@ -11973,7 +12155,11 @@ async function initSubstitutionModal() {
                     parentPhone1: parentPhone1,
                     parentPhone2: parentPhone2 || null,
                     residentType: residentType,
-                    semester: parseInt(semester),
+                    semester: parseInt(cohortMeta.semester || semester, 10),
+                    entryType: cohortMeta.entryType,
+                    enrollmentDate: cohortMeta.enrollmentDate,
+                    batchStartYear: cohortMeta.batchStartYear,
+                    academicYear: cohortMeta.academicYear,
                     department: { name: deptId },
                     course: { name: actualCourseId },
                     section: { sectionName: fullSectionName }
@@ -15023,6 +15209,9 @@ async function initSubstitutionModal() {
 
                     window.currentStudentSemester = data.student?.semester || data.semester || null;
                     window.currentStudentAcademicYear = data.student?.academicYear || data.academicYear || '';
+                    window.currentStudentBatchStartYear = data.student?.batchStartYear || null;
+                    window.currentStudentEntryType = data.student?.entryType || 'REGULAR';
+                    window.currentStudentEnrollmentDate = data.student?.enrollmentDate || '';
                     window.awaitingStudentTimetable = Boolean(data.awaitingTimetable);
 
                     // Populate Profile Info & bind Student's exact section (never keep another class from localStorage)
@@ -15646,26 +15835,54 @@ async function initSubstitutionModal() {
                     return;
                 }
 
-                let csv = 'Day,Period 1,Period 2,Period 3,Period 4,Period 5,Period 6,Period 7\n';
-                const data = timetableData[currentSection] || timetableData['II CSE C'];
-                const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-                days.forEach(day => {
-                    const periods = data[day] || [];
-                    const row = [day, ...periods.map(p => `"${p.sub} (${p.faculty} - ${p.venue})"`)];
-                    csv += row.join(',') + '\n';
+                const officialModel = typeof _buildLiveClassTimetableExportData === 'function' ? _buildLiveClassTimetableExportData() : null;
+                const colDefs = Array.isArray(officialModel?.gridCols) && officialModel.gridCols.length > 0
+                    ? officialModel.gridCols
+                    : _defaultSectionTtColumns();
+                const hdrs = officialModel?.gridHeaders || {};
+                const headerCols = colDefs.map(col => {
+                    const t = hdrs[col.key] || col.defTime || '';
+                    return t ? `${col.label} (${t})` : col.label;
                 });
 
-                const blob = new Blob([csv], { type: 'text/csv' });
+                const csvEsc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+                const metaLines = officialModel
+                    ? [
+                        [officialModel.deptLine ? `SRI ESHWAR COLLEGE OF ENGINEERING - ${officialModel.deptLine}` : 'SRI ESHWAR COLLEGE OF ENGINEERING'],
+                        [officialModel.batchLine || ''],
+                        [`${officialModel.leftTop || currentSection} ${officialModel.leftBottom || ''}`.trim()],
+                        []
+                    ].map(r => r.map(csvEsc).join(',')).join('\n') + '\n'
+                    : '';
+
+                let csv = metaLines + ['Day', ...headerCols].map(csvEsc).join(',') + '\n';
+                const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                const gridData = officialModel?.gridData || {};
+
+                days.forEach(day => {
+                    const dayArr = Array.isArray(gridData[day]) ? gridData[day] : [];
+                    const cells = colDefs.map(col => {
+                        if (col.isBreak && col.key !== 'ACT') return col.label.toUpperCase();
+                        const k = String(col.key || '').toUpperCase();
+                        const idx = k === 'ACT' ? 7 : (/^P(\d+)/.test(k) ? parseInt(k.slice(1), 10) - 1 : -1);
+                        const p = idx >= 0 ? (dayArr[idx] || {}) : {};
+                        if (!p.sub || p.sub === 'FREE') return 'FREE';
+                        return `${p.sub} (${p.faculty || '-'} - ${p.venue || '-'})`;
+                    });
+                    csv += [day, ...cells].map(csvEsc).join(',') + '\n';
+                });
+
+                const fileBase = officialModel?.fileBase || `SECE_Timetable_${currentSection}`;
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
                 const url = window.URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.setAttribute('href', url);
-                a.setAttribute('download', `SECE_Timetable_${currentSection}.csv`);
+                a.setAttribute('download', `${fileBase}.csv`);
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);
                 window.URL.revokeObjectURL(url);
-                showToast('CSV Downloaded!', `Saved SECE_Timetable_${currentSection}.csv spreadsheet.`);
+                showToast('CSV Downloaded!', `Saved ${fileBase}.csv spreadsheet.`);
             }
 
 
@@ -16744,13 +16961,15 @@ async function initSubstitutionModal() {
                         'Personal Email', 'College Email', 'Mobile Number',
                         'Parent 1 Mobile', 'Parent 2 Mobile', 'Resident Type',
                         'Hostel Block', 'Room Number', 'Department',
-                        'Class', 'Section', 'Semester'
+                        'Class', 'Section', 'Semester',
+                        'Batch', 'Academic Year', 'Admission Type', 'Enrollment Date'
                     ];
 
                     const rows = exportStudents.map(s => {
                         const meta = formatMeta(s);
                         const fullName = _getStudentDisplayName(s);
                         const fullSec = s.section && s.section.sectionName ? s.section.sectionName : (s.sec || meta.secDisplay || '');
+                        const bStart = s.batchStartYear ? parseInt(s.batchStartYear, 10) : null;
                         return {
                             'Name': fullName === '-' ? '' : fullName,
                             'Roll Number': s.rollNumber || '',
@@ -16766,7 +16985,11 @@ async function initSubstitutionModal() {
                             'Department': (meta.deptDisplay && meta.deptDisplay !== '-') ? meta.deptDisplay : '',
                             'Class': (meta.classDisplay && meta.classDisplay !== '-') ? meta.classDisplay : '',
                             'Section': (fullSec && fullSec !== '-') ? fullSec : '',
-                            'Semester': (meta.semDisplay && meta.semDisplay !== '-') ? meta.semDisplay : (s.semester || '')
+                            'Semester': (meta.semDisplay && meta.semDisplay !== '-') ? meta.semDisplay : (s.semester || ''),
+                            'Batch': bStart ? `${bStart}-${bStart + 4}` : '',
+                            'Academic Year': s.academicYear || '',
+                            'Admission Type': s.entryType === 'LATERAL_ENTRY' ? 'Lateral Entry' : 'Regular',
+                            'Enrollment Date': s.enrollmentDate || ''
                         };
                     });
 
@@ -16853,6 +17076,12 @@ async function initSubstitutionModal() {
                         const email = rawPersonalEmail || `${safeRegSlug}@example.com`;
                         const collegeEmail = rawCollegeEmail || `${safeRegSlug}@sece.ac.in`;
 
+                        const rawEntryType = _pickCol(r, ['Admission Type', 'Entry Type', 'Lateral Entry', 'entryType']).trim();
+                        const rawEnrollDate = _pickCol(r, ['Enrollment Date', 'Joining Date', 'Created Date', 'enrollmentDate']).trim();
+                        const rawBatch = _pickCol(r, ['Batch Start Year', 'Batch', 'batchStartYear']).trim();
+                        const rawAy = _pickCol(r, ['Academic Year', 'AY', 'academicYear']).trim();
+                        const batchStartYearParsed = /^\d{4}/.test(rawBatch) ? parseInt(rawBatch.slice(0, 4), 10) : null;
+
                         const payload = {
                             firstName,
                             lastName,
@@ -16867,6 +17096,10 @@ async function initSubstitutionModal() {
                             hostelBlock: _pickCol(r, ['Hostel Block', 'hostelBlock']) || null,
                             roomNumber: _pickCol(r, ['Room Number', 'Room No', 'roomNumber']) || null,
                             semester: sem,
+                            entryType: /lateral|direct\s*2/i.test(rawEntryType) ? 'LATERAL_ENTRY' : 'REGULAR',
+                            ...(rawEnrollDate && /^\d{4}-\d{2}-\d{2}$/.test(rawEnrollDate) ? { enrollmentDate: rawEnrollDate } : {}),
+                            ...(batchStartYearParsed ? { batchStartYear: batchStartYearParsed } : {}),
+                            ...(rawAy ? { academicYear: rawAy } : {}),
                             department: { name: dept, code: dept.toUpperCase() },
                             course: { name: course },
                             section: { sectionName: canonicalSec }
@@ -17138,26 +17371,107 @@ async function initSubstitutionModal() {
 
             window.downloadTimetableExcel = function () {
                 try {
-                    loadBuilderTtColumns();
-                    const section = window.currentTimetableSection || (typeof currentSection !== 'undefined' ? currentSection : 'timetable');
+                    const builderOpen = Boolean(document.getElementById('timetableBuilderModal')?.classList.contains('show'));
                     const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-                    const activeCols = builderTtColumns.filter(c => !c.isBreak || c.key === 'ACT');
-                    const headers = ['Day', ...activeCols.map(c => c.label || c.key)];
+                    let headerCols = [];
+                    let bodyAoa = [];
+                    let titleLines = [];
+                    let fileBase = '';
 
-                    const rows = days.map(day => {
-                        const row = { 'Day': day };
-                        activeCols.forEach(col => {
-                            const hLabel = col.label || col.key;
-                            const input = document.getElementById(`ttb_${day}_${col.key}`);
-                            row[hLabel] = input ? String(input.value || '').trim() : '';
+                    if (builderOpen && document.getElementById('ttBuilderGrid')) {
+                        loadBuilderTtColumns();
+                        const section = window.currentTimetableSection || (typeof currentSection !== 'undefined' ? currentSection : 'Class');
+                        const semNum = parseInt(window.currentTimetableSemester || document.getElementById('avtSemesterSelect')?.value || '3', 10) || 3;
+                        const yrNum = Math.max(1, Math.min(4, Math.ceil(semNum / 2)));
+                        const romanList = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+                        const batchVal = parseInt(window.currentTimetableBatch || document.getElementById('avtBatchInput')?.value || '', 10);
+                        const ayInput = _normalizeAy(window.currentTimetableAcademicYear || document.getElementById('avtAcademicYearInput')?.value || '');
+                        const batchStart = (!Number.isNaN(batchVal) && batchVal >= 2000)
+                            ? batchVal
+                            : (ayInput && /^\d{4}/.test(ayInput) ? parseInt(ayInput.slice(0, 4), 10) - (yrNum - 1) : new Date().getFullYear() - (yrNum - 1));
+                        const ayStart = batchStart + (yrNum - 1);
+                        const ayResolved = ayInput || `${ayStart}-${ayStart + 1}`;
+                        const ayDisp = ayResolved.includes('-') ? ayResolved.replace('-', ' - ') : ayResolved;
+
+                        titleLines = [
+                            ['SRI ESHWAR COLLEGE OF ENGINEERING'],
+                            [`Batch : ${batchStart} - ${batchStart + 4} :: ${romanList[yrNum]} Year / ${romanList[semNum] || semNum} Semester [Academic Year: ${ayDisp}]`],
+                            [`Class: ${section}`],
+                            []
+                        ];
+                        const activeCols = builderTtColumns.filter(c => !c.isBreak || c.key === 'ACT');
+                        headerCols = ['Day', ...activeCols.map(c => {
+                            const hInput = document.getElementById(`ttBuildHdr_${c.key}`);
+                            const t = hInput ? String(hInput.value || '').trim() : (c.defTime || '');
+                            return t ? `${c.label || c.key} (${t})` : (c.label || c.key);
+                        })];
+                        bodyAoa = days.map(day => [
+                            day,
+                            ...activeCols.map(col => {
+                                const input = document.getElementById(`ttb_${day}_${col.key}`);
+                                return input ? (String(input.value || '').trim() || 'FREE') : '';
+                            })
+                        ]);
+                        fileBase = `${String(section).trim().replace(/[^a-zA-Z0-9_-]+/g, '_')}_Sem${semNum}_AY_${ayResolved.replace(/\s+/g, '')}_timetable`;
+                    } else {
+                        const officialModel = typeof _buildLiveClassTimetableExportData === 'function' ? _buildLiveClassTimetableExportData() : null;
+                        const colDefs = Array.isArray(officialModel?.gridCols) && officialModel.gridCols.length > 0
+                            ? officialModel.gridCols
+                            : _defaultSectionTtColumns();
+                        const hdrs = officialModel?.gridHeaders || {};
+                        titleLines = officialModel ? [
+                            ['SRI ESHWAR COLLEGE OF ENGINEERING'],
+                            [officialModel.deptLine || ''],
+                            [officialModel.batchLine || ''],
+                            [`${officialModel.leftTop || currentSection} ${officialModel.leftBottom || ''}`.trim()],
+                            []
+                        ] : [];
+                        headerCols = ['Day', ...colDefs.map(c => {
+                            const t = hdrs[c.key] || c.defTime || '';
+                            return t ? `${c.label || c.key} (${t})` : (c.label || c.key);
+                        })];
+                        const gData = officialModel?.gridData || {};
+                        bodyAoa = days.map(day => {
+                            const dayArr = Array.isArray(gData[day]) ? gData[day] : [];
+                            return [
+                                day,
+                                ...colDefs.map(col => {
+                                    if (col.isBreak && col.key !== 'ACT') return String(col.label || '').toUpperCase();
+                                    const k = String(col.key || '').toUpperCase();
+                                    const idx = k === 'ACT' ? 7 : (/^P(\d+)/.test(k) ? parseInt(k.slice(1), 10) - 1 : -1);
+                                    const p = idx >= 0 ? (dayArr[idx] || {}) : {};
+                                    if (!p.sub || p.sub === 'FREE') return 'FREE';
+                                    return [p.sub, p.faculty && p.faculty !== '-' ? p.faculty : '', p.venue && p.venue !== '-' ? p.venue : ''].filter(Boolean).join(', ');
+                                })
+                            ];
                         });
-                        return row;
-                    });
+                        fileBase = officialModel?.fileBase || `${String(currentSection || 'section').replace(/[^a-zA-Z0-9_-]+/g, '_')}_timetable`;
+                    }
 
-                    const safePrefix = `${String(section).trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'section'}_timetable`;
-                    window._exportRowsToExcel(headers, rows, 'Timetable', safePrefix, 'timetable day row(s)');
+                    const aoa = [...titleLines, headerCols, ...bodyAoa];
+                    if (typeof XLSX !== 'undefined' && XLSX.utils && XLSX.writeFile) {
+                        const ws = XLSX.utils.aoa_to_sheet(aoa);
+                        ws['!cols'] = headerCols.map((h, i) => ({ wch: i === 0 ? 14 : Math.max(String(h).length + 4, 22) }));
+                        const wb = XLSX.utils.book_new();
+                        XLSX.utils.book_append_sheet(wb, ws, 'Timetable');
+                        XLSX.writeFile(wb, `${fileBase}.xlsx`);
+                        if (typeof showToast === 'function') {
+                            showToast('Excel Downloaded', `Saved ${fileBase}.xlsx with batch & academic year header.`, 'success');
+                        }
+                    } else {
+                        const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+                        const blob = new Blob(['\uFEFF' + aoa.map(r => r.map(escCsv).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `${fileBase}.csv`;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(url);
+                    }
                 } catch (err) {
-                    console.error('Error exporting builder timetable Excel:', err);
+                    console.error('Error exporting timetable Excel:', err);
                     alert('Failed to download timetable Excel file: ' + (err.message || err));
                 }
             };
@@ -20360,6 +20674,9 @@ async function initSubstitutionModal() {
 
                     const msgLabel = completedSem8 ? 'Semester 8 (Completed)' : `Semester ${newSemester}`;
                     showToast('Semester Changes Marked', `Updated ${data.updatedCount || selectedIds.length} student(s) to ${msgLabel}.`);
+                    if (typeof loadRecentStudents === 'function') loadRecentStudents();
+                    if (typeof window.renderStudentsRoster === 'function') window.renderStudentsRoster();
+                    if (typeof window.renderCredentialsList === 'function') window.renderCredentialsList();
                     if (section && faculty) {
                         await window.renderClassAdvisorStudents(section, faculty);
                         const postAlert = document.getElementById('caSemChangeAlert');

@@ -22,6 +22,9 @@ public class UserCredentialsController {
     @Autowired
     private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
+    @Autowired(required = false)
+    private com.smarttimetable.student.repository.StudentRepository studentRepository;
+
     /**
      * Returns username + rawPassword for all users, grouped by role.
      * Restricted to ADMIN only.
@@ -49,6 +52,15 @@ public class UserCredentialsController {
             users = userRepository.findAll();
         }
 
+        final Map<Long, com.smarttimetable.student.entity.Student> studentByUserId = new LinkedHashMap<>();
+        if (studentRepository != null) {
+            for (com.smarttimetable.student.entity.Student st : studentRepository.findAll()) {
+                if (st.getUser() != null && st.getUser().getId() != null) {
+                    studentByUserId.put(st.getUser().getId(), st);
+                }
+            }
+        }
+
         List<Map<String, String>> result = users.stream().map(u -> {
             Map<String, String> m = new LinkedHashMap<>();
             m.put("username", u.getUsername());
@@ -56,6 +68,21 @@ public class UserCredentialsController {
             m.put("role", u.getRole() != null ? u.getRole().name() : "");
             m.put("email", u.getEmail() != null ? u.getEmail() : "");
             m.put("active", String.valueOf(u.isActive()));
+            com.smarttimetable.student.entity.Student st = studentByUserId.get(u.getId());
+            if (st != null) {
+                if (st.getSection() != null && st.getSection().getSectionName() != null) {
+                    m.put("sectionName", st.getSection().getSectionName());
+                }
+                if (st.getSemester() != null) m.put("semester", String.valueOf(st.getSemester()));
+                if (st.getBatchStartYear() != null) {
+                    m.put("batch", st.getBatchStartYear() + "-" + (st.getBatchStartYear() + 4));
+                }
+                if (st.getAcademicYear() != null && !st.getAcademicYear().isBlank()) {
+                    m.put("academicYear", st.getAcademicYear());
+                }
+                if (st.getEntryType() != null) m.put("entryType", st.getEntryType());
+                if (st.getEnrollmentDate() != null) m.put("enrollmentDate", st.getEnrollmentDate().toString());
+            }
             return m;
         }).collect(Collectors.toList());
 

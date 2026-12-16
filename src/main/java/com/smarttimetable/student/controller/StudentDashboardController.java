@@ -88,10 +88,24 @@ public class StudentDashboardController {
         );
         Integer targetSem = resolvedTarget.semester();
         String targetAy = resolvedTarget.academicYear();
+        Integer effBatchStart = student.getBatchStartYear() != null
+                ? student.getBatchStartYear()
+                : (section.getBatchStartYear() != null
+                    ? section.getBatchStartYear()
+                    : AcademicYearUtils.batchStartYearFromAcademicYearAndSemester(targetAy, targetSem));
+        if (effBatchStart == null && student.getEnrollmentDate() != null) {
+            effBatchStart = AcademicYearUtils.deriveBatchStartYear(
+                    student.getEnrollmentDate(),
+                    AcademicYearUtils.yearOfStudyForSemester(targetSem, section));
+        }
+        if ((targetAy == null || targetAy.isBlank()) && effBatchStart != null && targetSem != null) {
+            targetAy = AcademicYearUtils.academicYearForBatchAndSemester(effBatchStart, targetSem);
+        }
+        final String effectiveAyFilter = targetAy != null ? targetAy : "";
         List<TimetableEntry> sectionEntries = timetableRepository.findBySectionId(section.getId()).stream()
                 .filter(e -> targetSem == null || Objects.equals(e.getSemester(), targetSem))
-                .filter(e -> targetAy.isEmpty() || e.getAcademicYear() == null || e.getAcademicYear().isBlank()
-                        || AcademicYearUtils.academicYearMatches(e.getAcademicYear(), targetAy))
+                .filter(e -> effectiveAyFilter.isEmpty() || e.getAcademicYear() == null || e.getAcademicYear().isBlank()
+                        || AcademicYearUtils.academicYearMatches(e.getAcademicYear(), effectiveAyFilter))
                 .collect(Collectors.toList());
         List<TimetableEntry> todayEntries = sectionEntries.stream()
                 .filter(e -> e.getDay().equalsIgnoreCase(dayFormatted))
@@ -104,6 +118,14 @@ public class StudentDashboardController {
         studentInfo.put("year", resolveYearLabel(student, section));
         studentInfo.put("semester", targetSem);
         studentInfo.put("academicYear", targetAy);
+        if (effBatchStart != null) {
+            studentInfo.put("batchStartYear", effBatchStart);
+            studentInfo.put("batchEndYear", effBatchStart + 4);
+        }
+        studentInfo.put("entryType", student.getEntryType() != null ? student.getEntryType() : "REGULAR");
+        if (student.getEnrollmentDate() != null) {
+            studentInfo.put("enrollmentDate", student.getEnrollmentDate().toString());
+        }
         String deptCode = (student.getDepartment() != null && student.getDepartment().getCode() != null)
                 ? student.getDepartment().getCode()
                 : (section.getCourse() != null && section.getCourse().getDepartment() != null

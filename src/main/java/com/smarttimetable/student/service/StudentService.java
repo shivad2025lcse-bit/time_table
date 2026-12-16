@@ -49,6 +49,9 @@ public class StudentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.smarttimetable.faculty.repository.TeacherRepository teacherRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.smarttimetable.advisor.repository.SectionSemesterTimetableRepository sectionSemesterTimetableRepository;
+
     public List<Student> getAllStudents() {
         return studentRepository.findAll();
     }
@@ -112,6 +115,8 @@ public class StudentService {
         com.smarttimetable.advisor.entity.Section resolvedSec = resolveOrCreateSection(
                 student.getSection(), student.getDepartment(), student.getCourse(), student.getSemester());
         if (resolvedSec != null) student.setSection(resolvedSec);
+
+        applyEnrollmentBatchAndSemesterAlignment(student, resolvedSec);
 
         if (student.getId() == null && student.getSection() != null && student.getSection().getId() != null) {
             long currentCount = studentRepository.countBySectionId(student.getSection().getId());
@@ -225,12 +230,32 @@ public class StudentService {
                     existing.getUser().setUsername(newUsername);
                 }
             }
+            if (studentDetails.getEnrollmentDate() != null) {
+                existing.setEnrollmentDate(studentDetails.getEnrollmentDate());
+            }
+            if (studentDetails.getEntryType() != null && !studentDetails.getEntryType().trim().isEmpty()) {
+                existing.setEntryType(com.smarttimetable.common.util.AcademicYearUtils.isLateralEntry(studentDetails.getEntryType())
+                        ? "LATERAL_ENTRY" : "REGULAR");
+            }
+            if (studentDetails.getBatchStartYear() != null) {
+                existing.setBatchStartYear(studentDetails.getBatchStartYear());
+            }
             if (studentDetails.getSemester() != null) {
                 existing.setSemester(studentDetails.getSemester());
             }
             if (studentDetails.getAcademicYear() != null) {
                 String normAy = com.smarttimetable.common.util.AcademicYearUtils.normalizeAcademicYear(studentDetails.getAcademicYear());
                 existing.setAcademicYear(normAy.isEmpty() ? null : normAy);
+            } else if (studentDetails.getSemester() != null || studentDetails.getBatchStartYear() != null) {
+                Integer effectiveBatch = resolveEffectiveStudentBatchStartYear(existing);
+                if (effectiveBatch != null) {
+                    existing.setBatchStartYear(effectiveBatch);
+                    Integer semEff = existing.getSemester() != null ? existing.getSemester() : 1;
+                    String nextAy = com.smarttimetable.common.util.AcademicYearUtils.academicYearForBatchAndSemester(effectiveBatch, semEff);
+                    if (!nextAy.isEmpty()) {
+                        existing.setAcademicYear(nextAy);
+                    }
+                }
             }
             com.smarttimetable.admin.entity.Department resolvedDept = resolveOrCreateDepartment(studentDetails.getDepartment());
             if (resolvedDept != null) existing.setDepartment(resolvedDept);
@@ -366,16 +391,178 @@ public class StudentService {
         for (Student st : targets) {
             Integer prevSem = st.getSemester();
             st.setSemester(newSemester);
-            if (!normAy.isEmpty()) {
-                st.setAcademicYear(normAy);
+            String effectiveTargetAy = normAy;
+            if (effectiveTargetAy.isEmpty()) {
+                Integer batch = resolveEffectiveStudentBatchStartYear(st, prevSem != null ? prevSem : newSemester);
+                if (batch != null) {
+                    st.setBatchStartYear(batch);
+                    effectiveTargetAy = com.smarttimetable.common.util.AcademicYearUtils.academicYearForBatchAndSemester(batch, newSemester);
+                }
+            }
+            if (!effectiveTargetAy.isEmpty()) {
+                st.setAcademicYear(effectiveTargetAy);
             }
             st.setSemesterMarked(true);
             String changeLabel = (prevSem != null ? ("Sem " + prevSem + " -> " + newSemester) : ("Sem " + newSemester))
-                    + (!normAy.isEmpty() ? (" (" + normAy + ")") : "")
+                    + (!effectiveTargetAy.isEmpty() ? (" (" + effectiveTargetAy + ")") : "")
                     + " (" + today + ")" + cleanNote;
             st.setSemesterChangeNote(changeLabel);
         }
         return studentRepository.saveAll(targets);
+    }
+
+    private void applyEnrollmentBatchAndSemesterAlignment(Student student, com.smarttimetable.advisor.entity.Section resolvedSec) {
+        if (student == null) return;
+        java.time.LocalDate enrollDate = student.getEnrollmentDate() != null
+                ? student.getEnrollmentDate()
+                : java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        student.setEnrollmentDate(enrollDate);
+
+        boolean isLateral = com.smarttimetable.common.util.AcademicYearUtils.isLateralEntry(student.getEntryType());
+        student.setEntryType(isLateral ? "LATERAL_ENTRY" : "REGULAR");
+
+        Integer explicitSem = student.getSemester();
+        String explicitAy = com.smarttimetable.common.util.AcademicYearUtils.normalizeAcademicYear(student.getAcademicYear());
+        Integer explicitBatch = student.getBatchStartYear();
+
+        // Inspect existing classmates & section cohort metadata when enrolling into a class
+        List<Student> classmates = (resolvedSec != null && resolvedSec.getId() != null)
+                ? studentRepository.findBySectionId(resolvedSec.getId())
+                : java.util.Collections.emptyList();
+
+        Integer classSem = null;
+        String classAy = "";
+        Integer classBatch = null;
+
+        if (!classmates.isEmpty()) {
+            // Find the dominant/active semester & batch among existing classmates
+            java.util.Map<Integer, Long> semCounts = new java.util.LinkedHashMap<>();
+            for (Student c : classmates) {
+                if (c.getSemester() != null) {
+                    semCounts.merge(c.getSemester(), 1L, Long::sum);
+                }
+            }
+            classSem = semCounts.entrySet().stream()
+                    .max(java.util.Map.Entry.comparingByValue())
+                    .map(java.util.Map.Entry::getKey)
+                    .orElse(null);
+
+            for (Student c : classmates) {
+                if (classSem != null && !java.util.Objects.equals(c.getSemester(), classSem)) continue;
+                if (classBatch == null && c.getBatchStartYear() != null) classBatch = c.getBatchStartYear();
+                if (classAy.isEmpty() && c.getAcademicYear() != null && !c.getAcademicYear().isBlank()) {
+                    classAy = com.smarttimetable.common.util.AcademicYearUtils.normalizeAcademicYear(c.getAcademicYear());
+                }
+            }
+            if (classBatch == null) {
+                classBatch = classmates.stream().map(Student::getBatchStartYear).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+            }
+            if (classAy.isEmpty()) {
+                classAy = classmates.stream()
+                        .map(Student::getAcademicYear)
+                        .map(com.smarttimetable.common.util.AcademicYearUtils::normalizeAcademicYear)
+                        .filter(s -> !s.isEmpty())
+                        .findFirst().orElse("");
+            }
+        }
+
+        if (resolvedSec != null) {
+            if (classSem == null && resolvedSec.getSemester() != null) classSem = resolvedSec.getSemester();
+            if (classBatch == null && resolvedSec.getBatchStartYear() != null) classBatch = resolvedSec.getBatchStartYear();
+            if (classAy.isEmpty() && resolvedSec.getActiveAcademicYear() != null) {
+                classAy = com.smarttimetable.common.util.AcademicYearUtils.normalizeAcademicYear(resolvedSec.getActiveAcademicYear());
+            }
+            if (sectionSemesterTimetableRepository != null && resolvedSec.getId() != null) {
+                var latest = com.smarttimetable.common.util.AcademicYearUtils.resolveLatestForSection(resolvedSec, sectionSemesterTimetableRepository);
+                if (classSem == null && latest.semester() != null) classSem = latest.semester();
+                if (classAy.isEmpty() && latest.academicYear() != null) classAy = latest.academicYear();
+            }
+        }
+
+        int finalSem;
+        if (isLateral) {
+            // Lateral entry students join directly in 2nd year (Sem 3 or 4) — align to existing classmates in that class when available
+            if (classSem != null && classSem >= 3) {
+                finalSem = (explicitSem != null && explicitSem >= 3 && explicitSem.equals(classSem)) ? explicitSem : classSem;
+            } else if (explicitSem != null && explicitSem >= 3) {
+                finalSem = explicitSem;
+            } else {
+                finalSem = 3;
+            }
+        } else {
+            finalSem = explicitSem != null ? explicitSem : (classSem != null ? classSem : 1);
+        }
+        student.setSemester(finalSem);
+
+        int yrOfStudy = com.smarttimetable.common.util.AcademicYearUtils.yearOfStudyForSemester(finalSem, resolvedSec);
+        Integer finalBatch = explicitBatch;
+        if (finalBatch == null && !explicitAy.isEmpty()) {
+            finalBatch = com.smarttimetable.common.util.AcademicYearUtils.batchStartYearFromAcademicYearAndSemester(explicitAy, finalSem);
+        }
+        if (finalBatch == null) {
+            boolean classMatchesStudyYear = classSem != null
+                    && com.smarttimetable.common.util.AcademicYearUtils.yearOfStudyForSemester(classSem, resolvedSec) == yrOfStudy;
+            if (isLateral || (!classmates.isEmpty() && classMatchesStudyYear)) {
+                if (classBatch != null) {
+                    finalBatch = classBatch;
+                } else if (!classAy.isEmpty()) {
+                    finalBatch = com.smarttimetable.common.util.AcademicYearUtils.batchStartYearFromAcademicYearAndSemester(classAy, finalSem);
+                }
+            }
+        }
+        if (finalBatch == null) {
+            finalBatch = com.smarttimetable.common.util.AcademicYearUtils.deriveBatchStartYear(enrollDate, yrOfStudy);
+        }
+        student.setBatchStartYear(finalBatch);
+
+        String finalAy = explicitAy;
+        if (finalAy.isEmpty()) {
+            if (isLateral && !classAy.isEmpty() && classSem != null && classSem == finalSem) {
+                finalAy = classAy;
+            } else {
+                finalAy = com.smarttimetable.common.util.AcademicYearUtils.academicYearForBatchAndSemester(finalBatch, finalSem);
+            }
+        }
+        student.setAcademicYear(finalAy);
+
+        if (resolvedSec != null && resolvedSec.getId() != null) {
+            boolean secChanged = false;
+            if (resolvedSec.getBatchStartYear() == null && finalBatch != null) {
+                resolvedSec.setBatchStartYear(finalBatch);
+                resolvedSec.setBatchEndYear(finalBatch + 4);
+                secChanged = true;
+            }
+            if ((resolvedSec.getActiveAcademicYear() == null || resolvedSec.getActiveAcademicYear().isBlank()) && !finalAy.isEmpty()) {
+                resolvedSec.setActiveAcademicYear(finalAy);
+                secChanged = true;
+            }
+            if (secChanged) {
+                sectionRepository.save(resolvedSec);
+            }
+        }
+    }
+
+    private Integer resolveEffectiveStudentBatchStartYear(Student st) {
+        return resolveEffectiveStudentBatchStartYear(st, st != null ? st.getSemester() : null);
+    }
+
+    private Integer resolveEffectiveStudentBatchStartYear(Student st, Integer referenceSemester) {
+        if (st == null) return null;
+        if (st.getBatchStartYear() != null) return st.getBatchStartYear();
+        Integer refSem = referenceSemester != null ? referenceSemester : st.getSemester();
+        if (st.getAcademicYear() != null && !st.getAcademicYear().isBlank()) {
+            Integer derivedFromAy = com.smarttimetable.common.util.AcademicYearUtils
+                    .batchStartYearFromAcademicYearAndSemester(st.getAcademicYear(), refSem);
+            if (derivedFromAy != null) return derivedFromAy;
+        }
+        if (st.getSection() != null && st.getSection().getBatchStartYear() != null) {
+            return st.getSection().getBatchStartYear();
+        }
+        if (st.getEnrollmentDate() != null) {
+            int yr = com.smarttimetable.common.util.AcademicYearUtils.yearOfStudyForSemester(refSem, st.getSection());
+            return com.smarttimetable.common.util.AcademicYearUtils.deriveBatchStartYear(st.getEnrollmentDate(), yr);
+        }
+        return null;
     }
 
     @org.springframework.transaction.annotation.Transactional

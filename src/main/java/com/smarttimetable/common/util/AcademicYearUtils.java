@@ -57,6 +57,56 @@ public final class AcademicYearUtils {
         return null;
     }
 
+    public static int yearOfStudyForSemester(Integer semester, Section section) {
+        if (semester != null && semester >= 1 && semester <= 8) {
+            return (semester + 1) / 2;
+        }
+        if (section != null) {
+            if (section.getYear() != null && section.getYear() >= 1 && section.getYear() <= 4) {
+                return section.getYear();
+            }
+            Integer parsed = parseYearToInt(section.getSectionName());
+            if (parsed != null) return parsed;
+            if (section.getSemester() != null && section.getSemester() >= 1 && section.getSemester() <= 8) {
+                return (section.getSemester() + 1) / 2;
+            }
+        }
+        return 1;
+    }
+
+    /**
+     * Computes the academic year for a cohort batchStartYear and semester.
+     * Example: batchStartYear=2026 -> Sem 1/2: 2026-2027, Sem 3/4: 2027-2028, Sem 5/6: 2028-2029, Sem 7/8: 2029-2030.
+     */
+    public static String academicYearForBatchAndSemester(Integer batchStartYear, Integer semester) {
+        if (batchStartYear == null || batchStartYear < 2000) return "";
+        int yearOfStudy = yearOfStudyForSemester(semester, null);
+        int ayStart = batchStartYear + Math.max(0, yearOfStudy - 1);
+        return ayStart + "-" + (ayStart + 1);
+    }
+
+    public static Integer batchStartYearFromAcademicYearAndSemester(String academicYear, Integer semester) {
+        String norm = normalizeAcademicYear(academicYear);
+        if (norm.length() < 4 || !norm.substring(0, 4).matches("\\d{4}")) return null;
+        int ayStart = Integer.parseInt(norm.substring(0, 4));
+        int yearOfStudy = yearOfStudyForSemester(semester, null);
+        return ayStart - Math.max(0, yearOfStudy - 1);
+    }
+
+    public static int deriveBatchStartYear(java.time.LocalDate enrollmentDate, int joinedYearOfStudy) {
+        java.time.LocalDate refDate = enrollmentDate != null
+                ? enrollmentDate
+                : java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        int clampedYr = Math.max(1, Math.min(4, joinedYearOfStudy));
+        return refDate.getYear() - (clampedYr - 1);
+    }
+
+    public static boolean isLateralEntry(String rawEntryType) {
+        if (rawEntryType == null) return false;
+        String u = rawEntryType.trim().toUpperCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+        return u.contains("LATERAL") || u.equals("DIRECT_2ND_YEAR") || u.equals("DIRECT_SECOND_YEAR");
+    }
+
     public record ResolvedSectionTarget(Integer semester, String academicYear, String layoutJson) {}
 
     /**
