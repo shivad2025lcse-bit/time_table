@@ -506,6 +506,50 @@ public class TimetableOperationsService {
         }
     }
 
+    private boolean isValidSuggestionSubject(String label) {
+        if (label == null) return false;
+        String clean = label.trim();
+        if (clean.isEmpty() || "FREE".equalsIgnoreCase(clean) || "TBA".equalsIgnoreCase(clean)) return false;
+        if (clean.replaceAll("[^A-Za-z0-9]", "").length() < 2 || "0S".equalsIgnoreCase(clean)) return false;
+        if (clean.toUpperCase(Locale.ROOT).matches("^SEM\\d+_(?:OS|DBMS)$")) return false;
+        if (clean.toLowerCase(Locale.ROOT).matches("^(?:short\\s*name|theory|practical|open|mandatory|additional|courses?|activity\\s*hour|day\\s*order|m[vw]eory|aoomonal|vanoatory|orev|practic).*")) return false;
+        return !clean.matches("(?i)^(?:ff|sf|tf|gf|lh|cr|lab)\\s*-?\\s*\\d+[a-z]?$");
+    }
+
+    private String cleanSuggestionFacultyName(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim().replaceAll(",\\s*(?:AP|ASP|Prof|Asst|Assoc|Professor|Assistant|Associate|Soft\\s*skill).*$", "").trim();
+        s = s.replaceAll("\\s+(?:AP|ASP)/[A-Za-z&]+$", "").trim();
+        if (s.isEmpty() || "-".equals(s) || s.replaceAll("[^A-Za-z]", "").length() < 3) return "";
+        String lower = s.toLowerCase(Locale.ROOT);
+        if (lower.matches("^(?:tba|free|nil|none|team|domain\\s*experts|placement\\s*team|activity\\s*hour|class\\s*tutor|respective.*|cse|it|ece|eee|mech|aids|aiml|csbs|civil|maths|chemistry|physics|english|tamil)$")
+                || lower.contains("incharge")) {
+            return "";
+        }
+        if (!s.contains(".") && !s.matches(".*[A-Z][a-z]{3,}.*")) {
+            return "";
+        }
+        return s;
+    }
+
+    private String canonicalSuggestionStaffKey(String raw) {
+        String clean = cleanSuggestionFacultyName(raw);
+        if (clean.isEmpty()) return "";
+        String noTitle = clean.replaceAll("^(?:(?:dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s*)+", "")
+                .toLowerCase(Locale.ROOT)
+                .replace("hari karthik", "harikarthick")
+                .replace("karthick raja", "karthickraja")
+                .replace("karthik", "karthick")
+                .replace("sofia", "sofiya")
+                .replace("sowpamika", "sowparnika")
+                .trim();
+        List<String> tokens = Arrays.stream(noTitle.split("[^a-z0-9]+"))
+                .filter(tok -> !tok.isEmpty())
+                .sorted()
+                .toList();
+        return String.join("|", tokens);
+    }
+
     @Transactional(readOnly = true)
     public Map<String, Object> getLiveSuggestions() {
         Map<String, Map<String, Object>> subjectMap = new LinkedHashMap<>();
@@ -517,23 +561,22 @@ public class TimetableOperationsService {
         for (CustomSubject cs : subjectRepo.findAll()) {
             String label = cs.getShortName() != null && !cs.getShortName().isBlank() ? cs.getShortName().trim()
                     : (cs.getSubjectCode() != null ? cs.getSubjectCode().trim() : "");
-            if (label.isEmpty() || label.replaceAll("[^A-Za-z0-9]", "").length() < 2 || "0S".equalsIgnoreCase(label)
-                    || label.toLowerCase(Locale.ROOT).matches("^(?:m[vw]eory|aoomonal|vanoatory|orev|practic).*")) {
+            if (!isValidSuggestionSubject(label)) {
                 continue;
             }
-            if (!label.isEmpty()) {
-                String deptCode = cs.getDepartmentCode() != null ? cs.getDepartmentCode().trim().toUpperCase(Locale.ROOT) : "";
-                Integer sem = cs.getSemester();
-                String sk = label.toUpperCase() + "|" + deptCode + "|" + (sem != null ? sem : "");
-                Map<String, Object> m = subjectMap.computeIfAbsent(sk, k -> new LinkedHashMap<>());
-                m.put("label", label);
-                m.put("code", cs.getSubjectCode() != null ? cs.getSubjectCode().trim() : label);
-                m.put("title", cs.getTitle() != null ? cs.getTitle().trim() : "");
-                m.put("faculty", cs.getFaculty() != null ? cs.getFaculty().trim() : "");
-                m.put("venue", cs.getVenue() != null ? cs.getVenue().trim() : "");
-                m.put("dept", deptCode);
-                if (sem != null) m.put("semester", sem);
-            }
+            String facClean = cs.getFaculty() != null ? cs.getFaculty().trim() : "";
+            if ("undefined".equalsIgnoreCase(facClean)) facClean = "";
+            String deptCode = cs.getDepartmentCode() != null ? cs.getDepartmentCode().trim().toUpperCase(Locale.ROOT) : "";
+            Integer sem = cs.getSemester();
+            String sk = label.toUpperCase() + "|" + deptCode + "|" + (sem != null ? sem : "");
+            Map<String, Object> m = subjectMap.computeIfAbsent(sk, k -> new LinkedHashMap<>());
+            m.put("label", label);
+            m.put("code", cs.getSubjectCode() != null ? cs.getSubjectCode().trim() : label);
+            m.put("title", cs.getTitle() != null ? cs.getTitle().trim() : "");
+            m.put("faculty", facClean);
+            m.put("venue", cs.getVenue() != null ? cs.getVenue().trim() : "");
+            m.put("dept", deptCode);
+            if (sem != null) m.put("semester", sem);
             addVenueIfPresent(venueMap, cs.getVenue(), "", "Custom");
         }
 
@@ -541,12 +584,7 @@ public class TimetableOperationsService {
             String rawLabel = (s.getSubjectName() != null && !s.getSubjectName().isBlank())
                     ? s.getSubjectName().trim()
                     : (s.getSubjectCode() != null ? s.getSubjectCode().trim() : "");
-            if (rawLabel.isEmpty() || rawLabel.equalsIgnoreCase("FREE")
-                    || rawLabel.replaceAll("[^A-Za-z0-9]", "").length() < 2
-                    || "0S".equalsIgnoreCase(rawLabel)
-                    || rawLabel.toLowerCase(Locale.ROOT).matches("^(?:short\\s*name|theory|practical|open|mandatory|additional|courses?|activity\\s*hour|day\\s*order|m[vw]eory|aoomonal|vanoatory|orev|practic).*")
-                    || rawLabel.matches("(?i)^(?:ff|sf|tf|gf|lh|cr|lab)\\s*-?\\s*\\d+[a-z]?$")
-                    || rawLabel.equalsIgnoreCase("TBA"))
+            if (!isValidSuggestionSubject(rawLabel))
                 continue;
             String deptCode = (s.getDepartment() != null && s.getDepartment().getCode() != null)
                     ? s.getDepartment().getCode().trim().toUpperCase()
@@ -580,21 +618,43 @@ public class TimetableOperationsService {
                 m.put("semester", sem);
         }
 
-        for (Teacher t : teacherRepo.findAll()) {
+        List<Teacher> allTeachers = teacherRepo.findAll();
+        for (Teacher t : allTeachers) {
             String disp = (t.getDisplayName() != null && !t.getDisplayName().isBlank())
                     ? t.getDisplayName().trim()
                     : ((t.getFirstName() != null ? t.getFirstName() : "") + " "
                             + (t.getLastName() != null ? t.getLastName() : "")).trim();
-            if (disp.isEmpty())
+            String cleanDisp = cleanSuggestionFacultyName(disp);
+            if (cleanDisp.isEmpty())
                 continue;
+            String staffKey = canonicalSuggestionStaffKey(cleanDisp);
+            if (staffKey.isEmpty()) staffKey = cleanDisp.toUpperCase(Locale.ROOT);
             String deptCode = (t.getDepartment() != null && t.getDepartment().getCode() != null)
                     ? t.getDepartment().getCode().trim().toUpperCase()
                     : "";
-            Map<String, Object> m = staffMap.computeIfAbsent(disp.toUpperCase(), k -> new LinkedHashMap<>());
-            m.put("label", disp);
-            m.put("employeeId", t.getEmployeeId() != null ? t.getEmployeeId().trim() : "");
-            m.put("dept", deptCode);
-            m.put("subjectHandling", t.getSubjectHandling() != null ? t.getSubjectHandling().trim() : "");
+            String handling = t.getSubjectHandling() != null ? t.getSubjectHandling().trim() : "";
+            String empId = t.getEmployeeId() != null ? t.getEmployeeId().trim() : "";
+            Map<String, Object> existing = staffMap.get(staffKey);
+            if (existing == null) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("label", cleanDisp);
+                m.put("employeeId", empId);
+                m.put("dept", deptCode);
+                m.put("subjectHandling", handling);
+                staffMap.put(staffKey, m);
+            } else {
+                if ("".equals(existing.getOrDefault("employeeId", "")) && !empId.isEmpty()) {
+                    existing.put("label", cleanDisp);
+                    existing.put("employeeId", empId);
+                }
+                if ("".equals(existing.getOrDefault("dept", "")) && !deptCode.isEmpty()) {
+                    existing.put("dept", deptCode);
+                }
+                if (!handling.isEmpty()) {
+                    String prevH = String.valueOf(existing.getOrDefault("subjectHandling", "")).trim();
+                    if (prevH.isEmpty()) existing.put("subjectHandling", handling);
+                }
+            }
         }
 
         for (Classroom c : classroomRepo.findAll()) {
@@ -619,15 +679,32 @@ public class TimetableOperationsService {
                                 + (t.getLastName() != null ? t.getLastName() : "")).trim();
             }
             if (!fac.isEmpty() && !fac.equals("-") && !fac.equalsIgnoreCase("TBA")) {
-                final String facName = fac;
-                staffMap.computeIfAbsent(fac.toUpperCase(), k -> {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("label", facName);
-                    m.put("employeeId", "");
-                    m.put("dept", "");
-                    m.put("subjectHandling", "");
-                    return m;
-                });
+                for (String seg : fac.split("[/&+]")) {
+                    String cleanSeg = cleanSuggestionFacultyName(seg);
+                    if (cleanSeg.isEmpty()) continue;
+                    List<Teacher> matchedDb = facultyTimetableSyncService.matchTeachers(cleanSeg, allTeachers);
+                    if (!matchedDb.isEmpty()) {
+                        for (Teacher mt : matchedDb) {
+                            String mtName = (mt.getDisplayName() != null && !mt.getDisplayName().isBlank())
+                                    ? mt.getDisplayName().trim()
+                                    : ((mt.getFirstName() != null ? mt.getFirstName() : "") + " "
+                                            + (mt.getLastName() != null ? mt.getLastName() : "")).trim();
+                            String mtKey = canonicalSuggestionStaffKey(mtName);
+                            if (!mtKey.isEmpty() && staffMap.containsKey(mtKey)) continue;
+                        }
+                        continue;
+                    }
+                    String segKey = canonicalSuggestionStaffKey(cleanSeg);
+                    if (segKey.isEmpty()) continue;
+                    staffMap.computeIfAbsent(segKey, k -> {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("label", cleanSeg);
+                        m.put("employeeId", "");
+                        m.put("dept", "");
+                        m.put("subjectHandling", "");
+                        return m;
+                    });
+                }
             }
             String venue = entry.getAssignedVenue() != null ? entry.getAssignedVenue().trim() : "";
             if (venue.isEmpty() && entry.getClassroom() != null)
@@ -638,7 +715,7 @@ public class TimetableOperationsService {
 
             if (entry.getSubject() != null && entry.getSubject().getSubjectName() != null) {
                 String subLabel = entry.getSubject().getSubjectName().trim();
-                if (!subLabel.isEmpty() && !subLabel.equalsIgnoreCase("FREE")) {
+                if (isValidSuggestionSubject(subLabel)) {
                     String secDept = (entry.getSection() != null && entry.getSection().getCourse() != null
                             && entry.getSection().getCourse().getDepartment() != null
                             && entry.getSection().getCourse().getDepartment().getCode() != null)

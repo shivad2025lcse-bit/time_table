@@ -744,13 +744,13 @@ function saveTimetableEdit(section, day, pIdx, slotData) {
 
 // Course Incharge Reference List
 const courseReferenceList = [
-    { short: 'IoT', code: 'P23CS408 Internet of Things', faculty: 'Mr.V.Parthipan, AP/ECE', venue: '1CloudHub', cat: 'PC', credits: 3, hrs: '4' },
-    { short: 'DVT', code: 'P23CS513 Data Visualization Techniques', faculty: 'Dr.A.Anandaraj, AP/CSE', venue: '1CloudHub', cat: 'PE', credits: 3, hrs: '4' },
-    { short: 'BDA', code: 'P23CS521 Big Data Analytics', faculty: 'Dr.A.Sarfaraz Ahmed,AP/CSE', venue: '1CloudHub', cat: 'PE', credits: 3, hrs: '4' },
-    { short: 'TQM', code: 'P23CS507 Total Quality Management', faculty: 'Dr.R.K.Suresh, Prof/MECH', venue: '1CloudHub', cat: 'OE', credits: 3, hrs: '3' },
-    { short: 'PW', code: 'P23CS602 Project Work -œ Phase I', faculty: 'Dr.S.Ananthi, AP/CSE', venue: '1CloudHub', cat: 'PW', credits: 6, hrs: '14+7*' },
-    { short: 'LIB', code: 'Library Hour', faculty: '-', venue: 'Library', cat: '-', credits: '-', hrs: '1*' },
-    { short: 'TWM', code: 'Tutor Ward Meeting', faculty: 'Dr.S.Ananthi, AP/CSE', venue: '1CloudHub', cat: '-', credits: '-', hrs: '1' }
+    { short: 'IoT', code: 'P23CS408 Internet of Things', faculty: 'Mr.V.Parthipan, AP/ECE', venue: '1CloudHub', cat: 'PC', credits: 3, hrs: '4', dept: 'CSE', semester: 5 },
+    { short: 'DVT', code: 'P23CS513 Data Visualization Techniques', faculty: 'Dr.A.Anandaraj, AP/CSE', venue: '1CloudHub', cat: 'PE', credits: 3, hrs: '4', dept: 'CSE', semester: 5 },
+    { short: 'BDA', code: 'P23CS521 Big Data Analytics', faculty: 'Dr.A.Sarfaraz Ahmed,AP/CSE', venue: '1CloudHub', cat: 'PE', credits: 3, hrs: '4', dept: 'CSE', semester: 5 },
+    { short: 'TQM', code: 'P23CS507 Total Quality Management', faculty: 'Dr.R.K.Suresh, Prof/MECH', venue: '1CloudHub', cat: 'OE', credits: 3, hrs: '3', dept: 'CSE', semester: 5 },
+    { short: 'PW', code: 'P23CS602 Project Work -œ Phase I', faculty: 'Dr.S.Ananthi, AP/CSE', venue: '1CloudHub', cat: 'PW', credits: 6, hrs: '14+7*', dept: 'CSE', semester: 6 },
+    { short: 'LIB', code: 'Library Hour', faculty: '-', venue: 'Library', cat: '-', credits: '-', hrs: '1*', dept: 'CSE', semester: 3 },
+    { short: 'TWM', code: 'Tutor Ward Meeting', faculty: 'Dr.S.Ananthi, AP/CSE', venue: '1CloudHub', cat: '-', credits: '-', hrs: '1', dept: 'CSE', semester: 3 }
 ];
 
 // Sample Students Roster Data
@@ -9622,13 +9622,21 @@ async function initSubstitutionModal() {
                 ['AIML Project', 'Project Lab'],
                 ['JAVA PROJECT', 'Full Stack Lab']
             ];
-            const entries = [...defaults];
+                const activeSemForEdit = String(window.currentTimetableSemester || document.getElementById('avtSemesterSelect')?.value || '').trim();
+            const entries = (!activeSemForEdit || activeSemForEdit === '3') ? [...defaults] : [];
+            const activeDeptForEdit = String(window.currentTimetableDept || document.getElementById('avtDeptSelect')?.value || '').trim().toUpperCase();
             adminResources.subjects.forEach(s => {
+                const sSem = s.semester ? String(s.semester).trim() : '';
+                const sDept = String(s.dept || '').trim().toUpperCase();
+                if (activeSemForEdit && sSem && sSem !== activeSemForEdit) return;
+                if (activeDeptForEdit && sDept && sDept !== activeDeptForEdit) return;
                 if (!entries.some(e => e[0] === s.short)) entries.push([s.short, `${s.code} ${s.title}`]);
             });
             const liveCatalog = window._ttSuggestionCatalog;
             if (liveCatalog && Array.isArray(liveCatalog.subjects)) {
                 liveCatalog.subjects.forEach(s => {
+                    if (activeSemForEdit && s.semester && String(s.semester) !== activeSemForEdit) return;
+                    if (activeDeptForEdit && s.dept && s.dept.toUpperCase() !== activeDeptForEdit) return;
                     if (s.label && !entries.some(e => e[0].toUpperCase() === s.label.toUpperCase())) {
                         entries.push([s.label, s.title || s.code || s.label]);
                     }
@@ -20502,37 +20510,100 @@ async function initSubstitutionModal() {
                 const deptMap = new Map();
                 const secMap = new Map();
 
+                const _SEM3_ONLY_SUBJECT_KEYS = new Set([
+                    'DM', 'DM-T', 'DAA', 'DBMS', 'SE', 'JAVA', 'AIML', 'ALT', 'UHV',
+                    'SE LAB', 'JAVA LAB', 'DAA LAB', 'DBMS LAB', 'AIML LAB',
+                    'SE (PRACTICAL)', 'JAVA (PRACTICAL)', 'JAVA (PROJECT)',
+                    'AIML (PRACTICAL)', 'AIML (PROJECT)',
+                    'DAA LAB (PRACTICAL)', 'DAA LAB LAB',
+                    'DBMS LAB (PRACTICAL)', 'DBMS LAB LAB'
+                ]);
                 const addSubject = (label, code, title, faculty, venue, dept, semester) => {
                     const clean = String(label || '').trim();
                     if (!clean || clean.toUpperCase() === 'FREE') return;
                     if (clean.replace(/[^A-Z0-9]/gi, '').length < 2 || /^(m[vw]eory|aoomonal|vanoatory|orev|practic\b)/i.test(clean)) return;
+                    if (/^SEM\d+_(?:OS|DBMS)$/i.test(clean)) return;
                     const cleanDept = String(dept || '').trim().toUpperCase();
                     const cleanSem = (semester !== null && semester !== undefined && String(semester).trim() !== '')
                         ? String(parseInt(semester, 10) || '').trim()
                         : '';
+                    if (cleanSem === '4' && _SEM3_ONLY_SUBJECT_KEYS.has(clean.toUpperCase())) return;
+                    const rawFac = String(faculty || '').trim();
+                    const cleanFac = /^undefined$/i.test(rawFac) ? '' : rawFac;
                     const k = `${clean.toUpperCase()}|${cleanDept}|${cleanSem}`;
                     const prev = subjMap.get(k) || { label: clean, code: '', title: '', faculty: '', venue: '', dept: cleanDept, semester: cleanSem };
                     subjMap.set(k, {
                         label: prev.label || clean,
                         code: prev.code || String(code || '').trim(),
                         title: prev.title || String(title || '').trim(),
-                        faculty: prev.faculty || String(faculty || '').trim(),
+                        faculty: prev.faculty || cleanFac,
                         venue: prev.venue || String(venue || '').trim(),
                         dept: prev.dept || cleanDept,
                         semester: prev.semester || cleanSem
                     });
                 };
 
+                const _canonicalCatalogStaffKey = (raw) => {
+                    const cleaned = String(raw || '')
+                        .replace(/,\s*(?:AP|ASP|Prof|Asst|Assoc|Professor|Assistant|Associate|Soft\s*skill).*$/i, '')
+                        .replace(/\s+(?:AP|ASP)\/[A-Za-z&]+$/i, '')
+                        .replace(/^(?:(?:dr|mr|mrs|ms|miss|prof|smt|sri)\.?\s*)+/i, '')
+                        .toLowerCase()
+                        .replace(/hari\s+karthik/g, 'harikarthick')
+                        .replace(/karthick\s+raja/g, 'karthickraja')
+                        .replace(/karthik/g, 'karthick')
+                        .replace(/sofia/g, 'sofiya')
+                        .replace(/sowpamika/g, 'sowparnika')
+                        .trim();
+                    if (!cleaned) return '';
+                    return cleaned.split(/[^a-z0-9]+/).filter(Boolean).sort().join('|');
+                };
+
+                const _mergeHandlingStrings = (a, b) => {
+                    const seen = new Set();
+                    const list = [];
+                    `${a || ''},${b || ''}`.split(/[,|]+/).map(s => s.trim()).forEach(tok => {
+                        if (!tok) return;
+                        const k = tok.toUpperCase();
+                        if (!seen.has(k)) {
+                            seen.add(k);
+                            list.push(tok);
+                        }
+                    });
+                    return list.join(', ');
+                };
+
                 const addStaff = (name, empId, dept, handling) => {
-                    const clean = String(name || '').trim();
-                    if (!clean || clean === '-' || clean.toUpperCase() === 'TBA') return;
-                    const k = clean.toUpperCase();
-                    const prev = staffMap.get(k) || { label: clean, employeeId: '', dept: '', subjectHandling: '' };
-                    staffMap.set(k, {
-                        label: prev.label || clean,
-                        employeeId: prev.employeeId || String(empId || '').trim(),
-                        dept: prev.dept || String(dept || '').trim().toUpperCase(),
-                        subjectHandling: prev.subjectHandling || String(handling || '').trim()
+                    const preCleaned = String(name || '')
+                        .replace(/,\s*(?:AP|ASP|Prof|Asst|Assoc|Professor|Assistant|Associate|Soft\s*skill)[^/&+]*/gi, '')
+                        .replace(/\s+(?:AP|ASP)\/[A-Za-z&]+/gi, '');
+                    preCleaned.split(/[/&+]/).forEach(part => {
+                        const clean = String(part || '').trim();
+                        if (!clean || clean === '-' || clean.replace(/[^A-Za-z]/g, '').length < 3) return;
+                        if (/^(?:CSE|IT|ECE|EEE|MECH|AIDS|AIML|CSBS|CIVIL|MATHS|CHEMISTRY|PHYSICS|ENGLISH|TAMIL)$/i.test(clean)) return;
+                        if (/^(?:tba|free|nil|none|team|domain\s*experts|placement\s*team|activity\s*hour|class\s*tutor|respective.*)$/i.test(clean)
+                            || /\bincharge\b/i.test(clean)) {
+                            return;
+                        }
+                        if (!/\./.test(clean) && !/[A-Z][a-z]{3,}/.test(clean)) return;
+                        const k = _canonicalCatalogStaffKey(clean) || clean.toUpperCase();
+                        const prev = staffMap.get(k);
+                        if (!prev) {
+                            staffMap.set(k, {
+                                label: clean,
+                                employeeId: String(empId || '').trim(),
+                                dept: String(dept || '').trim().toUpperCase(),
+                                subjectHandling: _mergeHandlingStrings('', handling)
+                            });
+                        } else {
+                            const newEmp = String(empId || '').trim();
+                            if (!prev.employeeId && newEmp) {
+                                prev.label = clean;
+                                prev.employeeId = newEmp;
+                            }
+                            if (!prev.dept && dept) prev.dept = String(dept).trim().toUpperCase();
+                            if (handling) prev.subjectHandling = _mergeHandlingStrings(prev.subjectHandling, handling);
+                        }
                     });
                 };
 
@@ -20592,20 +20663,20 @@ async function initSubstitutionModal() {
                         else if (v && v.name) addVenue(v.name, v.block, v.type || 'Custom');
                     });
                 }
+                if (typeof staffDirectory !== 'undefined' && Array.isArray(staffDirectory)) {
+                    staffDirectory.forEach(s => addStaff(s.displayName || s.name, s.employeeId || s.empId, s.dept, s.subjectHandling));
+                }
+                if (typeof window.staffDirectory !== 'undefined' && Array.isArray(window.staffDirectory)) {
+                    window.staffDirectory.forEach(s => addStaff(s.displayName || s.name, s.employeeId || s.empId, s.dept, s.subjectHandling));
+                }
                 if (typeof courseReferenceList !== 'undefined' && Array.isArray(courseReferenceList)) {
                     courseReferenceList.forEach(c => {
                         const lbl = c.short || (c.code || '').split(' ')[0];
-                        // Starter built-in subjects belong to CSE Sem 3 unless tagged otherwise
+                        // Starter built-in subjects belong to their tagged semester or CSE Sem 3
                         addSubject(lbl, c.code, c.code, c.faculty, c.venue, c.dept || 'CSE', c.semester || '3');
                         addStaff(c.faculty, '', c.dept || '', lbl);
                         addVenue(c.venue, '', '');
                     });
-                }
-                if (typeof staffDirectory !== 'undefined' && Array.isArray(staffDirectory)) {
-                    staffDirectory.forEach(s => addStaff(s.name, s.empId, s.dept, s.subjectHandling));
-                }
-                if (typeof window.staffDirectory !== 'undefined' && Array.isArray(window.staffDirectory)) {
-                    window.staffDirectory.forEach(s => addStaff(s.name, s.empId, s.dept, s.subjectHandling));
                 }
                 if (typeof activeSections !== 'undefined' && Array.isArray(activeSections)) {
                     activeSections.forEach(s => {
