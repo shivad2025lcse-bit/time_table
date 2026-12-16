@@ -46,6 +46,9 @@ public class Section {
     @Column(name = "active_academic_year", length = 32)
     private String activeAcademicYear;
 
+    @Transient
+    private Integer enrolledStudentCount;
+
     public Section() {}
 
     public Section(String sectionName, Course course, Integer semester, Integer studentCount) {
@@ -102,4 +105,7 @@ public class Section {
 
     public String getActiveAcademicYear() { return activeAcademicYear; }
     public void setActiveAcademicYear(String activeAcademicYear) { this.activeAcademicYear = activeAcademicYear; }
+
+    public Integer getEnrolledStudentCount() { return enrolledStudentCount; }
+    public void setEnrolledStudentCount(Integer enrolledStudentCount) { this.enrolledStudentCount = enrolledStudentCount; }
 }

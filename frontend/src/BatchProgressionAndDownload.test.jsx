@@ -107,4 +107,92 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     expect(document.getElementById('rsBatchPreview').textContent).toContain('Batch 2025-2029');
     expect(document.getElementById('rsBatchPreview').textContent).toContain('AY 2026-2027');
   });
+
+  it('uses actual enrolled student count for Class Strength, majority venue for Classroom, and identical AY for Sem pairs (1-2, 3-4, 5-6, 7-8)', () => {
+    document.body.innerHTML = `<div id="ttTitleHeader">II CSE B</div>`;
+    loadFrontendWithMocks();
+
+    window.currentUserRole = 'ADMIN';
+    window.currentSection = 'II CSE B';
+    window.currentTimetableSection = 'II CSE B';
+    window.currentTimetableEntriesLoaded = true;
+    window.dbSectionsCache = [
+      { id: 10, sectionName: 'II CSE B', semester: 3, studentCount: 40, batchStartYear: 2026, activeAcademicYear: '2027-2028' },
+    ];
+    window.sectionSemesterLayoutsCache = [
+      { sectionName: 'II CSE B', semester: 3, academicYear: '2027-2028', batchStartYear: 2026 },
+    ];
+
+    // 20 enrolled students in II CSE B + 5 in another class
+    window.studentsRoster = [
+      ...Array.from({ length: 20 }, (_, i) => ({
+        id: i + 1,
+        section: { sectionName: 'II CSE B' },
+        sec: 'II CSE B',
+        semester: 3,
+        batchStartYear: 2026,
+      })),
+      ...Array.from({ length: 5 }, (_, i) => ({
+        id: 100 + i,
+        section: { sectionName: 'II CSE A' },
+        sec: 'II CSE A',
+        semester: 3,
+        batchStartYear: 2026,
+      })),
+    ];
+    window._studentsRosterLoadedFromApi = true;
+
+    // 6 periods in FF05, 3 periods in Cloud Lab, 1 in Library -> Classroom:[FF05]
+    window.currentTimetableEntries = [
+      { sectionName: 'II CSE B', semester: 3, academicYear: '2027-2028', day: 'Monday', slotNumber: 1, subjectName: 'OS', roomNumber: 'FF05' },
+      { sectionName: 'II CSE B', semester: 3, academicYear: '2027-2028', day: 'Monday', slotNumber: 2, subjectName: 'CC', roomNumber: 'FF05' },
+      { sectionName: 'II CSE B', semester: 3, academicYear: '2027-2028', day: 'Monday', slotNumber: 3, subjectName: 'CC LAB', labName: 'Cloud Lab' },
+      { sectionName: 'II CSE B', semester: 3, academicYear: '2027-2028', day: 'Monday', slotNumber: 4, subjectName: 'CC LAB', labName: 'Cloud Lab' },
+      { sectionName: 'II CSE B', semester: 3, academicYear: '2027-2028', day: 'Tuesday', slotNumber: 1, subjectName: 'DM', roomNumber: 'FF05' },
+      { sectionName: 'II CSE B', semester: 3, academicYear: '2027-2028', day: 'Tuesday', slotNumber: 2, subjectName: 'JAVA', roomNumber: 'FF05' },
+      { sectionName: 'II CSE B', semester: 3, academicYear: '2027-2028', day: 'Wednesday', slotNumber: 1, subjectName: 'PS', roomNumber: 'FF 05' },
+      { sectionName: 'II CSE B', semester: 3, academicYear: '2027-2028', day: 'Thursday', slotNumber: 1, subjectName: 'EVS', roomNumber: 'FF05' },
+      { sectionName: 'II CSE B', semester: 3, academicYear: '2027-2028', day: 'Friday', slotNumber: 5, subjectName: 'LIB', roomNumber: 'Library' },
+    ];
+
+    const model = window._buildLiveClassTimetableExportData('II CSE B');
+    expect(model.rightTop).toBe('Class Strength: 20');
+    expect(model.leftBottom).toBe('Classroom:[FF05]');
+
+    // When 0 enrolled students exist in roster (and legacy studentCount=40), strengthCount is 0 (never 40 or 70)
+    window.studentsRoster = [];
+    const zeroModel = window._buildLiveClassTimetableExportData('II CSE B');
+    expect(zeroModel.rightTop).toBe('Class Strength: 0');
+
+    // Student View uses backend-supplied classStrength
+    window.currentUserRole = 'STUDENT';
+    window.currentStudentClassStrength = 20;
+    window.currentStudentBatchStartYear = 2026;
+    const yearPairs = [
+      [1, 2, '2026-2027', '2026 - 2027'],
+      [3, 4, '2027-2028', '2027 - 2028'],
+      [5, 6, '2028-2029', '2028 - 2029'],
+      [7, 8, '2029-2030', '2029 - 2030'],
+    ];
+    for (const [oddSem, evenSem, ayNorm, ayDisp] of yearPairs) {
+      window.currentStudentSemester = oddSem;
+      window.currentStudentAcademicYear = ayNorm;
+      const mOdd = window._buildLiveClassTimetableExportData('II CSE B');
+      window.currentStudentSemester = evenSem;
+      const mEven = window._buildLiveClassTimetableExportData('II CSE B');
+      expect(mOdd.rightTop).toBe('Class Strength: 20');
+      expect(mOdd.batchLine).toContain(`[Academic Year: ${ayDisp}]`);
+      expect(mEven.batchLine).toContain(`[Academic Year: ${ayDisp}]`);
+    }
+
+    // Sem 4 inherits partner Sem 3's AY (2027-2028) and Sem 1/2, 5/6, 7/8 compute matching AYs from cohort batch
+    expect(window._resolveAvtSectionMetadata('II CSE B', 1).academicYear).toBe('2026-2027');
+    expect(window._resolveAvtSectionMetadata('II CSE B', 2).academicYear).toBe('2026-2027');
+    expect(window._resolveAvtSectionMetadata('II CSE B', 3).academicYear).toBe('2027-2028');
+    expect(window._resolveAvtSectionMetadata('II CSE B', 4).academicYear).toBe('2027-2028');
+    expect(window._resolveAvtSectionMetadata('II CSE B', 5).academicYear).toBe('2028-2029');
+    expect(window._resolveAvtSectionMetadata('II CSE B', 6).academicYear).toBe('2028-2029');
+    expect(window._resolveAvtSectionMetadata('II CSE B', 7).academicYear).toBe('2029-2030');
+    expect(window._resolveAvtSectionMetadata('II CSE B', 8).academicYear).toBe('2029-2030');
+  });
 });

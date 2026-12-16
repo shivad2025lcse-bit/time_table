@@ -50,6 +50,9 @@ public class StudentDashboardController {
     @Autowired(required = false)
     private SectionSemesterTimetableRepository sectionSemesterTimetableRepository;
 
+    @Autowired(required = false)
+    private com.smarttimetable.faculty.repository.TeacherRepository teacherRepository;
+
     @GetMapping("/current")
     public ResponseEntity<?> getCurrentTimetable(Authentication authentication) {
         if (authentication == null) {
@@ -135,7 +138,36 @@ public class StudentDashboardController {
         String secFull = section.getSectionName() != null ? section.getSectionName().trim() : "";
         studentInfo.put("section", secFull.contains(" ") ? secFull.substring(secFull.lastIndexOf(" ") + 1) : secFull);
         studentInfo.put("fullSectionName", secFull);
+        int classStrength = (int) studentRepository.countBySectionId(section.getId());
+        studentInfo.put("classStrength", classStrength);
+        if (teacherRepository != null && !secFull.isEmpty()) {
+            String secNorm = secFull.replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
+            String classAdvisor = "";
+            List<String> classTutors = new ArrayList<>();
+            for (com.smarttimetable.faculty.entity.Teacher t : teacherRepository.findAll()) {
+                if (t == null) continue;
+                String baseName = t.getName() != null ? t.getName().trim() : "";
+                if (baseName.isEmpty()) continue;
+                String desig = t.getDesignation() != null ? t.getDesignation().trim() : "";
+                String formatted = (!desig.isEmpty() && !baseName.contains(desig)) ? (baseName + ", " + desig) : baseName;
+                if (classAdvisor.isEmpty() && t.getClassAdvisorFor() != null
+                        && t.getClassAdvisorFor().replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT).equals(secNorm)) {
+                    classAdvisor = formatted;
+                }
+                if (t.getTutorFor() != null && !t.getTutorFor().isBlank()) {
+                    for (String part : t.getTutorFor().split("[,;|]+")) {
+                        if (part.replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT).equals(secNorm)) {
+                            classTutors.add(formatted);
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!classAdvisor.isEmpty()) studentInfo.put("classAdvisor", classAdvisor);
+            if (!classTutors.isEmpty()) studentInfo.put("classTutors", classTutors);
+        }
         response.put("student", studentInfo);
+        response.put("classStrength", classStrength);
         response.put("semester", targetSem);
         response.put("academicYear", targetAy);
         response.put("awaitingTimetable", sectionEntries.isEmpty());

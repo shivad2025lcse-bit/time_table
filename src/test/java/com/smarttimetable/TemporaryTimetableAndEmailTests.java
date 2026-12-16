@@ -214,8 +214,16 @@ class TemporaryTimetableAndEmailTests {
         entryB.setSemester(3);
         timetableRepo.save(entryB);
 
-        nextMonday = LocalDate.now(tempService.getCollegeZone()).with(TemporalAdjusters.next(DayOfWeek.MONDAY));
-        followingMonday = nextMonday.plusWeeks(1);
+        LocalDate candMon = LocalDate.now(tempService.getCollegeZone()).with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        while (academicCalendarService.isHolidayDate(candMon) || academicCalendarService.isHolidayDate(candMon.plusDays(1))) {
+            candMon = candMon.plusWeeks(1);
+        }
+        nextMonday = candMon;
+        LocalDate folMon = nextMonday.plusWeeks(1);
+        while (academicCalendarService.isHolidayDate(folMon)) {
+            folMon = folMon.plusWeeks(1);
+        }
+        followingMonday = folMon;
     }
 
     @Test

@@ -4,11 +4,14 @@ import com.smarttimetable.advisor.entity.Section;
 import com.smarttimetable.advisor.repository.SectionRepository;
 import com.smarttimetable.advisor.repository.SectionSemesterTimetableRepository;
 import com.smarttimetable.advisor.repository.TimetableRepository;
+import com.smarttimetable.student.repository.StudentRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -23,12 +26,36 @@ public class SectionService {
     @Autowired(required = false)
     private TimetableRepository timetableRepository;
 
+    @Autowired(required = false)
+    private StudentRepository studentRepository;
+
     public List<Section> getAllSections() {
-        return sectionRepository.findAll();
+        List<Section> sections = sectionRepository.findAll();
+        if (studentRepository != null && !sections.isEmpty()) {
+            Map<Long, Integer> counts = new HashMap<>();
+            List<Object[]> grouped = studentRepository.countStudentsGroupedBySectionId();
+            if (grouped != null) {
+                for (Object[] row : grouped) {
+                    if (row != null && row.length >= 2 && row[0] instanceof Number && row[1] instanceof Number) {
+                        counts.put(((Number) row[0]).longValue(), ((Number) row[1]).intValue());
+                    }
+                }
+            }
+            for (Section s : sections) {
+                if (s != null && s.getId() != null) {
+                    s.setEnrolledStudentCount(counts.getOrDefault(s.getId(), 0));
+                }
+            }
+        }
+        return sections;
     }
 
     public Optional<Section> getSectionById(Long id) {
-        return sectionRepository.findById(id);
+        Optional<Section> opt = sectionRepository.findById(id);
+        if (opt.isPresent() && studentRepository != null && id != null) {
+            opt.get().setEnrolledStudentCount((int) studentRepository.countBySectionId(id));
+        }
+        return opt;
     }
 
     public Section saveSection(Section section) {
@@ -38,10 +65,18 @@ public class SectionService {
             Optional<Section> existing = sectionRepository.findBySectionName(normalized)
                     .or(() -> sectionRepository.findBySectionNameIgnoreCase(normalized));
             if (existing.isPresent() && (section.getId() == null || !existing.get().getId().equals(section.getId()))) {
-                return existing.get();
+                Section found = existing.get();
+                if (studentRepository != null && found.getId() != null) {
+                    found.setEnrolledStudentCount((int) studentRepository.countBySectionId(found.getId()));
+                }
+                return found;
             }
         }
-        return sectionRepository.save(section);
+        Section saved = sectionRepository.save(section);
+        if (studentRepository != null && saved.getId() != null) {
+            saved.setEnrolledStudentCount((int) studentRepository.countBySectionId(saved.getId()));
+        }
+        return saved;
     }
 
     public static String normalizeSectionName(String raw) {

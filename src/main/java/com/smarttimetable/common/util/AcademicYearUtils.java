@@ -150,9 +150,23 @@ public final class AcademicYearUtils {
             }
         }
 
-        String fallbackAy = !prefAy.isEmpty()
-                ? prefAy
-                : normalizeAcademicYear(section.getActiveAcademicYear());
+        String fallbackAy = !prefAy.isEmpty() ? prefAy : "";
+        // Sem 1&2, 3&4, 5&6, 7&8 belong to the same study year and share the same Academic Year.
+        if (fallbackAy.isEmpty() && sem != null && sem >= 1 && sem <= 8 && semRepo != null && section.getId() != null) {
+            int partnerSem = (sem % 2 == 1) ? (sem + 1) : (sem - 1);
+            List<SectionSemesterTimetable> partnerRows = semRepo
+                    .findBySectionIdAndSemesterOrderByLastUploadedAtDesc(section.getId(), partnerSem);
+            for (SectionSemesterTimetable pr : partnerRows) {
+                String pAy = normalizeAcademicYear(pr.getAcademicYear());
+                if (!pAy.isEmpty()) {
+                    fallbackAy = pAy;
+                    break;
+                }
+            }
+        }
+        if (fallbackAy.isEmpty()) {
+            fallbackAy = normalizeAcademicYear(section.getActiveAcademicYear());
+        }
         boolean sameAy = prefAy.isEmpty() || academicYearMatches(section.getActiveAcademicYear(), prefAy);
         String fallbackLayout = ((sem == null || Objects.equals(section.getSemester(), sem)) && sameAy)
                 ? section.getTimetableLayoutJson()

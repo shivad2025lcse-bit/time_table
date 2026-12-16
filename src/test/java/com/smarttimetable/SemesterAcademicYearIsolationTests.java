@@ -910,5 +910,28 @@ class SemesterAcademicYearIsolationTests {
                 .andExpect(jsonPath("$.semester").value(4))
                 .andExpect(jsonPath("$.batchStartYear").value(2025))
                 .andExpect(jsonPath("$.academicYear").value("2026-2027"));
+
+        // 4. Enrolled student count on /api/sections and /api/student/dashboard/current reflects live DB enrollment count (2 in II ZZT L)
+        mockMvc.perform(get("/api/sections")
+                        .header("Authorization", "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.sectionName == 'II ZZT L')].enrolledStudentCount", hasItem(2)));
+
+        User peerUser = userRepository.findByUsername("718125100002").orElseThrow();
+        String peerJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(peerUser.getUsername()), "ROLE_STUDENT");
+        mockMvc.perform(get("/api/student/dashboard/current")
+                        .header("Authorization", "Bearer " + peerJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.student.classStrength").value(2))
+                .andExpect(jsonPath("$.classStrength").value(2));
+
+        // 5. Same study-year pairs (Sem 1&2, 3&4, 5&6, 7&8) share identical Academic Year
+        int[][] pairedSems = { {1, 2, 2026}, {3, 4, 2027}, {5, 6, 2028}, {7, 8, 2029} };
+        for (int[] pair : pairedSems) {
+            String ayOdd = com.smarttimetable.common.util.AcademicYearUtils.academicYearForBatchAndSemester(2026, pair[0]);
+            String ayEven = com.smarttimetable.common.util.AcademicYearUtils.academicYearForBatchAndSemester(2026, pair[1]);
+            assertThat(ayOdd).isEqualTo(pair[2] + "-" + (pair[2] + 1));
+            assertThat(ayEven).isEqualTo(ayOdd);
+        }
     }
 }

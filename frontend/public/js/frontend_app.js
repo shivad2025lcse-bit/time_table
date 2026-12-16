@@ -10314,7 +10314,7 @@ async function initSubstitutionModal() {
                                     sub: sName,
                                     code: entry.subjectCode || '',
                                     faculty: entry.teacherName || '-',
-                                    venue: entry.roomNumber || entry.labName || 'TBA',
+                                    venue: entry.assignedVenue || entry.roomNumber || entry.labName || 'TBA',
                                     cat
                                 };
                             }
@@ -10381,35 +10381,61 @@ async function initSubstitutionModal() {
             const displayYearRoman = romanList[effYrNum] || yearRoman;
             const semRoman = romanList[semNum] || String(semNum);
 
-            const layoutMatchRow = Array.isArray(window.sectionSemesterLayoutsCache)
-                ? window.sectionSemesterLayoutsCache.find(l =>
-                    normalizeSectionCompare(l?.sectionName) === secNorm
-                    && Number(l?.semester) === semNum)
-                : null;
+            const partnerSem = (semNum >= 1 && semNum <= 8) ? (semNum % 2 === 1 ? semNum + 1 : semNum - 1) : null;
+            const secLayoutRows = Array.isArray(window.sectionSemesterLayoutsCache)
+                ? window.sectionSemesterLayoutsCache.filter(l => normalizeSectionCompare(l?.sectionName) === secNorm)
+                : [];
+            const layoutMatchRow = secLayoutRows.find(l => Number(l?.semester) === semNum) || null;
+            const partnerLayoutRow = partnerSem ? (secLayoutRows.find(l => Number(l?.semester) === partnerSem) || null) : null;
 
             let ayStartYear = new Date().getFullYear();
             const calStart = window._activeAcademicCalendar?.startDate || '';
             if (/^\d{4}/.test(calStart)) ayStartYear = parseInt(calStart.slice(0, 4), 10) || ayStartYear;
 
+            const rosterPool = (Array.isArray(window.studentsRoster) && window.studentsRoster.length > 0)
+                ? window.studentsRoster
+                : (Array.isArray(studentsRoster) ? studentsRoster : []);
+            const rosterMatches = rosterPool.filter(s => normalizeSectionCompare(s?.section?.sectionName || s?.sec || '') === secNorm);
+
             const studentExplicitAy = roleNow === 'STUDENT' ? _normalizeAy(window.currentStudentAcademicYear || '') : '';
-            const preferredAy = studentExplicitAy || _normalizeAy(detectedAy || '') || _normalizeAy(layoutMatchRow?.academicYear || '');
+            const preferredAy = studentExplicitAy
+                || _normalizeAy(detectedAy || '')
+                || _normalizeAy(layoutMatchRow?.academicYear || '')
+                || _normalizeAy(partnerLayoutRow?.academicYear || '');
             if (preferredAy && /^\d{4}/.test(preferredAy)) {
                 ayStartYear = parseInt(preferredAy.slice(0, 4), 10) || ayStartYear;
             }
+
+            const deriveBatchFromAySem = (ayVal, semVal) => {
+                const nAy = _normalizeAy(ayVal || '');
+                if (!/^\d{4}-\d{4}$/.test(nAy)) return null;
+                const sNum = parseInt(semVal, 10);
+                const yrNum = (sNum >= 1 && sNum <= 8) ? Math.ceil(sNum / 2) : effYrNum;
+                return parseInt(nAy.slice(0, 4), 10) - Math.max(0, yrNum - 1);
+            };
 
             let batchStart = null;
             if (roleNow === 'STUDENT' && window.currentStudentBatchStartYear) {
                 batchStart = parseInt(window.currentStudentBatchStartYear, 10);
             } else if (layoutMatchRow?.batchStartYear) {
                 batchStart = parseInt(layoutMatchRow.batchStartYear, 10);
+            } else if (partnerLayoutRow?.batchStartYear) {
+                batchStart = parseInt(partnerLayoutRow.batchStartYear, 10);
             } else if (preferredAy && /^\d{4}/.test(preferredAy)) {
                 batchStart = parseInt(preferredAy.slice(0, 4), 10) - (effYrNum - 1);
             } else if (secObj?.batchStartYear) {
                 batchStart = parseInt(secObj.batchStartYear, 10);
-            } else if (Array.isArray(window.studentsRoster)) {
-                const mateWithBatch = window.studentsRoster.find(st =>
-                    normalizeSectionCompare(st?.section?.sectionName || st?.sec) === secNorm && st?.batchStartYear);
-                if (mateWithBatch?.batchStartYear) batchStart = parseInt(mateWithBatch.batchStartYear, 10);
+            } else {
+                const mateWithBatch = rosterMatches.find(st => st?.batchStartYear || _normalizeAy(st?.academicYear || ''));
+                if (mateWithBatch?.batchStartYear) {
+                    batchStart = parseInt(mateWithBatch.batchStartYear, 10);
+                } else if (mateWithBatch?.academicYear) {
+                    batchStart = deriveBatchFromAySem(mateWithBatch.academicYear, mateWithBatch.semester || semNum);
+                } else {
+                    const anyLay = secLayoutRows.find(l => l?.batchStartYear || _normalizeAy(l?.academicYear || ''));
+                    if (anyLay?.batchStartYear) batchStart = parseInt(anyLay.batchStartYear, 10);
+                    else if (anyLay?.academicYear) batchStart = deriveBatchFromAySem(anyLay.academicYear, anyLay.semester || semNum);
+                }
             }
             if (!batchStart || Number.isNaN(batchStart)) {
                 batchStart = ayStartYear - (effYrNum - 1);
@@ -10419,30 +10445,76 @@ async function initSubstitutionModal() {
                 : (batchStart + 4);
             const batchText = `${batchStart} - ${batchEnd}`;
 
-            // Progress academic year deterministically from batch cohort + semester/year of study
+            // Sem 1&2, Sem 3&4, Sem 5&6, Sem 7&8 share the exact same study-year Academic Year
             const derivedAyStart = batchStart + Math.max(0, effYrNum - 1);
-            const resolvedAyStr = (studentExplicitAy && /^\d{4}-\d{4}$/.test(studentExplicitAy))
-                ? studentExplicitAy
-                : ((detectedAy && /^\d{4}-\d{4}$/.test(_normalizeAy(detectedAy)))
-                    ? _normalizeAy(detectedAy)
-                    : `${derivedAyStart}-${derivedAyStart + 1}`);
+            const cohortAyStr = `${derivedAyStart}-${derivedAyStart + 1}`;
+            const explicitOrLayoutAy = [
+                studentExplicitAy,
+                _normalizeAy(detectedAy),
+                _normalizeAy(layoutMatchRow?.academicYear),
+                _normalizeAy(partnerLayoutRow?.academicYear)
+            ].find(v => /^\d{4}-\d{4}$/.test(v || '')) || '';
+            const resolvedAyStr = (batchStart && !Number.isNaN(batchStart) && (layoutMatchRow?.batchStartYear || partnerLayoutRow?.batchStartYear || (roleNow === 'STUDENT' && window.currentStudentBatchStartYear) || secObj?.batchStartYear))
+                ? cohortAyStr
+                : (explicitOrLayoutAy || cohortAyStr);
             const ayParts = resolvedAyStr.split('-');
             const ayText = ayParts.length === 2 ? `${ayParts[0]} - ${ayParts[1]}` : `${derivedAyStart} - ${derivedAyStart + 1}`;
             const wefRaw = window._activeAcademicCalendar?.startDate || todayDateStr();
             const wefFormatted = /^\d{4}-\d{2}-\d{2}$/.test(wefRaw) ? `${wefRaw.slice(8, 10)}.${wefRaw.slice(5, 7)}.${wefRaw.slice(0, 4)}` : wefRaw;
 
-            const roomFreq = new Map();
+            const roomStats = new Map();
+            const fallbackVenueStats = new Map();
+            const recordVenueFreq = (map, rawTok) => {
+                const disp = String(rawTok || '').trim()
+                    .replace(/^[\s()\[\],.;:-]+|[\s()\[\],.;:-]+$/g, '')
+                    .replace(/\s+/g, ' ');
+                if (!disp || /^(tba|free|none|nil|na|n\/a|library|respective.*)$/i.test(disp)) return;
+                const key = disp.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                if (!key) return;
+                let rec = map.get(key);
+                if (!rec) {
+                    rec = { total: 0, forms: new Map() };
+                    map.set(key, rec);
+                }
+                rec.total += 1;
+                rec.forms.set(disp, (rec.forms.get(disp) || 0) + 1);
+            };
             days.forEach(d => {
                 (gridData[d] || []).forEach(c => {
-                    const v = String(c?.venue || '').trim();
-                    if (v && !/^(tba|free|-|library)$/i.test(v) && !/lab|hub/i.test(v)) {
-                        roomFreq.set(v, (roomFreq.get(v) || 0) + 1);
-                    }
+                    if (!c || !c.sub || String(c.sub).trim().toUpperCase() === 'FREE' || String(c.sub).trim() === '-') return;
+                    const rawV = String(c?.venue || '').trim();
+                    if (!rawV) return;
+                    rawV.split(/[,;/|]+/).map(s => s.trim()).filter(Boolean).forEach(tok => {
+                        if (/\b(lab|laboratory|hub|coe|library|workshop)\b/i.test(tok)) {
+                            recordVenueFreq(fallbackVenueStats, tok);
+                        } else {
+                            recordVenueFreq(roomStats, tok);
+                        }
+                    });
                 });
             });
-            let primaryRoom = 'SF 05';
-            let bestFreq = 0;
-            roomFreq.forEach((cnt, rm) => { if (cnt > bestFreq) { bestFreq = cnt; primaryRoom = rm; } });
+            const pickMajorityRoom = (map) => {
+                let bestDisplay = '';
+                let bestCount = 0;
+                map.forEach(rec => {
+                    if (rec.total > bestCount) {
+                        bestCount = rec.total;
+                        let formBest = '';
+                        let formMax = 0;
+                        rec.forms.forEach((fCnt, fDisp) => {
+                            if (fCnt > formMax) {
+                                formMax = fCnt;
+                                formBest = fDisp;
+                            }
+                        });
+                        bestDisplay = formBest;
+                    }
+                });
+                return bestDisplay;
+            };
+            let primaryRoom = pickMajorityRoom(roomStats);
+            if (!primaryRoom) primaryRoom = pickMajorityRoom(fallbackVenueStats);
+            if (!primaryRoom) primaryRoom = 'TBA';
 
             const staffPool = Array.isArray(staffDirectory) ? staffDirectory : [];
             const formatStaffWithDesig = (st) => {
@@ -10452,7 +10524,21 @@ async function initSubstitutionModal() {
             };
             const advisorRec = staffPool.find(st => st.classAdvisorFor && normalizeSectionCompare(st.classAdvisorFor) === secNorm);
             const tutorRecs = staffPool.filter(st => st.tutorFor && String(st.tutorFor).split(/[,;|]+/).some(x => normalizeSectionCompare(x) === secNorm));
-            const strengthCount = secObj?.studentCount || ((Array.isArray(studentsRoster) && studentsRoster.filter(s => normalizeSectionCompare(s?.section?.sectionName || s?.sec) === secNorm).length) || 70);
+            const advisorDisplay = advisorRec ? formatStaffWithDesig(advisorRec) : (roleNow === 'STUDENT' && window.currentStudentClassAdvisor ? window.currentStudentClassAdvisor : '');
+            const tutorListDisplay = tutorRecs.length ? tutorRecs.map(formatStaffWithDesig) : (roleNow === 'STUDENT' && Array.isArray(window.currentStudentClassTutors) ? window.currentStudentClassTutors : []);
+
+            let strengthCount = null;
+            if (roleNow === 'STUDENT' && typeof window.currentStudentClassStrength === 'number' && !Number.isNaN(window.currentStudentClassStrength)) {
+                strengthCount = window.currentStudentClassStrength;
+            } else if (roleNow !== 'STUDENT' && window._studentsRosterLoadedFromApi) {
+                strengthCount = rosterMatches.length;
+            } else if (typeof secObj?.enrolledStudentCount === 'number' && !Number.isNaN(secObj.enrolledStudentCount)) {
+                strengthCount = secObj.enrolledStudentCount;
+            } else if (rosterMatches.length > 0) {
+                strengthCount = rosterMatches.length;
+            } else {
+                strengthCount = 0;
+            }
 
             const hasAnyActAssigned = days.some(d => {
                 const act = (gridData[d] || [])[7];
@@ -10561,8 +10647,8 @@ async function initSubstitutionModal() {
                 leftTop: secString || 'Class Timetable',
                 leftBottom: `Classroom:[${primaryRoom}]`,
                 centerLines: [
-                    `Class Advisor : ${advisorRec ? formatStaffWithDesig(advisorRec) : '—'}`,
-                    `Class Tutors : ${tutorRecs.length ? tutorRecs.map(formatStaffWithDesig).join('<br/>') : '—'}`
+                    `Class Advisor : ${advisorDisplay || '—'}`,
+                    `Class Tutors : ${tutorListDisplay.length ? tutorListDisplay.join('<br/>') : '—'}`
                 ],
                 rightTop: `Class Strength: ${strengthCount}`,
                 rightBottom: `Ver 1.0<br/>w.e.f: ${wefFormatted}`,
@@ -10857,10 +10943,32 @@ async function initSubstitutionModal() {
             return true;
         }
 
+        async function _ensureDownloadExportMetadata() {
+            const tasks = [];
+            const roleNow = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+            if (!Array.isArray(window.dbSectionsCache) || window.dbSectionsCache.some(s => typeof s?.enrolledStudentCount !== 'number')) {
+                tasks.push(
+                    apiFetch('/api/sections').then(r => r.ok ? r.json() : null).then(list => {
+                        if (Array.isArray(list)) window.dbSectionsCache = list;
+                    }).catch(() => {})
+                );
+            }
+            if (roleNow !== 'STUDENT' && !window._studentsRosterLoadedFromApi && typeof loadRecentStudents === 'function') {
+                tasks.push(loadRecentStudents().catch(() => {}));
+            }
+            if ((!Array.isArray(staffDirectory) || staffDirectory.length === 0) && typeof fetchTeachersFromAPI === 'function') {
+                tasks.push(fetchTeachersFromAPI().catch(() => {}));
+            }
+            if (tasks.length > 0) {
+                await Promise.all(tasks);
+            }
+        }
+
         async function downloadTimetablePNG() {
             if (!_canDownloadTimetableNow()) return;
             showToast('Generating Timetable PNG...', 'Building official timetable sheet with college header...');
             try {
+                await _ensureDownloadExportMetadata();
                 const { canvas, fileBase } = await _captureOfficialTimetableCanvas();
                 const fileName = `${fileBase}.png`;
                 if (typeof canvas.toBlob === 'function') {
@@ -10898,6 +11006,7 @@ async function initSubstitutionModal() {
             if (!_canDownloadTimetableNow()) return;
             showToast('Generating Timetable PDF...', 'Building official timetable PDF with college header...');
             try {
+                await _ensureDownloadExportMetadata();
                 if (typeof window._ensureScriptLoaded === 'function') {
                     await window._ensureScriptLoaded('/js/vendor/jspdf.umd.min.js', () => Boolean(window.jspdf && window.jspdf.jsPDF));
                 }
@@ -11445,9 +11554,10 @@ async function initSubstitutionModal() {
                     const res = await apiFetch('/api/students');
                     if (res.ok) {
                         const data = await res.json();
+                        window._studentsRosterLoadedFromApi = Array.isArray(data);
 
-                        // Sync with main roster if API has data, otherwise keep local data
-                        if (data && data.length > 0) {
+                        // Sync with main roster (including 0 students when section/DB has no enrolled students)
+                        if (Array.isArray(data)) {
                             studentsRoster = data.map(s => ({
                                 id: s.id,
                                 roll: s.registerNumber,
@@ -11468,6 +11578,10 @@ async function initSubstitutionModal() {
                                 roomNumber: s.roomNumber,
                                 username: s.user ? s.user.username : '',
                                 semester: s.semester,
+                                academicYear: s.academicYear || '',
+                                batchStartYear: s.batchStartYear || null,
+                                entryType: s.entryType || 'REGULAR',
+                                enrollmentDate: s.enrollmentDate || '',
                                 department: s.department,
                                 course: s.course
                             }));
@@ -13604,24 +13718,64 @@ async function initSubstitutionModal() {
                     ? window.dbSectionsCache.find(s => normalizeSectionCompare(s?.sectionName || s?.name) === secNorm)
                     : null;
                 const wantedSem = desiredSemester != null && desiredSemester !== '' ? parseInt(desiredSemester, 10) : null;
+                const deriveBatch = (ayStr, sNum) => {
+                    const nAy = _normalizeAy(ayStr || '');
+                    if (!/^\d{4}-\d{4}$/.test(nAy)) return null;
+                    const yr = (sNum >= 1 && sNum <= 8) ? Math.ceil(sNum / 2) : 1;
+                    return parseInt(nAy.slice(0, 4), 10) - Math.max(0, yr - 1);
+                };
                 if (wantedSem && !Number.isNaN(wantedSem)) {
+                    const wantedYr = Math.ceil(wantedSem / 2);
+                    const partnerSem = (wantedSem % 2 === 1) ? (wantedSem + 1) : (wantedSem - 1);
                     const lay = matches.find(l => Number(l?.semester) === wantedSem && _normalizeAy(l?.academicYear))
                         || matches.find(l => Number(l?.semester) === wantedSem)
                         || null;
+                    const partnerLay = matches.find(l => Number(l?.semester) === partnerSem && (_normalizeAy(l?.academicYear) || l?.batchStartYear))
+                        || matches.find(l => Number(l?.semester) === partnerSem)
+                        || null;
+                    const anyLay = matches.find(l => l?.batchStartYear || _normalizeAy(l?.academicYear)) || null;
                     const secMatchesSem = secObj && Number(secObj.semester) === wantedSem;
-                    const ay = _normalizeAy(lay?.academicYear || (secMatchesSem ? secObj?.activeAcademicYear : '') || '');
-                    const batch = lay?.batchStartYear || (secMatchesSem ? secObj?.batchStartYear : null) || null;
+                    const secMatchesStudyYear = secObj && secObj.semester && Math.ceil(Number(secObj.semester) / 2) === wantedYr;
+
+                    const rosterPool = Array.isArray(window.studentsRoster) ? window.studentsRoster : (Array.isArray(studentsRoster) ? studentsRoster : []);
+                    const mateBatchRow = rosterPool.find(st =>
+                        normalizeSectionCompare(st?.section?.sectionName || st?.sec || '') === secNorm
+                        && (st?.batchStartYear || _normalizeAy(st?.academicYear || '')));
+
+                    const batch = lay?.batchStartYear
+                        || partnerLay?.batchStartYear
+                        || (secMatchesStudyYear ? secObj?.batchStartYear : null)
+                        || secObj?.batchStartYear
+                        || mateBatchRow?.batchStartYear
+                        || anyLay?.batchStartYear
+                        || deriveBatch(lay?.academicYear, wantedSem)
+                        || deriveBatch(partnerLay?.academicYear, partnerSem)
+                        || (secObj?.activeAcademicYear && secObj?.semester ? deriveBatch(secObj.activeAcademicYear, secObj.semester) : null)
+                        || (mateBatchRow?.academicYear ? deriveBatch(mateBatchRow.academicYear, mateBatchRow.semester || wantedSem) : null)
+                        || (anyLay?.academicYear && anyLay?.semester ? deriveBatch(anyLay.academicYear, anyLay.semester) : null)
+                        || null;
+
+                    let ay = _normalizeAy(
+                        lay?.academicYear
+                        || partnerLay?.academicYear
+                        || (secMatchesSem || secMatchesStudyYear ? secObj?.activeAcademicYear : '')
+                        || ''
+                    );
+                    if (!ay && batch) {
+                        const ayStart = Number(batch) + Math.max(0, wantedYr - 1);
+                        ay = `${ayStart}-${ayStart + 1}`;
+                    }
                     return {
                         semester: wantedSem,
                         academicYear: ay,
                         batchStartYear: batch,
-                        matchedDbRecord: !!(lay || secMatchesSem)
+                        matchedDbRecord: !!(lay || partnerLay || secMatchesSem)
                     };
                 }
                 const latestLay = matches.find(l => l?.semester || _normalizeAy(l?.academicYear)) || matches[0] || null;
                 const sem = latestLay?.semester || secObj?.semester || null;
                 const ay = _normalizeAy(latestLay?.academicYear || secObj?.activeAcademicYear || '');
-                const batch = latestLay?.batchStartYear || secObj?.batchStartYear || null;
+                const batch = latestLay?.batchStartYear || secObj?.batchStartYear || (ay && sem ? deriveBatch(ay, sem) : null);
                 return {
                     semester: sem ? Number(sem) : null,
                     academicYear: ay,
@@ -13630,6 +13784,7 @@ async function initSubstitutionModal() {
                 };
             }
 
+            window._resolveAvtSectionMetadata = _resolveAvtSectionMetadata;
             function _syncAvtMetadataDefaultsFromSelection(options = {}) {
                 const secEl = document.getElementById('avtSectionSelect');
                 const yearEl = document.getElementById('avtYearSelect');
@@ -15212,6 +15367,11 @@ async function initSubstitutionModal() {
                     window.currentStudentBatchStartYear = data.student?.batchStartYear || null;
                     window.currentStudentEntryType = data.student?.entryType || 'REGULAR';
                     window.currentStudentEnrollmentDate = data.student?.enrollmentDate || '';
+                    window.currentStudentClassStrength = (data.student?.classStrength !== undefined && data.student?.classStrength !== null)
+                        ? Number(data.student.classStrength)
+                        : ((data.classStrength !== undefined && data.classStrength !== null) ? Number(data.classStrength) : null);
+                    window.currentStudentClassAdvisor = data.student?.classAdvisor || '';
+                    window.currentStudentClassTutors = Array.isArray(data.student?.classTutors) ? data.student.classTutors : [];
                     window.awaitingStudentTimetable = Boolean(data.awaitingTimetable);
 
                     // Populate Profile Info & bind Student's exact section (never keep another class from localStorage)
@@ -17384,13 +17544,17 @@ async function initSubstitutionModal() {
                         const semNum = parseInt(window.currentTimetableSemester || document.getElementById('avtSemesterSelect')?.value || '3', 10) || 3;
                         const yrNum = Math.max(1, Math.min(4, Math.ceil(semNum / 2)));
                         const romanList = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
-                        const batchVal = parseInt(window.currentTimetableBatch || document.getElementById('avtBatchInput')?.value || '', 10);
-                        const ayInput = _normalizeAy(window.currentTimetableAcademicYear || document.getElementById('avtAcademicYearInput')?.value || '');
+                        const secMeta = typeof _resolveAvtSectionMetadata === 'function' ? _resolveAvtSectionMetadata(section, semNum) : null;
+                        const batchInputVal = parseInt(window.currentTimetableBatch || document.getElementById('avtBatchInput')?.value || '', 10);
+                        const batchVal = (!Number.isNaN(batchInputVal) && batchInputVal >= 2000) ? batchInputVal : (secMeta?.batchStartYear ? parseInt(secMeta.batchStartYear, 10) : NaN);
+                        const ayInput = _normalizeAy(window.currentTimetableAcademicYear || document.getElementById('avtAcademicYearInput')?.value || secMeta?.academicYear || '');
                         const batchStart = (!Number.isNaN(batchVal) && batchVal >= 2000)
                             ? batchVal
                             : (ayInput && /^\d{4}/.test(ayInput) ? parseInt(ayInput.slice(0, 4), 10) - (yrNum - 1) : new Date().getFullYear() - (yrNum - 1));
                         const ayStart = batchStart + (yrNum - 1);
-                        const ayResolved = ayInput || `${ayStart}-${ayStart + 1}`;
+                        const ayResolved = (!Number.isNaN(batchVal) && batchVal >= 2000)
+                            ? `${ayStart}-${ayStart + 1}`
+                            : (ayInput || `${ayStart}-${ayStart + 1}`);
                         const ayDisp = ayResolved.includes('-') ? ayResolved.replace('-', ' - ') : ayResolved;
 
                         titleLines = [
