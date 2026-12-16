@@ -635,4 +635,143 @@ class SemesterAcademicYearIsolationTests {
                 .andExpect(jsonPath("$[0].subjectName").value("DBMS"))
                 .andExpect(jsonPath("$[0].academicYear").value("2025-2026"));
     }
+
+    @Test
+    void reassignFacultyFromOneClassToAnotherUpdatesBothTimetablesAndNotifiesBothClassesAndFaculty() throws Exception {
+        String adminJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(adminUser.getUsername()), "ROLE_ADMIN");
+        String fac4Jwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("iso_fac4_zz"), "ROLE_FACULTY");
+
+        // Initial timetable for II ZZT C (Tuesday P2 assigned to Dr. SemFour Faculty)
+        String secCSavePayload = """
+            {
+              "section": "II ZZT C",
+              "semester": 4,
+              "academicYear": "2026-2027",
+              "grid": {
+                "Tuesday": { "P2": "JAVA, Dr. SemFour Faculty, SF 05" }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(secCSavePayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entriesSaved").value(1));
+
+        // Initial timetable for II ZZT B (Tuesday P2 assigned to Ms. SemThree Faculty)
+        String secBInitialPayload = """
+            {
+              "section": "II ZZT B",
+              "semester": 4,
+              "academicYear": "2026-2027",
+              "grid": {
+                "Tuesday": { "P2": "DAA, Ms. SemThree Faculty, FF 03" }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(secBInitialPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entriesSaved").value(1));
+
+        periodNotificationRepository.deleteAll();
+
+        // Attempting to assign Dr. SemFour Faculty to II ZZT B without confirmation is rejected (409) and keeps old timetables intact
+        String unconfirmedMovePayload = """
+            {
+              "section": "II ZZT B",
+              "semester": 4,
+              "academicYear": "2026-2027",
+              "grid": {
+                "Tuesday": { "P2": "AIML, Dr. SemFour Faculty, FF 03" }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(unconfirmedMovePayload))
+                .andExpect(status().isConflict());
+
+        Section secB = sectionRepository.findBySectionNameIgnoreCase("II ZZT B").orElseThrow();
+        Section secC = sectionRepository.findBySectionNameIgnoreCase("II ZZT C").orElseThrow();
+
+        // Confirmed reassignment from II ZZT C -> II ZZT B updates both classes, faculty timetable, and notifies both classes + faculty
+        String confirmedMovePayload = """
+            {
+              "section": "II ZZT B",
+              "semester": 4,
+              "academicYear": "2026-2027",
+              "allowConflictOverride": true,
+              "conflictResolutions": [
+                {
+                  "day": "Tuesday",
+                  "slotNumber": 2,
+                  "teacherName": "Dr. SemFour Faculty",
+                  "fromSection": "II ZZT C",
+                  "existingSubject": "JAVA",
+                  "mode": "reassign"
+                }
+              ],
+              "grid": {
+                "Tuesday": { "P2": "AIML, Dr. SemFour Faculty, FF 03" }
+              }
+            }
+            """;
+        mockMvc.perform(post("/api/timetable/save-manual")
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(confirmedMovePayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entriesSaved").value(1))
+                .andExpect(jsonPath("$.reassignedFromSections[0]").value("II ZZT C"));
+
+        // 1. II ZZT B student timetable has Dr. SemFour Faculty
+        mockMvc.perform(get("/api/timetable/section/" + secB.getId())
+                        .param("semester", "4")
+                        .param("academicYear", "2026-2027")
+                        .header("Authorization", "Bearer " + fac4Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].teacherName").value("Dr. SemFour Faculty"));
+
+        // 2. II ZZT C student timetable Tuesday P2 no longer shows Dr. SemFour Faculty (now unassigned "-")
+        mockMvc.perform(get("/api/timetable/section/" + secC.getId())
+                        .param("semester", "4")
+                        .param("academicYear", "2026-2027")
+                        .header("Authorization", "Bearer " + fac4Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.day=='Tuesday' && @.slotNumber==2)].teacherName", hasItem("-")));
+
+        // 3. Dr. SemFour Faculty personal timetable reflects II ZZT B (and no longer II ZZT C Tuesday P2)
+        mockMvc.perform(get("/api/timetable").header("Authorization", "Bearer " + fac4Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.day=='Tuesday' && @.slotNumber==2)].sectionName", hasItem("II ZZT B")))
+                .andExpect(jsonPath("$[?(@.day=='Tuesday' && @.slotNumber==2)].sectionName", not(hasItem("II ZZT C"))));
+
+        // 4. Notifications created for BOTH II ZZT C and II ZZT B classes + Dr. SemFour Faculty
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        List<PeriodNotification> allToday = periodNotificationRepository.findByDate(today);
+        assertThat(allToday).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("class_tt_update");
+            assertThat(n.getSectionName()).isEqualTo("II ZZT B");
+        });
+        assertThat(allToday).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("class_tt_update");
+            assertThat(n.getSectionName()).isEqualTo("II ZZT C");
+        });
+        assertThat(allToday).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("admin_faculty_tt_change");
+            assertThat(n.getOriginalFaculty()).isEqualTo("iso_fac4_zz");
+            assertThat(n.getSectionName()).isEqualTo("II ZZT C");
+        });
+        assertThat(allToday).anySatisfy(n -> {
+            assertThat(n.getSource()).isEqualTo("admin_faculty_tt_change");
+            assertThat(n.getOriginalFaculty()).isEqualTo("iso_fac4_zz");
+            assertThat(n.getSectionName()).isEqualTo("II ZZT B");
+        });
+    }
 }

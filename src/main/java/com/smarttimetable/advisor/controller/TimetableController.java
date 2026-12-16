@@ -130,9 +130,13 @@ public class TimetableController {
                     : null;
             String layoutJson = extractLayoutJson(request);
             boolean allowConflictOverride = parseOptionalBoolean(request.get("allowConflictOverride"));
+            @SuppressWarnings("unchecked")
+            List<java.util.Map<String, Object>> conflictResolutions = request.get("conflictResolutions") instanceof List<?>
+                    ? (List<java.util.Map<String, Object>>) request.get("conflictResolutions")
+                    : null;
             return ResponseEntity.ok(excelImportService.assignUploadedClassTimetable(
                     dept, year, sec, sectionName, classAdvisor, semester, academicYear, batchStartYear,
-                    gridData, layoutJson, courseCatalog, allowConflictOverride));
+                    gridData, layoutJson, courseCatalog, allowConflictOverride, conflictResolutions));
         } catch (com.smarttimetable.faculty.service.FacultyTimetableSyncService.FacultyConflictException conflictEx) {
             return ResponseEntity.status(409).body(java.util.Map.of(
                     "error", conflictEx.getMessage(),
@@ -514,8 +518,12 @@ public class TimetableController {
                     : null;
             String layoutJson = extractLayoutJson(request);
             boolean allowConflictOverride = parseOptionalBoolean(request.get("allowConflictOverride"));
+            @SuppressWarnings("unchecked")
+            List<java.util.Map<String, Object>> conflictResolutions = request.get("conflictResolutions") instanceof List<?>
+                    ? (List<java.util.Map<String, Object>>) request.get("conflictResolutions")
+                    : null;
             java.util.Map<String, Object> result = excelImportService.saveManualTimetable(
-                    sectionName, semester, academicYear, yearLevel, batchStartYear, gridData, layoutJson, courseCatalog, allowConflictOverride);
+                    sectionName, semester, academicYear, yearLevel, batchStartYear, gridData, layoutJson, courseCatalog, allowConflictOverride, conflictResolutions);
             return ResponseEntity.ok(result);
         } catch (com.smarttimetable.faculty.service.FacultyTimetableSyncService.FacultyConflictException conflictEx) {
             return ResponseEntity.status(409).body(java.util.Map.of(

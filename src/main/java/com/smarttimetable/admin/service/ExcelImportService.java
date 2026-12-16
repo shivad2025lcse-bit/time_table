@@ -590,6 +590,23 @@ public class ExcelImportService {
             String layoutJson,
             List<Map<String, Object>> courseCatalog,
             boolean allowConflictOverride) throws Exception {
+        return saveManualTimetable(
+                sectionName, explicitSemester, explicitAcademicYear, explicitYearLevel,
+                explicitBatchStartYear, gridData, layoutJson, courseCatalog, allowConflictOverride, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveManualTimetable(
+            String sectionName,
+            Integer explicitSemester,
+            String explicitAcademicYear,
+            Integer explicitYearLevel,
+            Integer explicitBatchStartYear,
+            Map<String, Map<String, String>> gridData,
+            String layoutJson,
+            List<Map<String, Object>> courseCatalog,
+            boolean allowConflictOverride,
+            List<Map<String, Object>> conflictResolutions) throws Exception {
         String cleanSection = (sectionName != null && !sectionName.trim().isEmpty()) ? sectionName.trim() : "II CSE C";
         Section section = sectionRepository.findBySectionName(cleanSection).orElse(null);
 
@@ -599,7 +616,7 @@ public class ExcelImportService {
             String dp = tokens.length >= 2 ? tokens[1] : "CSE";
             String sc = tokens.length >= 3 ? tokens[2] : "A";
             return assignUploadedClassTimetable(dp, yr, sc, cleanSection, null, explicitSemester, explicitAcademicYear,
-                    explicitBatchStartYear, gridData, layoutJson, courseCatalog, allowConflictOverride);
+                    explicitBatchStartYear, gridData, layoutJson, courseCatalog, allowConflictOverride, conflictResolutions);
         }
 
         int semester = (explicitSemester != null && explicitSemester >= 1 && explicitSemester <= 8)
@@ -618,26 +635,32 @@ public class ExcelImportService {
         }
         section = sectionRepository.save(section);
 
-        if (!allowConflictOverride) {
-            List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
-                    section.getSectionName(), semester, resolvedAcademicYear, gridData);
-            if (!conflicts.isEmpty()) {
-                throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
-            }
+        List<Map<String, Object>> unresolvedConflicts = filterUnresolvedFacultyConflicts(
+                facultyTimetableSyncService.findGridFacultyConflicts(
+                        section.getSectionName(), semester, resolvedAcademicYear, gridData),
+                conflictResolutions);
+        boolean effectiveOverride = allowConflictOverride || hasAnyResolution(conflictResolutions);
+        if (!allowConflictOverride && !unresolvedConflicts.isEmpty()) {
+            throw new FacultyTimetableSyncService.FacultyConflictException(unresolvedConflicts);
         }
+        List<String> reassignedSections = applyFacultyReassignments(section, semester, resolvedAcademicYear, conflictResolutions);
         upsertSectionSemesterSnapshot(section, semester, resolvedAcademicYear, yearLevel, explicitBatchStartYear, layoutJson);
         Map<String, Object> syncSummary = syncTimetableResourcesToDb(section, semester, gridData, courseCatalog);
-        int savedCount = replaceSectionTimetableFromGrid(section, semester, resolvedAcademicYear, gridData, allowConflictOverride);
+        int savedCount = replaceSectionTimetableFromGrid(section, semester, resolvedAcademicYear, gridData, effectiveOverride);
 
         Map<String, Object> response = new LinkedHashMap<>();
         String syncNotice = String.valueOf(syncSummary.getOrDefault("facultySyncNotice", "")).trim();
-        String baseMsg = "Timetable saved successfully to Database (" + savedCount + " periods for " + section.getSectionName() + ", Sem " + semester + ", AY " + resolvedAcademicYear + ").";
+        String reassignedSuffix = reassignedSections.isEmpty()
+                ? ""
+                : (" Reassigned faculty from " + String.join(", ", reassignedSections) + " and updated & notified affected classes and faculty.");
+        String baseMsg = "Timetable saved successfully to Database (" + savedCount + " periods for " + section.getSectionName() + ", Sem " + semester + ", AY " + resolvedAcademicYear + ")." + reassignedSuffix;
         response.put("message", syncNotice.isEmpty() ? baseMsg : (baseMsg + " " + syncNotice));
         response.put("sectionName", section.getSectionName());
         response.put("sectionId", section.getId());
         response.put("semester", semester);
         response.put("academicYear", resolvedAcademicYear);
         response.put("entriesSaved", savedCount);
+        response.put("reassignedFromSections", reassignedSections);
         response.put("timetableLayoutJson", section.getTimetableLayoutJson());
         response.put("newlyCreatedFaculty", syncSummary.getOrDefault("newlyCreatedFaculty", List.of()));
         response.put("alreadyInDbFaculty", syncSummary.getOrDefault("alreadyInDbFaculty", List.of()));
@@ -729,6 +752,27 @@ public class ExcelImportService {
             String layoutJson,
             List<Map<String, Object>> courseCatalog,
             boolean allowConflictOverride) throws Exception {
+        return assignUploadedClassTimetable(
+                deptCodeOrName, yearRomanOrNum, secCode, sectionName, classAdvisorUsernameOrName,
+                explicitSemester, explicitAcademicYear, explicitBatchStartYear, gridData, layoutJson,
+                courseCatalog, allowConflictOverride, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> assignUploadedClassTimetable(
+            String deptCodeOrName,
+            String yearRomanOrNum,
+            String secCode,
+            String sectionName,
+            String classAdvisorUsernameOrName,
+            Integer explicitSemester,
+            String explicitAcademicYear,
+            Integer explicitBatchStartYear,
+            Map<String, Map<String, String>> gridData,
+            String layoutJson,
+            List<Map<String, Object>> courseCatalog,
+            boolean allowConflictOverride,
+            List<Map<String, Object>> conflictResolutions) throws Exception {
 
         String cleanDept = (deptCodeOrName != null && !deptCodeOrName.trim().isEmpty()) ? deptCodeOrName.trim() : "CSE";
         String cleanYear = (yearRomanOrNum != null && !yearRomanOrNum.trim().isEmpty()) ? yearRomanOrNum.trim() : "II";
@@ -824,30 +868,227 @@ public class ExcelImportService {
         }
 
         // 5. Auto-persist new subjects, venues, and faculty for suggestions & resource lists, then replace section timetable
-        if (!allowConflictOverride) {
-            List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
-                    targetSectionName, semester, resolvedAcademicYear, gridData);
-            if (!conflicts.isEmpty()) {
-                throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
-            }
+        List<Map<String, Object>> unresolvedConflicts = filterUnresolvedFacultyConflicts(
+                facultyTimetableSyncService.findGridFacultyConflicts(
+                        targetSectionName, semester, resolvedAcademicYear, gridData),
+                conflictResolutions);
+        boolean effectiveOverride = allowConflictOverride || hasAnyResolution(conflictResolutions);
+        if (!allowConflictOverride && !unresolvedConflicts.isEmpty()) {
+            throw new FacultyTimetableSyncService.FacultyConflictException(unresolvedConflicts);
         }
+        List<String> reassignedSections = applyFacultyReassignments(section, semester, resolvedAcademicYear, conflictResolutions);
         Map<String, Object> syncSummary = syncTimetableResourcesToDb(section, semester, gridData, courseCatalog);
-        int savedCount = replaceSectionTimetableFromGrid(section, semester, resolvedAcademicYear, gridData, allowConflictOverride);
+        int savedCount = replaceSectionTimetableFromGrid(section, semester, resolvedAcademicYear, gridData, effectiveOverride);
 
         Map<String, Object> response = new LinkedHashMap<>();
         String syncNotice = String.valueOf(syncSummary.getOrDefault("facultySyncNotice", "")).trim();
-        String baseMsg = "Assigned timetable (" + savedCount + " periods, Sem " + semester + ", AY " + resolvedAcademicYear + ") to " + targetSectionName + ".";
+        String reassignedSuffix = reassignedSections.isEmpty()
+                ? ""
+                : (" Reassigned faculty from " + String.join(", ", reassignedSections) + " and updated & notified affected classes and faculty.");
+        String baseMsg = "Assigned timetable (" + savedCount + " periods, Sem " + semester + ", AY " + resolvedAcademicYear + ") to " + targetSectionName + "." + reassignedSuffix;
         response.put("message", syncNotice.isEmpty() ? baseMsg : (baseMsg + " " + syncNotice));
         response.put("sectionName", targetSectionName);
         response.put("sectionId", section.getId());
         response.put("semester", semester);
         response.put("academicYear", resolvedAcademicYear);
         response.put("entriesSaved", savedCount);
+        response.put("reassignedFromSections", reassignedSections);
         response.put("classAdvisor", assignedAdvisorName);
         response.put("newlyCreatedFaculty", syncSummary.getOrDefault("newlyCreatedFaculty", List.of()));
         response.put("alreadyInDbFaculty", syncSummary.getOrDefault("alreadyInDbFaculty", List.of()));
         response.put("facultySyncNotice", syncNotice);
         return response;
+    }
+
+    private boolean hasAnyResolution(List<Map<String, Object>> resolutions) {
+        return resolutions != null && resolutions.stream()
+                .anyMatch(r -> r != null && ("reassign".equalsIgnoreCase(String.valueOf(r.getOrDefault("mode", "")).trim())
+                        || "shared".equalsIgnoreCase(String.valueOf(r.getOrDefault("mode", "")).trim())));
+    }
+
+    private List<Map<String, Object>> filterUnresolvedFacultyConflicts(
+            List<Map<String, Object>> detected,
+            List<Map<String, Object>> resolutions) {
+        if (detected == null || detected.isEmpty() || resolutions == null || resolutions.isEmpty()) {
+            return detected != null ? detected : Collections.emptyList();
+        }
+        List<Map<String, Object>> remaining = new ArrayList<>();
+        for (Map<String, Object> conflict : detected) {
+            if (conflict == null) continue;
+            String cDay = normalizeDayName(String.valueOf(conflict.getOrDefault("day", "")));
+            Integer cSlot = parseOptionalSlotNum(conflict.get("slotNumber"));
+            String cTeacher = firstNonBlank(
+                    String.valueOf(conflict.getOrDefault("teacherDisplayName", "")),
+                    String.valueOf(conflict.getOrDefault("teacherName", ""))
+            );
+            boolean covered = resolutions.stream().anyMatch(r -> {
+                if (r == null) return false;
+                String mode = String.valueOf(r.getOrDefault("mode", "")).trim();
+                if (!"reassign".equalsIgnoreCase(mode) && !"shared".equalsIgnoreCase(mode)) return false;
+                String rDay = normalizeDayName(String.valueOf(r.getOrDefault("day", "")));
+                Integer rSlot = parseOptionalSlotNum(r.get("slotNumber"));
+                if (cDay == null || !cDay.equalsIgnoreCase(rDay) || !Objects.equals(cSlot, rSlot)) return false;
+                String rTeacher = firstNonBlank(
+                        r.get("teacherName") != null ? r.get("teacherName").toString() : "",
+                        r.get("teacherDisplayName") != null ? r.get("teacherDisplayName").toString() : "",
+                        r.get("staff") != null ? r.get("staff").toString() : ""
+                );
+                if (rTeacher.isEmpty()) return true;
+                List<Teacher> allT = teacherRepository.findAll();
+                Teacher ct = matchTeacher(cTeacher, allT);
+                Teacher rt = matchTeacher(rTeacher, allT);
+                return (ct != null && rt != null && Objects.equals(ct.getId(), rt.getId()))
+                        || rTeacher.equalsIgnoreCase(cTeacher);
+            });
+            if (!covered) {
+                remaining.add(conflict);
+            }
+        }
+        return remaining;
+    }
+
+    private Integer parseOptionalSlotNum(Object raw) {
+        if (raw == null) return null;
+        if (raw instanceof Number n) return n.intValue();
+        try {
+            return Integer.valueOf(raw.toString().trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private String normalizeSectionLookup(String secName) {
+        return secName == null ? "" : secName.replace('_', ' ').replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Reassigns (removes) confirmed conflicting faculty slots from source class(es),
+     * while snapshotting before/after so both source class students and moved faculty get notified.
+     */
+    private List<String> applyFacultyReassignments(
+            Section targetSection,
+            int targetSemester,
+            String targetAcademicYear,
+            List<Map<String, Object>> conflictResolutions) {
+        if (conflictResolutions == null || conflictResolutions.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Teacher> allTeachers = teacherRepository.findAll();
+        List<Section> allSections = sectionRepository.findAll();
+        String targetSecNorm = targetSection != null ? normalizeSectionLookup(targetSection.getSectionName()) : "";
+        String normTargetAy = AcademicYearUtils.normalizeAcademicYear(targetAcademicYear);
+
+        Map<Long, List<Map<String, Object>>> reassignmentsBySectionId = new LinkedHashMap<>();
+        Map<Long, Section> sectionById = new LinkedHashMap<>();
+
+        for (Map<String, Object> item : conflictResolutions) {
+            if (item == null) continue;
+            String mode = String.valueOf(item.getOrDefault("mode", "")).trim();
+            if (!"reassign".equalsIgnoreCase(mode)) continue;
+
+            String fromSecRaw = firstNonBlank(
+                    item.get("fromSection") != null ? item.get("fromSection").toString() : "",
+                    item.get("existingSection") != null ? item.get("existingSection").toString() : ""
+            );
+            String day = normalizeDayName(item.get("day") != null ? item.get("day").toString() : "");
+            Integer slotNum = parseOptionalSlotNum(item.get("slotNumber"));
+            String teacherRaw = firstNonBlank(
+                    item.get("teacherName") != null ? item.get("teacherName").toString() : "",
+                    item.get("teacherDisplayName") != null ? item.get("teacherDisplayName").toString() : "",
+                    item.get("staff") != null ? item.get("staff").toString() : ""
+            );
+            if (fromSecRaw.isEmpty() || day == null || slotNum == null || teacherRaw.isEmpty()) continue;
+
+            String fromSecNorm = normalizeSectionLookup(fromSecRaw);
+            if (fromSecNorm.equals(targetSecNorm)) continue;
+
+            Section fromSec = allSections.stream()
+                    .filter(s -> normalizeSectionLookup(s.getSectionName()).equals(fromSecNorm))
+                    .findFirst().orElse(null);
+            if (fromSec == null || fromSec.getId() == null) continue;
+
+            sectionById.put(fromSec.getId(), fromSec);
+            Map<String, Object> normItem = new LinkedHashMap<>(item);
+            normItem.put("_day", day);
+            normItem.put("_slotNumber", slotNum);
+            normItem.put("_teacherName", teacherRaw);
+            reassignmentsBySectionId.computeIfAbsent(fromSec.getId(), k -> new ArrayList<>()).add(normItem);
+        }
+
+        List<String> updatedSections = new ArrayList<>();
+        for (Map.Entry<Long, List<Map<String, Object>>> group : reassignmentsBySectionId.entrySet()) {
+            Section fromSec = sectionById.get(group.getKey());
+            List<TimetableEntry> activeSecEntries = facultyTimetableSyncService.filterActiveSemesterEntries(
+                    timetableRepository.findBySectionId(fromSec.getId()));
+            List<TimetableEntry> scopedSecEntries = activeSecEntries.stream()
+                    .filter(e -> {
+                        Integer eSem = e.getSemester() != null ? e.getSemester() : fromSec.getSemester();
+                        if (eSem != null && (targetSemester % 2) != (eSem % 2)) return false;
+                        String eAy = AcademicYearUtils.normalizeAcademicYear(
+                                e.getAcademicYear() != null && !e.getAcademicYear().isBlank()
+                                        ? e.getAcademicYear() : fromSec.getActiveAcademicYear());
+                        return normTargetAy.isEmpty() || eAy.isEmpty() || AcademicYearUtils.academicYearMatches(normTargetAy, eAy);
+                    })
+                    .collect(java.util.stream.Collectors.toList());
+            if (scopedSecEntries.isEmpty()) {
+                scopedSecEntries = activeSecEntries;
+            }
+            if (scopedSecEntries.isEmpty()) continue;
+
+            int fromSem = scopedSecEntries.get(0).getSemester() != null
+                    ? scopedSecEntries.get(0).getSemester()
+                    : (fromSec.getSemester() != null ? fromSec.getSemester() : targetSemester);
+            Map<String, SlotDiffSnapshot> beforeMap = snapshotSectionSlots(scopedSecEntries, allTeachers);
+            boolean modifiedAny = false;
+
+            for (Map<String, Object> req : group.getValue()) {
+                String day = (String) req.get("_day");
+                Integer slotNum = (Integer) req.get("_slotNumber");
+                String teacherRaw = (String) req.get("_teacherName");
+                List<Teacher> movedList = facultyTimetableSyncService.matchTeachers(teacherRaw, allTeachers);
+                if (movedList.isEmpty()) {
+                    Teacher single = matchTeacher(teacherRaw, allTeachers);
+                    if (single != null) movedList = List.of(single);
+                }
+                if (movedList.isEmpty()) continue;
+                Set<Long> movedIds = movedList.stream()
+                        .map(Teacher::getId).filter(Objects::nonNull)
+                        .collect(java.util.stream.Collectors.toSet());
+
+                for (TimetableEntry entry : scopedSecEntries) {
+                    String eDay = normalizeDayName(entry.getDay());
+                    Integer eSlot = entry.getTimeSlot() != null ? entry.getTimeSlot().getSlotNumber() : null;
+                    if (!day.equalsIgnoreCase(eDay) || !Objects.equals(slotNum, eSlot)) continue;
+
+                    List<Teacher> slotTeachers = facultyTimetableSyncService.resolveTeachersForEntry(entry, allTeachers);
+                    boolean isPresent = slotTeachers.stream().anyMatch(t -> t.getId() != null && movedIds.contains(t.getId()));
+                    if (!isPresent) continue;
+
+                    List<Teacher> remaining = slotTeachers.stream()
+                            .filter(t -> t.getId() == null || !movedIds.contains(t.getId()))
+                            .collect(java.util.stream.Collectors.toList());
+                    if (!remaining.isEmpty()) {
+                        entry.setTeacher(remaining.get(0));
+                        String joinedRemaining = remaining.stream()
+                                .map(t -> firstNonBlank(t.getDisplayName(), t.getName()))
+                                .filter(s -> !s.isEmpty())
+                                .collect(java.util.stream.Collectors.joining(" / "));
+                        entry.setAssignedFaculty(joinedRemaining.isEmpty() ? "-" : joinedRemaining);
+                    } else {
+                        entry.setAssignedFaculty("-");
+                    }
+                    timetableRepository.save(entry);
+                    modifiedAny = true;
+                }
+            }
+
+            if (modifiedAny) {
+                Map<String, SlotDiffSnapshot> afterMap = snapshotSectionSlots(scopedSecEntries, allTeachers);
+                emitClassTimetableUpdateNotifications(fromSec, fromSem, beforeMap, afterMap);
+                updatedSections.add(fromSec.getSectionName());
+            }
+        }
+        return updatedSections;
     }
 
     private String formatTimetableEntryCell(TimetableEntry e) {

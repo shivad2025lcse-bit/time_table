@@ -6272,7 +6272,7 @@ async function initSubstitutionModal() {
             return conflict;
         };
 
-        function _syncSectionTimetableAndRefreshFaculty(sectionName, explicitGrid, allowConflictOverride = false) {
+        function _syncSectionTimetableAndRefreshFaculty(sectionName, explicitGrid, allowConflictOverride = false, conflictResolutions = null) {
             if (!sectionName || !localStorage.getItem('jwt_token')) return;
             const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
             let grid = explicitGrid;
@@ -6299,12 +6299,24 @@ async function initSubstitutionModal() {
             const secObj = (window.dbSectionsCache || []).find(s => String(s.sectionName || '').toLowerCase() === String(sectionName).toLowerCase());
             const sem = (secObj && secObj.semester) ? parseInt(secObj.semester, 10) : (parseInt(window.currentTimetableSemester || '3', 10) || 3);
             const ay = (secObj && secObj.activeAcademicYear) || window.currentTimetableAcademicYear || '';
+            const payloadResolutions = Array.isArray(conflictResolutions) ? conflictResolutions : [];
             apiFetch('/api/timetable/save-manual', {
                 method: 'POST',
-                body: JSON.stringify({ section: sectionName, semester: sem, academicYear: ay, grid, allowConflictOverride: Boolean(allowConflictOverride) })
+                body: JSON.stringify({
+                    section: sectionName,
+                    semester: sem,
+                    academicYear: ay,
+                    grid,
+                    allowConflictOverride: Boolean(allowConflictOverride || payloadResolutions.length > 0),
+                    conflictResolutions: payloadResolutions
+                })
             }).then(async res => {
                 if (res && res.ok) {
+                    const resData = await res.json().catch(() => ({}));
                     _facultyTimetableBackfillToken = null;
+                    if (Array.isArray(resData?.reassignedFromSections) && typeof _clearSectionLocalTtCache === 'function') {
+                        resData.reassignedFromSections.forEach(srcSec => _clearSectionLocalTtCache(srcSec));
+                    }
                     if (typeof window.invalidateTtSuggestionCatalog === 'function') window.invalidateTtSuggestionCatalog(true);
                     if (typeof window.loadAdminFullFaculty === 'function') window.loadAdminFullFaculty();
                     if (typeof window.syncFacultyPersonalTtFromBackend === 'function') {
@@ -6312,8 +6324,9 @@ async function initSubstitutionModal() {
                         if (typeof window.renderFacultyPersonalTT === 'function') window.renderFacultyPersonalTT();
                     }
                     window.dbSectionsCache = null;
+                    const refreshSecs = [sectionName, ...(Array.isArray(resData?.reassignedFromSections) ? resData.reassignedFromSections : [])];
                     if (typeof syncLeavePlannerSectionTimetables === 'function') {
-                        syncLeavePlannerSectionTimetables([sectionName], true).catch(() => {});
+                        syncLeavePlannerSectionTimetables(refreshSecs, true).catch(() => {});
                     }
                     if (typeof fetchPeriodNotificationsFromAPI === 'function') {
                         await fetchPeriodNotificationsFromAPI().catch(() => {});
@@ -6323,9 +6336,18 @@ async function initSubstitutionModal() {
                 } else if (res && res.status === 409) {
                     const errBody = await res.json().catch(() => ({}));
                     if (!allowConflictOverride && typeof window.confirmFacultyConflictOverride === 'function') {
-                        const proceed = await window.confirmFacultyConflictOverride(errBody.conflicts || [{ message: errBody.error || 'Faculty is already assigned to another class for this period.' }], sectionName);
+                        const rawConflicts = errBody.conflicts || [{ message: errBody.error || 'Faculty is already assigned to another class for this period.' }];
+                        const proceed = await window.confirmFacultyConflictOverride(rawConflicts, sectionName);
                         if (proceed) {
-                            _syncSectionTimetableAndRefreshFaculty(sectionName, grid, true);
+                            const nextResolutions = rawConflicts.map(c => ({
+                                day: c.day,
+                                slotNumber: c.slotNumber,
+                                teacherName: c.teacherDisplayName || c.teacherName || '',
+                                fromSection: c.existingSection || '',
+                                existingSubject: c.existingSubject || '',
+                                mode: proceed === 'reassign' ? 'reassign' : 'shared'
+                            }));
+                            _syncSectionTimetableAndRefreshFaculty(sectionName, grid, true, nextResolutions);
                             return;
                         }
                     }
@@ -6346,18 +6368,28 @@ async function initSubstitutionModal() {
 
             const isTemporary = document.getElementById('editTypeTemporary') && document.getElementById('editTypeTemporary').checked;
             let allowConflictOverride = false;
+            let pendingEditResolutions = [];
             const conflict = window.checkEditPeriodFacultyConflict ? window.checkEditPeriodFacultyConflict() : null;
             if (conflict && !isTemporary && sub && sub.toUpperCase() !== 'FREE') {
                 const proceed = typeof window.confirmFacultyConflictOverride === 'function'
                     ? await window.confirmFacultyConflictOverride([conflict], typeof currentSection !== 'undefined' ? currentSection : '')
                     : false;
                 if (!proceed) {
-                    showToast('Faculty Already Assigned', conflict.message, 'warning');
+                    showToast('Old Timetable Kept', 'Declined reassignment. Existing timetable remains unchanged.', 'info');
                     return;
                 }
                 allowConflictOverride = true;
+                pendingEditResolutions = [{
+                    day: conflict.day || day,
+                    slotNumber: conflict.slotNumber || (pIdx + 1),
+                    teacherName: conflict.teacherDisplayName || conflict.teacherName || faculty,
+                    fromSection: conflict.existingSection || '',
+                    existingSubject: conflict.existingSubject || '',
+                    mode: proceed === 'reassign' ? 'reassign' : 'shared'
+                }];
             }
             window._pendingEditPeriodAllowConflictOverride = allowConflictOverride;
+            window._pendingEditPeriodConflictResolutions = pendingEditResolutions;
 
             if (isTemporary) {
                 const dateStr = todayDateStr();
@@ -6390,8 +6422,14 @@ async function initSubstitutionModal() {
                 timetableData[currentSection][day][pIdx] = updatedSlot;
 
                 saveTimetableEdit(currentSection, day, pIdx, updatedSlot);
-                _syncSectionTimetableAndRefreshFaculty(currentSection, null, Boolean(window._pendingEditPeriodAllowConflictOverride));
+                _syncSectionTimetableAndRefreshFaculty(
+                    currentSection,
+                    null,
+                    Boolean(window._pendingEditPeriodAllowConflictOverride),
+                    window._pendingEditPeriodConflictResolutions || null
+                );
                 window._pendingEditPeriodAllowConflictOverride = false;
+                window._pendingEditPeriodConflictResolutions = [];
                 createFacultyChangeNotification(day, pIdx, originalSlot, updatedSlot, currentSection);
                 showToast('Period Permanently Updated!', `Updated base schedule for ${day} Period ${pIdx + 1}. SMS sent to students.`);
             }
@@ -13736,7 +13774,8 @@ async function initSubstitutionModal() {
                     gridOverride,
                     semester: window.currentTimetableSemester,
                     academicYear: window.currentTimetableAcademicYear,
-                    skipSavedLoad: true
+                    skipSavedLoad: true,
+                    keepConfirmedResolutions: true
                 });
             }
 
@@ -13864,6 +13903,9 @@ async function initSubstitutionModal() {
                 const thead = document.getElementById('ttBuilderHead');
                 const tbody = document.getElementById('ttBuilderGrid');
                 if (!tbody || !thead) return;
+                if (!options?.keepConfirmedResolutions) {
+                    window._ttConfirmedConflictResolutions = new Map();
+                }
                 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                 const targetSem = parseInt(options?.semester || window.currentTimetableSemester || '3', 10) || 3;
                 const targetAy = _normalizeAy(options?.academicYear || window.currentTimetableAcademicYear || '2026-2027') || '2026-2027';
@@ -14074,27 +14116,67 @@ async function initSubstitutionModal() {
                     builderAlertEl.textContent = '';
                 }
 
-                // Pre-check client conflict catalog — ask admin/faculty whether to assign anyway (supports either/or co-faculty & shared slots)
+                // Pre-check client conflict catalog — honor Quick-Assign confirmed reassignments & prompt for any remaining overlaps
                 let allowConflictOverride = false;
+                const confirmedResolutions = [];
+                const confirmedMap = window._ttConfirmedConflictResolutions instanceof Map
+                    ? window._ttConfirmedConflictResolutions
+                    : new Map();
                 if (typeof window.findGridFacultyConflicts === 'function') {
                     const localConflicts = window.findGridFacultyConflicts(data.grid, section, {
                         semester: parseInt(data.metadata.semester, 10) || null,
                         academicYear: normAySave
                     });
-                    if (localConflicts.length > 0) {
-                        const msg = localConflicts.map(c => c.message).join(' | ');
+                    const unresolvedLocalConflicts = [];
+                    localConflicts.forEach(c => {
+                        const matchEntry = Array.from(confirmedMap.values()).find(r =>
+                            String(r.day || '').trim().toLowerCase() === String(c.day || '').trim().toLowerCase()
+                            && parseInt(r.slotNumber || 0, 10) === parseInt(c.slotNumber || 0, 10)
+                            && _facultyNamesMatchClient(r.teacherName || '', {
+                                teacherDisplayName: c.teacherDisplayName || c.teacherName || '',
+                                teacherName: c.teacherName || ''
+                            })
+                        );
+                        if (matchEntry) {
+                            confirmedResolutions.push({
+                                day: c.day,
+                                slotNumber: c.slotNumber,
+                                teacherName: c.teacherDisplayName || c.teacherName || matchEntry.teacherName || '',
+                                fromSection: c.existingSection || matchEntry.fromSection || '',
+                                existingSubject: c.existingSubject || matchEntry.existingSubject || '',
+                                mode: matchEntry.mode || 'shared'
+                            });
+                        } else {
+                            unresolvedLocalConflicts.push(c);
+                        }
+                    });
+                    if (confirmedResolutions.length > 0) {
+                        allowConflictOverride = true;
+                    }
+                    if (unresolvedLocalConflicts.length > 0) {
+                        const msg = unresolvedLocalConflicts.map(c => c.message).join(' | ');
                         const proceed = typeof window.confirmFacultyConflictOverride === 'function'
-                            ? await window.confirmFacultyConflictOverride(localConflicts, section)
+                            ? await window.confirmFacultyConflictOverride(unresolvedLocalConflicts, section)
                             : false;
                         if (!proceed) {
                             if (builderAlertEl) {
                                 builderAlertEl.className = 'alert alert-warning py-2 px-3 small mt-2 mb-0';
                                 builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Faculty Already Assigned:</strong> ${escapeHtml(msg)}`;
                             }
-                            showToast('Assignment Cancelled', localConflicts[0].message, 'warning');
+                            showToast('Old Timetable Kept', 'Declined reassignment. Existing timetable remains unchanged.', 'info');
                             return;
                         }
                         allowConflictOverride = true;
+                        unresolvedLocalConflicts.forEach(c => {
+                            confirmedResolutions.push({
+                                day: c.day,
+                                slotNumber: c.slotNumber,
+                                teacherName: c.teacherDisplayName || c.teacherName || '',
+                                fromSection: c.existingSection || '',
+                                existingSubject: c.existingSubject || '',
+                                mode: proceed === 'reassign' ? 'reassign' : 'shared'
+                            });
+                        });
                     }
                 }
 
@@ -14219,7 +14301,7 @@ async function initSubstitutionModal() {
                     const batchInt = parseInt(data.metadata.batch, 10) || null;
                     const scopedKeySave = _ttBuiltStorageKey(section, semInt, normAySave);
                     const catalogPayload = Array.isArray(window._pendingOcrCourseCatalog) ? window._pendingOcrCourseCatalog : [];
-                    const postSaveManual = (overrideFlag) => apiFetch('/api/timetable/save-manual', {
+                    const postSaveManual = (overrideFlag, resolutionsList = confirmedResolutions) => apiFetch('/api/timetable/save-manual', {
                         method: 'POST',
                         body: JSON.stringify({
                             section: section,
@@ -14231,11 +14313,12 @@ async function initSubstitutionModal() {
                             columns: data.columns,
                             headers: data.headers,
                             courseCatalog: catalogPayload,
-                            allowConflictOverride: Boolean(overrideFlag)
+                            allowConflictOverride: Boolean(overrideFlag),
+                            conflictResolutions: Array.isArray(resolutionsList) ? resolutionsList : []
                         })
                     });
 
-                    let res = await postSaveManual(allowConflictOverride);
+                    let res = await postSaveManual(allowConflictOverride, confirmedResolutions);
                     if (res && res.status === 409 && !allowConflictOverride) {
                         const errData = await res.json().catch(() => ({}));
                         const errMsg = errData.error || 'Selected faculty is already assigned to another class for this period.';
@@ -14246,13 +14329,21 @@ async function initSubstitutionModal() {
                             ? await window.confirmFacultyConflictOverride(serverConflicts, section)
                             : false;
                         if (proceed) {
-                            res = await postSaveManual(true);
+                            const extraResolutions = serverConflicts.map(c => ({
+                                day: c.day,
+                                slotNumber: c.slotNumber,
+                                teacherName: c.teacherDisplayName || c.teacherName || '',
+                                fromSection: c.existingSection || '',
+                                existingSubject: c.existingSubject || '',
+                                mode: proceed === 'reassign' ? 'reassign' : 'shared'
+                            }));
+                            res = await postSaveManual(true, [...confirmedResolutions, ...extraResolutions]);
                         } else {
                             if (builderAlertEl) {
                                 builderAlertEl.className = 'alert alert-warning py-2 px-3 small mt-2 mb-0';
                                 builderAlertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Faculty Already Assigned:</strong> ${escapeHtml(errMsg)}`;
                             }
-                            showToast('Assignment Cancelled', errMsg, 'warning');
+                            showToast('Old Timetable Kept', 'Declined reassignment. Existing timetable remains unchanged.', 'info');
                             return;
                         }
                     }
@@ -14260,6 +14351,10 @@ async function initSubstitutionModal() {
                     if (res && res.ok) {
                         const resData = await res.json();
                         _facultyTimetableBackfillToken = null;
+                        window._ttConfirmedConflictResolutions = new Map();
+                        if (Array.isArray(resData?.reassignedFromSections) && typeof _clearSectionLocalTtCache === 'function') {
+                            resData.reassignedFromSections.forEach(srcSec => _clearSectionLocalTtCache(srcSec));
+                        }
                         localStorage.setItem(scopedKeySave, JSON.stringify(data));
                         localStorage.setItem(`sece_tt_built_${section}`, JSON.stringify(data));
                         localStorage.removeItem('class_tt_' + section);
@@ -19672,6 +19767,7 @@ async function initSubstitutionModal() {
 
                 try {
                     let allowConflictOverride = false;
+                    let uatConflictResolutions = [];
                     if (typeof window.findGridFacultyConflicts === 'function') {
                         const localConflicts = window.findGridFacultyConflicts(grid, fullSectionName, {
                             semester: semester,
@@ -19687,13 +19783,22 @@ async function initSubstitutionModal() {
                                     alertEl.className = 'alert alert-warning small py-2 mt-2 mb-0';
                                     alertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Faculty Already Assigned:</strong> ${escapeHtml(msg)}`;
                                 }
+                                showToast('Old Timetable Kept', 'Declined reassignment. Existing timetable remains unchanged.', 'info');
                                 return;
                             }
                             allowConflictOverride = true;
+                            uatConflictResolutions = localConflicts.map(c => ({
+                                day: c.day,
+                                slotNumber: c.slotNumber,
+                                teacherName: c.teacherDisplayName || c.teacherName || '',
+                                fromSection: c.existingSection || '',
+                                existingSubject: c.existingSubject || '',
+                                mode: proceed === 'reassign' ? 'reassign' : 'shared'
+                            }));
                         }
                     }
                     const uatCatalogPayload = Array.isArray(window._uatPendingCourseCatalog) ? window._uatPendingCourseCatalog : [];
-                    const postAssignClass = (overrideFlag) => apiFetch('/api/timetable/assign-class', {
+                    const postAssignClass = (overrideFlag, resolutionsList = uatConflictResolutions) => apiFetch('/api/timetable/assign-class', {
                         method: 'POST',
                         body: JSON.stringify({
                             department: dept,
@@ -19706,10 +19811,11 @@ async function initSubstitutionModal() {
                             columns: window._uatPendingColumns || null,
                             headers: window._uatPendingHeaders || null,
                             courseCatalog: uatCatalogPayload,
-                            allowConflictOverride: Boolean(overrideFlag)
+                            allowConflictOverride: Boolean(overrideFlag),
+                            conflictResolutions: Array.isArray(resolutionsList) ? resolutionsList : []
                         })
                     });
-                    let res = await postAssignClass(allowConflictOverride);
+                    let res = await postAssignClass(allowConflictOverride, uatConflictResolutions);
                     let data = await res.json().catch(() => ({}));
                     if (!res.ok && res.status === 409 && !allowConflictOverride) {
                         const errMsg = data.error || 'Selected faculty is already assigned to another class.';
@@ -19720,13 +19826,22 @@ async function initSubstitutionModal() {
                             ? await window.confirmFacultyConflictOverride(serverConflicts, fullSectionName)
                             : false;
                         if (proceed) {
-                            res = await postAssignClass(true);
+                            const extraResolutions = serverConflicts.map(c => ({
+                                day: c.day,
+                                slotNumber: c.slotNumber,
+                                teacherName: c.teacherDisplayName || c.teacherName || '',
+                                fromSection: c.existingSection || '',
+                                existingSubject: c.existingSubject || '',
+                                mode: proceed === 'reassign' ? 'reassign' : 'shared'
+                            }));
+                            res = await postAssignClass(true, [...uatConflictResolutions, ...extraResolutions]);
                             data = await res.json().catch(() => ({}));
                         } else {
                             if (alertEl) {
                                 alertEl.className = 'alert alert-warning small py-2 mt-2 mb-0';
                                 alertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i><strong>Faculty Already Assigned:</strong> ${escapeHtml(errMsg)}`;
                             }
+                            showToast('Old Timetable Kept', 'Declined reassignment. Existing timetable remains unchanged.', 'info');
                             return;
                         }
                     }
@@ -21570,54 +21685,115 @@ async function initSubstitutionModal() {
                 return conflicts;
             };
 
+            function _clearSectionLocalTtCache(sectionName) {
+                const clean = String(sectionName || '').trim();
+                if (!clean) return;
+                const cleanNorm = typeof normalizeSectionCompare === 'function' ? normalizeSectionCompare(clean) : clean.toLowerCase();
+                try {
+                    const keysToDrop = [];
+                    for (let i = 0; i < localStorage.length; i++) {
+                        const k = localStorage.key(i);
+                        if (!k) continue;
+                        if (k.startsWith('sece_tt_built_')) {
+                            const suffix = k.slice('sece_tt_built_'.length).split('__')[0];
+                            const sufNorm = typeof normalizeSectionCompare === 'function' ? normalizeSectionCompare(suffix) : suffix.toLowerCase();
+                            if (sufNorm === cleanNorm) keysToDrop.push(k);
+                        } else if (k.startsWith('class_tt_')) {
+                            const suffix = k.slice('class_tt_'.length);
+                            const sufNorm = typeof normalizeSectionCompare === 'function' ? normalizeSectionCompare(suffix) : suffix.toLowerCase();
+                            if (sufNorm === cleanNorm) keysToDrop.push(k);
+                        }
+                    }
+                    keysToDrop.forEach(k => localStorage.removeItem(k));
+                } catch (_) { }
+            }
+
+            function _getConfirmedConflictResolution(day, slotNumber, teacherName) {
+                if (!(window._ttConfirmedConflictResolutions instanceof Map) || !day || !slotNumber || !teacherName) return null;
+                const key = `${String(day).trim().toLowerCase()}|${parseInt(slotNumber, 10)}|${_normalizeStaffKey(teacherName)}`;
+                return window._ttConfirmedConflictResolutions.get(key) || null;
+            }
+
+            function _recordConflictResolution(day, slotNumber, teacherName, fromSection, existingSubject, mode) {
+                if (!(window._ttConfirmedConflictResolutions instanceof Map)) {
+                    window._ttConfirmedConflictResolutions = new Map();
+                }
+                const key = `${String(day).trim().toLowerCase()}|${parseInt(slotNumber, 10)}|${_normalizeStaffKey(teacherName)}`;
+                window._ttConfirmedConflictResolutions.set(key, {
+                    day,
+                    slotNumber: parseInt(slotNumber, 10),
+                    teacherName,
+                    fromSection: fromSection || '',
+                    existingSubject: existingSubject || '',
+                    mode: mode === 'reassign' ? 'reassign' : 'shared'
+                });
+            }
+
             window.confirmFacultyConflictOverride = function (conflicts, targetSectionName) {
                 const list = Array.isArray(conflicts) ? conflicts.filter(Boolean) : [];
-                if (list.length === 0) return Promise.resolve(true);
+                if (list.length === 0) return Promise.resolve('shared');
                 return new Promise(resolve => {
                     let modalEl = document.getElementById('facultyConflictConfirmModal');
-                    if (!modalEl) {
-                        modalEl = document.createElement('div');
-                        modalEl.id = 'facultyConflictConfirmModal';
-                        modalEl.className = 'modal fade';
-                        modalEl.tabIndex = -1;
-                        modalEl.style.zIndex = '1090';
-                        modalEl.setAttribute('aria-hidden', 'true');
-                        modalEl.innerHTML = `
-                            <div class="modal-dialog modal-dialog-centered">
-                                <div class="modal-content bg-white text-dark border-warning shadow-lg">
-                                    <div class="modal-header bg-warning text-dark">
-                                        <h5 class="modal-title fw-bold mb-0">
-                                            <i class="fa-solid fa-triangle-exclamation me-2"></i>Faculty Already Assigned
-                                        </h5>
-                                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                                    </div>
-                                    <div class="modal-body bg-white text-dark">
-                                        <p class="small mb-2" id="fcConfirmLead"></p>
-                                        <ul class="list-group list-group-flush border rounded mb-3 small" id="fcConfirmList" style="max-height: 220px; overflow-y: auto;"></ul>
-                                        <p class="small fw-semibold mb-0">Do you want to further assign <span id="fcConfirmTargetSec"></span> anyway?</p>
-                                    </div>
-                                    <div class="modal-footer bg-light">
-                                        <button type="button" class="btn btn-outline-secondary" id="fcConfirmCancelBtn" data-bs-dismiss="modal">No, Edit Timetable</button>
-                                        <button type="button" class="btn btn-warning fw-semibold" id="fcConfirmProceedBtn">
-                                            <i class="fa-solid fa-check me-1"></i>Yes, Assign Anyway
-                                        </button>
-                                    </div>
+                    if (modalEl) modalEl.remove();
+
+                    modalEl = document.createElement('div');
+                    modalEl.id = 'facultyConflictConfirmModal';
+                    modalEl.className = 'modal fade';
+                    modalEl.tabIndex = -1;
+                    modalEl.style.zIndex = '1120';
+                    modalEl.setAttribute('aria-hidden', 'true');
+
+                    const fromSections = [...new Set(list.map(c => String(c.existingSection || '').trim()).filter(Boolean))];
+                    const fromLabel = fromSections.length > 0 ? fromSections.join(', ') : 'the existing class';
+                    const secLabel = String(targetSectionName || 'this class').trim();
+                    const firstTeacher = list[0]?.teacherDisplayName || list[0]?.teacherName || 'this faculty';
+                    const reassignBtnLabel = fromSections.length > 0
+                        ? `Yes, Assign from ${fromLabel} to ${secLabel}`
+                        : `Yes, Move to ${secLabel}`;
+
+                    modalEl.innerHTML = `
+                        <div class="modal-dialog modal-dialog-centered">
+                            <div class="modal-content bg-white text-dark border-warning shadow-lg">
+                                <div class="modal-header bg-warning text-dark">
+                                    <h5 class="modal-title fw-bold mb-0">
+                                        <i class="fa-solid fa-triangle-exclamation me-2"></i>Confirm Faculty Class Assignment
+                                    </h5>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                 </div>
-                            </div>`;
-                        document.body.appendChild(modalEl);
-                    }
+                                <div class="modal-body bg-white text-dark">
+                                    <p class="small mb-2" id="fcConfirmLead"></p>
+                                    <ul class="list-group list-group-flush border rounded mb-3 small" id="fcConfirmList" style="max-height: 220px; overflow-y: auto;"></ul>
+                                    <p class="small fw-semibold mb-1" id="fcConfirmQuestion"></p>
+                                    <p class="text-muted mb-0" style="font-size:0.75rem;">
+                                        Moving notifies both classes' students and updates both student &amp; faculty timetables. Declining keeps the old timetable completely unchanged.
+                                    </p>
+                                </div>
+                                <div class="modal-footer bg-light flex-wrap gap-2">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="fcConfirmCancelBtn" data-bs-dismiss="modal">No, Keep Old Timetable</button>
+                                    <button type="button" class="btn btn-outline-warning btn-sm fw-semibold text-dark" id="fcConfirmSharedBtn">Assign to Both Classes</button>
+                                    <button type="button" class="btn btn-primary btn-sm fw-semibold" id="fcConfirmReassignBtn">
+                                        <i class="fa-solid fa-arrow-right-arrow-left me-1"></i>${escapeHtml(reassignBtnLabel)}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>`;
+                    document.body.appendChild(modalEl);
 
                     const leadEl = document.getElementById('fcConfirmLead');
                     const listEl = document.getElementById('fcConfirmList');
-                    const secEl = document.getElementById('fcConfirmTargetSec');
-                    const proceedBtn = document.getElementById('fcConfirmProceedBtn');
+                    const questionEl = document.getElementById('fcConfirmQuestion');
+                    const reassignBtn = document.getElementById('fcConfirmReassignBtn');
+                    const sharedBtn = document.getElementById('fcConfirmSharedBtn');
                     const cancelBtn = document.getElementById('fcConfirmCancelBtn');
 
-                    const secLabel = String(targetSectionName || 'this class').trim();
                     if (leadEl) {
-                        leadEl.textContent = `The following faculty assignment(s) overlap with existing classes. If this is an either/or choice or intentional shared period, you can proceed:`;
+                        leadEl.textContent = `${firstTeacher} is already assigned as shown below:`;
                     }
-                    if (secEl) secEl.textContent = secLabel;
+                    if (questionEl) {
+                        questionEl.textContent = fromSections.length > 0
+                            ? `Do you want to assign ${firstTeacher} from ${fromLabel} to ${secLabel}?`
+                            : `Do you want to proceed assigning ${firstTeacher} to ${secLabel}?`;
+                    }
                     if (listEl) {
                         listEl.innerHTML = list.map(c =>
                             `<li class="list-group-item py-2"><i class="fa-solid fa-circle-info text-warning me-2"></i>${escapeHtml(c.message || 'Faculty is already assigned to another class.')}</li>`
@@ -21635,20 +21811,27 @@ async function initSubstitutionModal() {
                     const onShown = () => {
                         const backdrops = document.querySelectorAll('.modal-backdrop');
                         if (backdrops.length > 0) {
-                            backdrops[backdrops.length - 1].style.zIndex = '1085';
+                            backdrops[backdrops.length - 1].style.zIndex = '1110';
                         }
                     };
                     const onHidden = () => {
                         modalEl.removeEventListener('shown.bs.modal', onShown);
                         modalEl.removeEventListener('hidden.bs.modal', onHidden);
+                        setTimeout(() => modalEl.remove(), 50);
                         finish(false);
                     };
                     modalEl.addEventListener('shown.bs.modal', onShown);
                     modalEl.addEventListener('hidden.bs.modal', onHidden);
 
-                    if (proceedBtn) {
-                        proceedBtn.onclick = () => {
-                            finish(true);
+                    if (reassignBtn) {
+                        reassignBtn.onclick = () => {
+                            finish('reassign');
+                            bsModal.hide();
+                        };
+                    }
+                    if (sharedBtn) {
+                        sharedBtn.onclick = () => {
+                            finish('shared');
                             bsModal.hide();
                         };
                     }
@@ -21775,7 +21958,7 @@ async function initSubstitutionModal() {
                 return { dept: targetDept || '', sem: targetSem || '' };
             }
 
-            function _handleSmartTtPopoverClick(e) {
+            async function _handleSmartTtPopoverClick(e) {
                 e.stopPropagation();
                 const st = window._smartTtState;
                 const clearSearchBox = () => {
@@ -21804,15 +21987,46 @@ async function initSubstitutionModal() {
                 if (quickBtn) {
                     const raw = quickBtn.getAttribute('data-tt-quick') || '';
                     const segs = raw.split(',').map(x => x.trim());
-                    st.subject = segs[0] || st.subject;
-                    st.staff = segs[1] || '';
-                    st.venue = segs[2] || '';
-                    const ctx = _extractSlotContextFromInput(st.activeInput);
-                    const conflict = (st.mode === 'CLASS' && ctx.day && ctx.slotNumber)
-                        ? window.findFacultyClassConflict(st.staff, ctx.day, ctx.slotNumber, ctx.targetSection)
+                    const nextSub = segs[0] || st.subject;
+                    const nextStaff = segs[1] || '';
+                    const nextVenue = segs[2] || '';
+                    const targetInputEl = st.activeInput;
+                    const ctx = _extractSlotContextFromInput(targetInputEl);
+                    const conflict = (st.mode === 'CLASS' && ctx.day && ctx.slotNumber && nextStaff)
+                        ? window.findFacultyClassConflict(nextStaff, ctx.day, ctx.slotNumber, ctx.targetSection)
                         : null;
-                    _notifyInputSlotConflict(st.activeInput, conflict);
-                    _commitSmartTtStateToInput(!conflict);
+                    let resolvedMode = null;
+                    if (conflict) {
+                        const existingRes = _getConfirmedConflictResolution(ctx.day, ctx.slotNumber, nextStaff);
+                        if (existingRes) {
+                            resolvedMode = existingRes.mode;
+                        } else {
+                            const decision = await window.confirmFacultyConflictOverride([conflict], ctx.targetSection || window.currentTimetableSection || 'this class');
+                            if (targetInputEl) st.activeInput = targetInputEl;
+                            if (!decision) {
+                                showToast('Old Timetable Kept', 'Declined reassignment. Existing timetable remains unchanged.', 'info');
+                                return;
+                            }
+                            resolvedMode = decision;
+                            _recordConflictResolution(ctx.day, ctx.slotNumber, nextStaff, conflict.existingSection, conflict.existingSubject, decision);
+                        }
+                    }
+                    st.subject = nextSub;
+                    st.staff = nextStaff;
+                    st.venue = nextVenue;
+                    if (resolvedMode) {
+                        const alertEl = document.getElementById('ttBuilderConflictAlert');
+                        if (alertEl) {
+                            alertEl.className = 'alert alert-info py-2 px-3 small mt-2 mb-0';
+                            alertEl.innerHTML = resolvedMode === 'reassign'
+                                ? `<i class="fa-solid fa-arrow-right-arrow-left me-1"></i><strong>Reassignment Confirmed:</strong> ${escapeHtml(nextStaff)} will be moved from ${escapeHtml(conflict.existingSection)} to ${escapeHtml(ctx.targetSection)} on ${escapeHtml(ctx.day)} Period ${ctx.slotNumber} (both classes &amp; faculty will be updated and notified on Save).`
+                                : `<i class="fa-solid fa-circle-check me-1"></i><strong>Shared Slot Confirmed:</strong> ${escapeHtml(nextStaff)} will be assigned to both ${escapeHtml(conflict.existingSection)} and ${escapeHtml(ctx.targetSection)} on ${escapeHtml(ctx.day)} Period ${ctx.slotNumber} on Save.`;
+                        }
+                        _commitSmartTtStateToInput(true);
+                    } else {
+                        _notifyInputSlotConflict(st.activeInput, conflict);
+                        _commitSmartTtStateToInput(!conflict);
+                    }
                     return;
                 }
                 const pickBtn = e.target.closest('[data-tt-pick]');
@@ -21829,15 +22043,40 @@ async function initSubstitutionModal() {
                         }
                         _commitSmartTtStateToInput(false);
                     } else if (kind === 'staff') {
-                        const ctx = _extractSlotContextFromInput(st.activeInput);
+                        const targetInputEl = st.activeInput;
+                        const ctx = _extractSlotContextFromInput(targetInputEl);
                         const conflict = (st.mode === 'CLASS' && ctx.day && ctx.slotNumber)
                             ? window.findFacultyClassConflict(val, ctx.day, ctx.slotNumber, ctx.targetSection)
                             : null;
-                        st.staff = val;
-                        if (!conflict) {
-                            st.step = 'venue';
+                        let resolvedMode = null;
+                        if (conflict) {
+                            const existingRes = _getConfirmedConflictResolution(ctx.day, ctx.slotNumber, val);
+                            if (existingRes) {
+                                resolvedMode = existingRes.mode;
+                            } else {
+                                const decision = await window.confirmFacultyConflictOverride([conflict], ctx.targetSection || window.currentTimetableSection || 'this class');
+                                if (targetInputEl) st.activeInput = targetInputEl;
+                                if (!decision) {
+                                    showToast('Old Timetable Kept', 'Declined reassignment. Existing timetable remains unchanged.', 'info');
+                                    return;
+                                }
+                                resolvedMode = decision;
+                                _recordConflictResolution(ctx.day, ctx.slotNumber, val, conflict.existingSection, conflict.existingSubject, decision);
+                            }
                         }
-                        _notifyInputSlotConflict(st.activeInput, conflict);
+                        st.staff = val;
+                        st.step = 'venue';
+                        if (resolvedMode && conflict) {
+                            const alertEl = document.getElementById('ttBuilderConflictAlert');
+                            if (alertEl) {
+                                alertEl.className = 'alert alert-info py-2 px-3 small mt-2 mb-0';
+                                alertEl.innerHTML = resolvedMode === 'reassign'
+                                    ? `<i class="fa-solid fa-arrow-right-arrow-left me-1"></i><strong>Reassignment Confirmed:</strong> ${escapeHtml(val)} will be moved from ${escapeHtml(conflict.existingSection)} to ${escapeHtml(ctx.targetSection)} on ${escapeHtml(ctx.day)} Period ${ctx.slotNumber} (both classes &amp; faculty will be updated and notified on Save).`
+                                    : `<i class="fa-solid fa-circle-check me-1"></i><strong>Shared Slot Confirmed:</strong> ${escapeHtml(val)} will be assigned to both ${escapeHtml(conflict.existingSection)} and ${escapeHtml(ctx.targetSection)} on ${escapeHtml(ctx.day)} Period ${ctx.slotNumber} on Save.`;
+                            }
+                        } else {
+                            _notifyInputSlotConflict(st.activeInput, conflict);
+                        }
                         _commitSmartTtStateToInput(false);
                     } else if (kind === 'dept') {
                         st.dept = val;
@@ -22501,6 +22740,10 @@ async function initSubstitutionModal() {
                         openForInput(el);
                         return;
                     }
+                    const fcModal = document.getElementById('facultyConflictConfirmModal');
+                    if (fcModal && (fcModal.contains(el) || fcModal.classList.contains('show'))) {
+                        return;
+                    }
                     const pop = document.getElementById('smartTtSuggestionPopover');
                     if (pop && pop.style.display === 'block' && !pop.contains(el)) {
                         window.closeSmartTtPopover();
@@ -22548,7 +22791,8 @@ async function initSubstitutionModal() {
                 if (e.key === 'Escape') window.closeSmartTtPopover();
             });
 
-            document.addEventListener('hidden.bs.modal', () => {
+            document.addEventListener('hidden.bs.modal', (ev) => {
+                if (ev?.target?.id === 'facultyConflictConfirmModal') return;
                 window.closeSmartTtPopover();
             });
 

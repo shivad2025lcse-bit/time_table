@@ -449,12 +449,15 @@ public class TimetableGeneratorService {
             dto.setSubjectType(entry.getSubject().getType() != null ? entry.getSubject().getType().name() : "THEORY");
         }
 
-        if (entry.getTeacher() != null) {
-            dto.setTeacherId(entry.getTeacher().getId());
-        }
         String displayFaculty = (entry.getAssignedFaculty() != null && !entry.getAssignedFaculty().trim().isEmpty())
                 ? entry.getAssignedFaculty().trim()
                 : (entry.getTeacher() != null ? entry.getTeacher().getName() : "-");
+        boolean unassignedDisplay = "-".equals(displayFaculty)
+                || "TBA".equalsIgnoreCase(displayFaculty)
+                || "UNASSIGNED".equalsIgnoreCase(displayFaculty);
+        if (!unassignedDisplay && entry.getTeacher() != null) {
+            dto.setTeacherId(entry.getTeacher().getId());
+        }
         dto.setTeacherName(displayFaculty);
 
         if (entry.getClassroom() != null) {
