@@ -8031,13 +8031,39 @@ async function initSubstitutionModal() {
                 ...(typeof staffDirectory !== 'undefined' && Array.isArray(staffDirectory) ? staffDirectory : []),
                 ...(Array.isArray(extraList) ? extraList : [])
             ];
-            return pool.find(st => {
+            const exact = pool.find(st => {
                 if (!st) return false;
                 if (typeof isMatchingFaculty === 'function' && isMatchingFaculty(token, st)) return true;
                 const k1 = _canonicalSortedFacultyKey(st.displayName || '');
                 const k2 = _canonicalSortedFacultyKey(st.name || '');
                 return (k1 && k1 === qKey) || (k2 && k2 === qKey);
-            }) || null;
+            });
+            if (exact) return exact;
+            // Fallback: 1-character OCR typo tolerance on surname tokens >= 6 chars (e.g. Sivaraniani -> Sivaranjani, Saranva -> Saranya, Kavalvizhi -> Kayalvizhi)
+            const qWords = qKey.split('|').filter(w => w.length >= 6);
+            if (qWords.length === 0) return null;
+            const isClose1 = (a, b) => {
+                if (a === b) return true;
+                if (Math.abs(a.length - b.length) > 1) return false;
+                let diffs = 0, i = 0, j = 0;
+                while (i < a.length && j < b.length) {
+                    if (a[i] === b[j]) { i++; j++; }
+                    else {
+                        if (++diffs > 1) return false;
+                        if (a.length > b.length) i++;
+                        else if (b.length > a.length) j++;
+                        else { i++; j++; }
+                    }
+                }
+                return diffs + (a.length - i) + (b.length - j) <= 1;
+            };
+            const fuzzyHits = pool.filter(st => {
+                if (!st) return false;
+                const stKey = _canonicalSortedFacultyKey(st.displayName || st.name || '');
+                const stWords = stKey.split('|').filter(w => w.length >= 6);
+                return qWords.some(qw => stWords.some(sw => qw[0] === sw[0] && isClose1(qw, sw)));
+            });
+            return fuzzyHits.length === 1 ? fuzzyHits[0] : null;
         }
 
         function _deduplicateFacultyString(rawFacStr, extraList) {
@@ -14042,6 +14068,9 @@ async function initSubstitutionModal() {
 
                 pendingClassTimetableOcr = null;
                 setStatus('Uploading timetable and extracting its period grid...', 'info');
+                const isImageFile = String(file.type || '').toLowerCase().startsWith('image/')
+                    || /\.(png|jpe?g|webp|gif)$/i.test(String(file.name || ''));
+                const localPreviewImage = isImageFile ? URL.createObjectURL(file) : '';
                 try {
                     const formData = new FormData();
                     formData.append('file', file);
@@ -14051,16 +14080,46 @@ async function initSubstitutionModal() {
                         headers: token ? { Authorization: `Bearer ${token}` } : {},
                         body: formData
                     });
-                    const payload = await response.json().catch(() => ({}));
-                    if (!response.ok) {
+                    const payload = (await response.json().catch(() => ({}))) || {};
+                    if (!response.ok && (response.status !== 400 || !localPreviewImage)) {
                         throw new Error(payload.error || _INVALID_TT_FILE_MSG);
                     }
 
-                    let ttData = payload.data || null;
-                    let serverValidation = _validateExtractedTimetableData(ttData);
-                    if (payload.previewImage && (payload.needsClientOcr || !serverValidation.valid || serverValidation.totalPeriods < 8)) {
+                    const serverData = payload.data || null;
+                    let ttData = serverData;
+                    let serverValidation = _validateExtractedTimetableData(serverData);
+                    const previewImage = payload.previewImage || localPreviewImage;
+                    if (isImageFile) {
+                        if (!previewImage) {
+                            throw new Error('The image could not be opened for local timetable OCR.');
+                        }
                         setStatus('Checking the uploaded timetable with image OCR...', 'info');
-                        const clientData = await _extractGridViaClientOcr(payload.previewImage);
+                        const clientData = await _extractGridViaClientOcr(previewImage);
+                        const clientValidation = _validateExtractedTimetableData(clientData);
+                        if (!clientValidation.valid || clientValidation.daysWithPeriods < 4 || clientValidation.totalPeriods < 8) {
+                            throw new Error('Could not confidently detect enough timetable cells in this image. Upload a clearer image or use the PDF/Excel version.');
+                        }
+                        ttData = clientData;
+                        serverValidation = clientValidation;
+
+                        if (serverData) {
+                            const normalizeSubject = value => String(value || '').toUpperCase().replace(/0/g, 'O').replace(/[^A-Z0-9]/g, '');
+                            ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].forEach(day => {
+                                const localSlots = Array.isArray(ttData[day]) ? ttData[day] : [];
+                                const serverSlots = Array.isArray(serverData[day]) ? serverData[day] : [];
+                                localSlots.forEach((slot, index) => {
+                                    const serverSlot = serverSlots[index];
+                                    if (!slot || !serverSlot || !normalizeSubject(slot.sub)
+                                        || normalizeSubject(slot.sub) !== normalizeSubject(serverSlot.sub)) return;
+                                    if (!slot.code) slot.code = serverSlot.code || '';
+                                    if (!slot.faculty) slot.faculty = serverSlot.faculty || '';
+                                    if (!slot.venue) slot.venue = serverSlot.venue || '';
+                                });
+                            });
+                        }
+                    } else if (previewImage && (payload.needsClientOcr || !serverValidation.valid || serverValidation.totalPeriods < 8)) {
+                        setStatus('Checking the uploaded timetable with image OCR...', 'info');
+                        const clientData = await _extractGridViaClientOcr(previewImage);
                         const clientValidation = _validateExtractedTimetableData(clientData);
                         if (clientValidation.valid && (!serverValidation.valid || clientValidation.totalPeriods > serverValidation.totalPeriods)) {
                             ttData = clientData;
@@ -14123,6 +14182,7 @@ async function initSubstitutionModal() {
                     showToast('Timetable Extraction Failed', message, 'danger');
                 } finally {
                     resetFile();
+                    if (localPreviewImage) URL.revokeObjectURL(localPreviewImage);
                 }
             };
 
@@ -17440,7 +17500,93 @@ async function initSubstitutionModal() {
                 if (!context) throw new Error('Image processing is unavailable in this browser.');
                 context.filter = 'grayscale(1) contrast(1.25)';
                 context.drawImage(image, 0, 0, canvas.width, canvas.height);
-                return canvas.toDataURL('image/png');
+
+                const sampleWidth = Math.min(360, canvas.width);
+                const sampleHeight = Math.max(1, Math.round(canvas.height * sampleWidth / canvas.width));
+                const sample = document.createElement('canvas');
+                sample.width = sampleWidth;
+                sample.height = sampleHeight;
+                const sampleContext = sample.getContext('2d');
+                if (!sampleContext) return canvas.toDataURL('image/png');
+                sampleContext.drawImage(canvas, 0, 0, sampleWidth, sampleHeight);
+
+                const x0 = Math.floor(sampleWidth * 0.04);
+                const x1 = Math.ceil(sampleWidth * 0.96);
+                const y0 = Math.floor(sampleHeight * 0.10);
+                const y1 = Math.ceil(sampleHeight * 0.62);
+                const roiWidth = x1 - x0;
+                const roiHeight = y1 - y0;
+                const pixels = sampleContext.getImageData(x0, y0, roiWidth, roiHeight).data;
+                const darkPoints = [];
+                for (let y = 0; y < roiHeight; y++) {
+                    for (let x = 0; x < roiWidth; x++) {
+                        const i = (y * roiWidth + x) * 4;
+                        if (0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2] < 145) {
+                            darkPoints.push([x, y]);
+                        }
+                    }
+                }
+                if (darkPoints.length < roiWidth * 4) return canvas.toDataURL('image/png');
+
+                const rhoLimit = Math.ceil(Math.hypot(roiWidth, roiHeight));
+                const rhoCount = rhoLimit * 2 + 1;
+                const thetaStep = 0.25;
+                const thetaCount = 97;
+                const scores = new Array(thetaCount).fill(0);
+                let bestIndex = -1;
+                let bestPeak = 0;
+                for (let ti = 0; ti < thetaCount; ti++) {
+                    const theta = (78 + ti * thetaStep) * Math.PI / 180;
+                    const cos = Math.cos(theta);
+                    const sin = Math.sin(theta);
+                    const votes = new Uint16Array(rhoCount);
+                    for (const point of darkPoints) {
+                        const rho = Math.round(point[0] * cos + point[1] * sin) + rhoLimit;
+                        votes[rho]++;
+                    }
+
+                    const peaks = [];
+                    for (let r = 2; r < votes.length - 2; r++) {
+                        if (votes[r] >= votes[r - 1] && votes[r] >= votes[r + 1]
+                            && votes[r] >= votes[r - 2] && votes[r] >= votes[r + 2]) {
+                            peaks.push({ r, count: votes[r] });
+                        }
+                    }
+                    peaks.sort((a, b) => b.count - a.count);
+                    const selected = [];
+                    for (const peak of peaks) {
+                        if (selected.every(other => Math.abs(other.r - peak.r) > 4)) {
+                            selected.push(peak);
+                            if (selected.length === 20) break;
+                        }
+                    }
+                    scores[ti] = selected.reduce((sum, peak) => sum + peak.count * peak.count, 0);
+                    if (bestIndex < 0 || scores[ti] > scores[bestIndex]) {
+                        bestIndex = ti;
+                        bestPeak = selected.length ? selected[0].count : 0;
+                    }
+                }
+
+                const baselineIndex = Math.round((90 - 78) / thetaStep);
+                const baselineScore = scores[baselineIndex] || 0;
+                const skewDegrees = 78 + bestIndex * thetaStep - 90;
+                if (bestPeak < roiWidth * 0.18 || baselineScore <= 0 || Math.abs(skewDegrees) < 0.35
+                    || scores[bestIndex] < baselineScore * 1.08) {
+                    return canvas.toDataURL('image/png');
+                }
+
+                const radians = -skewDegrees * Math.PI / 180;
+                const rotated = document.createElement('canvas');
+                rotated.width = Math.ceil(canvas.width * Math.abs(Math.cos(radians)) + canvas.height * Math.abs(Math.sin(radians)));
+                rotated.height = Math.ceil(canvas.height * Math.abs(Math.cos(radians)) + canvas.width * Math.abs(Math.sin(radians)));
+                const rotatedContext = rotated.getContext('2d');
+                if (!rotatedContext) return canvas.toDataURL('image/png');
+                rotatedContext.fillStyle = '#fff';
+                rotatedContext.fillRect(0, 0, rotated.width, rotated.height);
+                rotatedContext.translate(rotated.width / 2, rotated.height / 2);
+                rotatedContext.rotate(radians);
+                rotatedContext.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+                return rotated.toDataURL('image/png');
             }
 
             function _clusterPixelCoords(coords, gap = 3) {
@@ -17455,8 +17601,7 @@ async function initSubstitutionModal() {
                 return groups.map(g => ({ pos: Math.round((g.a + g.b) / 2), a: g.a, b: g.b }));
             }
 
-            function _renderSmoothOcrCrop(baseCanvas, x0, y0, x1, y1, scale = 4.0) {
-                const pad = 3;
+            function _renderSmoothOcrCrop(baseCanvas, x0, y0, x1, y1, scale = 4.0, pad = 3) {
                 const sx = Math.max(0, Math.round(x0 + pad));
                 const sy = Math.max(0, Math.round(y0 + pad));
                 const sw = Math.max(4, Math.round(x1 - pad) - sx);
@@ -17468,14 +17613,17 @@ async function initSubstitutionModal() {
                 tctx.drawImage(baseCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
                 const px = tctx.getImageData(0, 0, sw, sh);
                 const d = px.data;
-                // Erase interior full-span horizontal/vertical table rules (e.g. sub-row dividers in CN/FSD) and stray edge borders
+                // Erase continuous table rules cleanly without clipping tight first/last characters
                 for (let y = 0; y < sh; y++) {
-                    let darkCnt = 0;
+                    let darkCnt = 0, run = 0, longestRun = 0;
                     for (let x = 0; x < sw; x++) {
                         const i = (y * sw + x) * 4;
-                        if (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] < 145) darkCnt++;
+                        if (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] < 160) {
+                            darkCnt++; run++; longestRun = Math.max(longestRun, run);
+                        } else { run = 0; }
                     }
-                    if (darkCnt >= sw * (y < 2 || y >= sh - 2 ? 0.55 : 0.78)) {
+                    const isEdge = y < 3 || y >= sh - 3;
+                    if (darkCnt >= sw * (isEdge ? 0.55 : 0.78) && longestRun >= sw * (isEdge ? 0.45 : 0.70)) {
                         for (let x = 0; x < sw; x++) {
                             const i = (y * sw + x) * 4;
                             d[i] = d[i + 1] = d[i + 2] = 255;
@@ -17483,12 +17631,15 @@ async function initSubstitutionModal() {
                     }
                 }
                 for (let x = 0; x < sw; x++) {
-                    let darkCnt = 0;
+                    let darkCnt = 0, run = 0, longestRun = 0;
                     for (let y = 0; y < sh; y++) {
                         const i = (y * sw + x) * 4;
-                        if (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] < 145) darkCnt++;
+                        if (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] < 160) {
+                            darkCnt++; run++; longestRun = Math.max(longestRun, run);
+                        } else { run = 0; }
                     }
-                    if (darkCnt >= sh * (x < 2 || x >= sw - 2 ? 0.55 : 0.78)) {
+                    const isEdge = x < 3 || x >= sw - 3;
+                    if (darkCnt >= sh * (isEdge ? 0.55 : 0.78) && longestRun >= sh * (isEdge ? 0.45 : 0.70)) {
                         for (let y = 0; y < sh; y++) {
                             const i = (y * sw + x) * 4;
                             d[i] = d[i + 1] = d[i + 2] = 255;
@@ -17526,7 +17677,7 @@ async function initSubstitutionModal() {
             function _normalizeOcrCodeKey(raw) {
                 return String(raw || '')
                     .toUpperCase()
-                    .replace(/\bL[A4][B8]\b/g, 'LAB')
+                    .replace(/\bL[A4][B8NR]\b/g, 'LAB')
                     .replace(/[^A-Z0-9]/g, '')
                     .replace(/0/g, 'O')
                     .replace(/Q/g, 'O')
@@ -17570,12 +17721,25 @@ async function initSubstitutionModal() {
                     return diffs;
                 };
 
-                // Prefix inheritance FIRST: e.g. "CN Lab", "FSD LAB", "FSO PROJECT" -> inherit base course before edit-distance guesses
-                if (restUpper && /^(LAB|PROJECT|PRJ|T|TUTORIAL)/.test(restUpper)) {
+                // Concatenated suffix inheritance: e.g. "FSDLAB" -> "FSD" + "LAB", "FSDPROJE" -> "FSD" + "PROJECT"
+                if (!restUpper) {
+                    const concatM = raw.trim().toUpperCase().match(/^([A-Z0-9]{2,8}?)(LAB|L[A4][B8]|PROJECT|PROJE?C?T?|PROJ)$/);
+                    if (concatM) {
+                        const baseNorm = _normalizeOcrCodeKey(concatM[1]);
+                        const baseHit = refMap.find(e => e.normKey === baseNorm || (e.normKey.length >= 3 && editDist1(baseNorm, e.normKey) <= 1));
+                        if (baseHit) {
+                            const suf = concatM[2].startsWith('L') ? 'LAB' : 'PROJECT';
+                            return { ...baseHit, shortName: `${baseHit.shortName} ${suf}` };
+                        }
+                    }
+                }
+
+                // Prefix inheritance FIRST: e.g. "CN Lab", "OS Lan", "CC LAR", "FSO PROJECT" -> inherit base course before edit-distance guesses
+                if (restUpper && /^(LAB|L[A4][B8NR]|PRO[JY]|PROJECT|PRJ|T|TUTORIAL)/.test(restUpper)) {
                     const fwNorm = _normalizeOcrCodeKey(firstWord);
                     const baseHit = refMap.find(e => e.normKey === fwNorm || (e.normKey.length >= 3 && editDist1(fwNorm, e.normKey) <= 1));
                     if (baseHit) {
-                        const fixedLabel = `${baseHit.shortName} ${restNorm.startsWith('LAB') ? 'LAB' : restNorm.startsWith('PRO') ? 'PROJECT' : restUpper}`;
+                        const fixedLabel = `${baseHit.shortName} ${/^L/i.test(restNorm) ? 'LAB' : restNorm.startsWith('PRO') ? 'PROJECT' : restUpper}`;
                         return { ...baseHit, shortName: fixedLabel.trim() };
                     }
                 }
@@ -17602,41 +17766,84 @@ async function initSubstitutionModal() {
                         return cand;
                     }
                 }
-                // Unique single-letter prefix fallback (e.g. "Le" for "LIB" when only one Course Table entry starts with 'L')
+                // Unique single-letter prefix fallback (e.g. "Lis"/"Le" -> "LIB") & unique 1-char-clipped suffix fallback (e.g. "WM" -> "TWM")
                 if (!restUpper && exactClean.length >= 2 && exactClean.length <= 4) {
                     const firstCh = exactClean[0];
                     const singleStartHits = refMap.filter(e => e.exactKey.startsWith(firstCh) && e.exactKey.length >= exactClean.length && e.exactKey.length <= 4);
-                    if (singleStartHits.length === 1 && firstCh === 'L' && /^L[EI18B]{1,3}$/.test(exactClean)) {
+                    if (singleStartHits.length === 1 && firstCh === 'L' && /^L[EI18BS]{1,3}$/.test(exactClean)) {
                         return singleStartHits[0];
+                    }
+                    if (exactClean === 'UE') {
+                        const libHit = refMap.find(e => e.exactKey === 'LIB');
+                        if (libHit) return libHit;
+                    }
+                    if (exactClean.length === 2) {
+                        const suffixHits = refMap.filter(e => e.exactKey.length === 3 && e.exactKey.endsWith(exactClean));
+                        if (suffixHits.length === 1) return suffixHits[0];
                     }
                 }
                 return null;
             }
 
             async function _extractCourseRefDictFromCanvas(baseCanvas, lum, hLines, w, h, gridBotY) {
-                const refHs = hLines.filter(l => l.y > gridBotY + 3 && l.ratio >= 0.85);
-                if (refHs.length < 2) return [];
+                const rawCandidates = hLines.filter(l => l.y > gridBotY + 3 && l.y <= h * 0.94 && l.ratio >= 0.48);
+                if (rawCandidates.length < 2) return [];
+                // Stop before signature lines if there is a large blank vertical gap after the reference table
+                const candidateHs = [rawCandidates[0]];
+                for (let i = 1; i < rawCandidates.length; i++) {
+                    if (rawCandidates[i].y - candidateHs[candidateHs.length - 1].y > h * 0.11) break;
+                    candidateHs.push(rawCandidates[i]);
+                }
+                if (candidateHs.length < 2) return [];
+                const refSpanTop = candidateHs[0].y;
+                const refSpanBot = candidateHs[candidateHs.length - 1].y;
+                const refSpan = Math.max(1, refSpanBot - refSpanTop);
+                const vRaw = [];
+                for (let x = 2; x < w - 2; x++) {
+                    let d = 0, run = 0, longestRun = 0;
+                    for (let y = refSpanTop; y < refSpanBot; y++) {
+                        const minL = Math.min(lum(x - 2, y), lum(x - 1, y), lum(x, y), lum(x + 1, y), lum(x + 2, y));
+                        if (minL < 182) {
+                            d++;
+                            run++;
+                            longestRun = Math.max(longestRun, run);
+                        } else {
+                            run = 0;
+                        }
+                    }
+                    if (d > refSpan * 0.38 && longestRun >= Math.max(16, refSpan * 0.10)) vRaw.push(x);
+                }
+                let vRef = _clusterPixelCoords(vRaw, 4).map(c => c.pos);
+                // Drop thin outer scan/page margins (< 22px from table outer border)
+                while (vRef.length >= 6 && (vRef[1] - vRef[0]) < 22) vRef.shift();
+                while (vRef.length >= 6 && (vRef[vRef.length - 1] - vRef[vRef.length - 2]) < 22) vRef.pop();
+                if (vRef.length < 5) return [];
+
+                // Prefer lines spanning the Short Name column + Course Table width (so CN/FSD sub-rows merge as one block)
+                const tableW = Math.max(1, vRef[vRef.length - 1] - vRef[0]);
+                const outerBlockHs = candidateHs.filter(l => {
+                    const leftW = Math.max(1, (vRef[1] - 2) - (vRef[0] + 2));
+                    let dLeft = 0, dTable = 0;
+                    for (let x = vRef[0] + 2; x < vRef[1] - 2; x++) {
+                        if (Math.min(lum(x, l.y - 1), lum(x, l.y), lum(x, l.y + 1)) < 175) dLeft++;
+                    }
+                    for (let x = vRef[0] + 2; x < vRef[vRef.length - 1] - 2; x++) {
+                        if (Math.min(lum(x, l.y - 1), lum(x, l.y), lum(x, l.y + 1)) < 175) dTable++;
+                    }
+                    return (dTable / tableW) >= 0.52 && (dLeft / leftW) >= 0.35;
+                });
+                const refHs = outerBlockHs.length >= 4 ? outerBlockHs : candidateHs;
                 const refRows = [];
                 for (let i = 0; i < refHs.length - 1; i++) {
                     const y0 = refHs[i].y, y1 = refHs[i + 1].y;
-                    if (y1 - y0 >= 12 && y1 - y0 <= h * 0.16) refRows.push({ y0, y1 });
+                    if (y1 - y0 >= 10 && y1 - y0 <= h * 0.18) refRows.push({ y0, y1 });
                 }
                 if (refRows.length < 2) return [];
-                const refTop = refRows[0].y0, refBot = refRows[refRows.length - 1].y1;
-                const span = Math.max(1, refBot - refTop);
-                const vRaw = [];
-                for (let x = 0; x < w; x++) {
-                    let d = 0;
-                    for (let y = refTop; y < refBot; y++) if (lum(x, y) < 140) d++;
-                    if (d > span * 0.35) vRaw.push(x);
-                }
-                const vRef = _clusterPixelCoords(vRaw, 3).map(c => c.pos);
-                if (vRef.length < 5) return [];
 
-                // Render only Short Name (col 0), Faculty Incharge (col 2), Venue (col 3) so wide Course Titles do not bloat sprite or shift blocks
+                // Render only Short Name (col 0), Faculty Incharge (col 2), Venue (col 3) with pad=1 so dense table text keeps full left/right glyphs
                 const targetCols = [0, 2, 3];
                 const cellCrops = refRows.map(rr =>
-                    targetCols.map(ci => _renderSmoothOcrCrop(baseCanvas, vRef[ci], rr.y0, vRef[ci + 1], rr.y1, 3.2))
+                    targetCols.map(ci => _renderSmoothOcrCrop(baseCanvas, vRef[ci], rr.y0, vRef[ci + 1], rr.y1, 3.2, 1))
                 );
                 const padX = 36, padY = 24;
                 const colWidths = targetCols.map((_, cIdx) =>
@@ -17680,7 +17887,7 @@ async function initSubstitutionModal() {
                     }
                 }
                 const out = [];
-                const titleCrops = refRows.map(rr => _renderSmoothOcrCrop(baseCanvas, vRef[1], rr.y0, vRef[2], rr.y1, 2.5));
+                const titleCrops = refRows.map(rr => _renderSmoothOcrCrop(baseCanvas, vRef[1], rr.y0, vRef[2], rr.y1, 2.5, 1));
                 const titlePadX = 24, titlePadY = 18;
                 const titleMaxW = Math.max(240, ...titleCrops.map(c => c.width)) + titlePadX;
                 const titleRowHeights = titleCrops.map(c => Math.max(48, c.height) + titlePadY);
@@ -17733,40 +17940,104 @@ async function initSubstitutionModal() {
                         return lines.map(l => l.words.sort((a, b) => a.x - b.x).map(w => w.t).join(' ').trim()).filter(Boolean);
                     };
                     const colLines = rowCols.map(toLines);
+                    const rawTitle = String(titleRowsText[rowIdx] || '').replace(/^[^A-Za-z0-9]+/, '').trim();
+                    const rowRect = refRows[rowIdx];
+                    const rowBgSamples = [];
+                    if (rowRect) {
+                        const ry0 = Math.round(rowRect.y0 + 3), ry1 = Math.round(rowRect.y1 - 3);
+                        const rx0 = Math.round(vRef[1] + 6), rx1 = Math.round(vRef[2] - 6);
+                        for (let yy = ry0; yy < ry1; yy += 2) {
+                            for (let xx = rx0; xx < rx1; xx += 4) {
+                                rowBgSamples.push(lum(xx, yy));
+                            }
+                        }
+                    }
+                    const rowBg72 = rowBgSamples.length
+                        ? rowBgSamples.sort((a, b) => a - b)[Math.floor(rowBgSamples.length * 0.72)]
+                        : 255;
+                    const rowBlobText = `${rawTitle} ${colLines[1].join(' ')}`;
+                    const isGrayBannerRow = rowBg72 < 224
+                        && !/\b(?:soft|skills?|trainer|trianer|library|tutor|excellence|jenifer|jovita|karthick|keerthika)\b/i.test(rowBlobText)
+                        && !/^[JU]23/i.test(rawTitle);
                     let rawShort = colLines[0].join(' ')
-                        .replace(/^PS\.T$/i, 'PS-T')
-                        .replace(/^0S$/i, 'OS')
-                        .replace(/^0S\s+/i, 'OS ')
-                        .replace(/[\[\]|]/g, '')
+                        .replace(/^[\[\]|{}()+=~`©®•·]+/, '')
+                        .replace(/^(?:[Il1\]\[]+)\s+(?=[A-Z0-9])/i, '')
+                        .replace(/^PS[.\s]?[1T]$/i, 'PS-T')
+                        .replace(/^[0O]S$/i, 'OS')
+                        .replace(/^[0O]S(?:U|\s*L[A4U]?[B8]?)$/i, 'OS LAB')
+                        .replace(/^([A-Z]{2,5})\s*L[A4U][B8]$/i, '$1 LAB')
+                        .replace(/^5S$/i, 'SS')
+                        .replace(/^FS[0O]$/i, 'FSD')
+                        .replace(/[\[\]|©®]/g, '')
                         .trim();
-                    const isBannerText = /^(short\s*name|theory|practical|open|mandatory|additional|courses?|activity\s*hour|day\s*order|m[vw]eory|[mt]he0ry|aoomonal|acomon[ae]l|aoditional|addmional|vanoatory|wanoatory|mandat[oa]ry|orev|practic\b)/i.test(rawShort)
-                        || /\b(courses?|hours?|elective|mandatory|additional)\b/i.test(rawShort);
-                    if (rawShort.length > 22 || rawShort.replace(/[^A-Z0-9]/gi, '').length < 2 || isBannerText) {
+                    const isCourseHeaderBanner = isGrayBannerRow
+                        || /^(?:[a-z']*\s*)?(?:theory|practical|open\s*elect|mandatory|additional|ranoa|acomona|aomona|neorv|theo[ar]v|theoa[vy]|short\s*nam|day\s*order|activity\s*hour|courses?|hours?)/i.test(rawShort)
+                        || (/\b(?:courses?|irses|jurses|hours?)\s*$/i.test(rawTitle) && !/\b(?:library\s*hour|soft\s*skills?|tutor\s*ward|excellence)\b/i.test(rawTitle) && !/^[A-Z0-9]{2,4}\d{3}/.test(rawTitle))
+                        || /\b(?:courses?|elective|mandatory|additional)\b/i.test(rawShort);
+                    if (isCourseHeaderBanner) {
+                        return;
+                    }
+                    // Self-heal mangled Col-0 short names using readable Course Title
+                    if (/\boperating\s+systems?\s+laborator/i.test(rawTitle) || /\b(?:os\s*lab|osu)\b/i.test(rawShort)) rawShort = 'OS LAB';
+                    else if (/\bcloud\s+comput\w*\s+laborator/i.test(rawTitle)) rawShort = 'CC LAB';
+                    else if (/\bfull\s+stack\s+development/i.test(rawTitle)) rawShort = 'FSD';
+                    else if (/\bprobability\s+and\s+statistics\s+tutorial\b/i.test(rawTitle)) rawShort = 'PS-T';
+                    else if (/\bprobability\s+and\s+statistics\b/i.test(rawTitle)) rawShort = 'PS';
+                    else if (/\boperating\s+systems?\b/i.test(rawTitle)) rawShort = 'OS';
+                    else if (/\bcloud\s+comput\w*\b/i.test(rawTitle)) rawShort = 'CC';
+                    else if (/\bcomputer\s+networks\b/i.test(rawTitle)) rawShort = 'CN';
+                    else if (/\bsoft\s+skills?\b/i.test(rawTitle) || /\boft\s+skills?\b/i.test(rawTitle)) rawShort = 'SS';
+                    else if (/\blibrary\s*hour\b/i.test(rawTitle) || /\bbrary\s*hour\b/i.test(rawTitle)) rawShort = 'LIB';
+                    else if (/\btutor\s+ward\s+meet\b/i.test(rawTitle) || /\butor\s+ward\s+meet\b/i.test(rawTitle)) rawShort = 'TWM';
+                    else if (/\bcentres?\s+of\s+excellence\b/i.test(rawTitle) || /\bentres?\s+of\s+excellence\b/i.test(rawTitle)) rawShort = 'CoE';
+                    else if (/\bbusiness\s+ethics\b/i.test(rawTitle) || /\bcorporate\s+social\b/i.test(rawTitle) || /^[JU]23ME\w+\b/i.test(rawTitle)) rawShort = 'OE';
+                    else if (/\benvironmental\s+science\b/i.test(rawTitle)) rawShort = 'EVS';
+
+                    if (rawShort.length > 22 || rawShort.replace(/[^A-Z0-9]/gi, '').length < 2) {
                         return;
                     }
                     const seenVenue = new Set();
                     const venueLines = [];
                     colLines[2].forEach(vl => {
-                        const cleanedV = vl
-                            .replace(/\b[S8][FE]\s*[O0][S5]\b/gi, 'SF 05')
+                        let cleanedV = vl
+                            .replace(/\b[S8][FE]\s*[O0]+[S5]\b/gi, 'SF 05')
+                            .replace(/\b(?:s[fr][o0]s|fos\s*sf\s*0?5|fos)\b/gi, 'SF 05')
+                            .replace(/^(?:50[5S]|[0O][5S])$/gi, 'SF 05')
                             .replace(/\b(FF|TF|GF)\s*0S\b/gi, '$1 05')
-                            .replace(/[_\[\]|]+/g, ' ')
+                            .replace(/^[UL][il1]?brary$/gi, 'Library')
+                            .replace(/\bbrary\b/gi, 'Library')
+                            .replace(/[_\[\]|—–]+/g, ' ')
                             .replace(/^[=\-|]+$/, '')
+                            .replace(/^[0O]5$/i, 'SF 05')
+                            .replace(/\bSF\s*05\b(?:\s+\d{3})+/gi, 'SF 05')
+                            .replace(/(?:\bSF\s*05\s+){2,}/gi, 'SF 05 ')
+                            .replace(/\b(SF\s*05)\s+SF\b/gi, '$1')
                             .replace(/\s+/g, ' ')
                             .trim();
+                        if (/^OS\s*LAB$/i.test(rawShort) && /\b(?:sucks|stack|stac[hk])\b/i.test(cleanedV)) {
+                            venueLines.length = 0;
+                            seenVenue.clear();
+                            cleanedV = 'Full Stack Lab';
+                        } else if (/^CoE$/i.test(rawShort) && /^respective$/i.test(cleanedV)) {
+                            cleanedV = 'Respective COE Lab';
+                        } else if (/^SF$/i.test(cleanedV) && venueLines.some(v => /\bSF\s*05\b/i.test(v))) {
+                            return;
+                        }
+                        if (venueLines.some(v => v === 'Full Stack Lab')) return;
                         const k = cleanedV.toUpperCase().replace(/[^A-Z0-9]/g, '');
                         if (cleanedV && !seenVenue.has(k)) {
                             seenVenue.add(k);
                             venueLines.push(cleanedV);
                         }
                     });
-                    const venue = _isValidAdminVenueName(venueLines.join(' '))
-                        ? _canonicalizeVenueName(venueLines.join(' '))
-                        : venueLines.join(' ').trim();
+                    const rawVenueJoined = venueLines.join(' ').replace(/\b(SF\s*05)\s+SF\b/gi, '$1').trim();
+                    const venue = _isValidAdminVenueName(rawVenueJoined)
+                        ? _canonicalizeVenueName(rawVenueJoined)
+                        : rawVenueJoined;
 
-                    if (/^library$/i.test(venue) && (!rawShort || !/LIB/i.test(rawShort))) {
+                    if (/^(?:li|u)?brary$/i.test(venue) && (!rawShort || !/LIB/i.test(rawShort))) {
                         rawShort = 'LIB';
-                    } else if (/\bCOE\b/i.test(venue) && (!rawShort || /^[CG][O0E][ETK]$/i.test(rawShort) || /COE/i.test(rawShort))) {
+                    } else if (/\bCOE\b/i.test(venue) && (!rawShort || /^[CG][O0E][ETK]$|^CE$/i.test(rawShort) || /COE/i.test(rawShort))) {
                         rawShort = 'CoE';
                     }
                     if (!rawShort) return;
@@ -17774,28 +18045,38 @@ async function initSubstitutionModal() {
 
                     const seenFac = new Set();
                     const facLines = [];
-                    colLines[1].forEach(fl => {
-                        let f = fl
-                            .replace(/^([NM]s|IMs|Mis|Ivs)\.?\s*/i, 'Ms.')
+                    const combinedFacRaw = colLines[1].join('\n');
+                    combinedFacRaw.split(/[,\n/&+]+/).forEach(seg => {
+                        let f = seg
+                            .replace(/\|/g, '')
+                            .replace(/^lrs\.?(?=[A-Z])/i, 'Dr.S.')
+                            .replace(/^(?:Dr|Xr|0r)\.?R\.?(?=[A-Z])/i, 'Dr.R.')
+                            .replace(/^(?:vis|Ivs|Mis|IMs|[NM]s)[.\s)]+(?=[A-Z])/i, 'Ms.')
+                            .replace(/^(?:vr|vir|IvIr|Mlr|MeS|nr)[.\s)]+(?=[A-Z])/i, 'Mr.')
+                            .replace(/^(?:Xr|0r|Or)[.\s)]+(?=[A-Z])/i, 'Dr.')
+                            .replace(/^(?:§|o£|[a-z0-9][£€])\s*(?=[A-Z])/i, 'Ms.E.')
+                            .replace(/\bXayalvizhi\b/g, 'Kayalvizhi')
+                            .replace(/\bXeerthika\b/g, 'Keerthika')
                             .replace(/(\b(?:Ms|Mr|Mrs|Dr))\.?\s*\)\s*/gi, '$1.J.')
                             .replace(/^([A-Z])\.?\s+(Ms|Mr|Mrs|Dr)\.?\s+/i, '$2.$1.')
-                            .replace(/\b(Ms|Mr|Mrs|Dr)\.\s+([A-Z])\s+/g, '$1.$2.')
+                            .replace(/\b(Ms|Mr|Mrs|Dr)\.?\s+([A-Z])\s+/g, '$1.$2.')
                             .replace(/_/g, '.')
-                            .replace(/,.*$/, '')
+                            .replace(/^[.,;\s]+|[.,;\s]+$/g, '')
                             .replace(/[.,;\s]+\b(?:AP|ASP|Prof|Asst|Assoc|Soft\s*skill)\b.*$/i, '')
                             .replace(/\s+[A-Z]{2}\/[A-Za-z]+$/i, '')
                             .replace(/\s+(?:AP[A-Z]{2,6}|API[A-Z]*)$/i, '')
                             .trim();
-                        if (!f || /^[=\-|]+$/.test(f) || /^[A-Z]{2,4}$/.test(f) || f.length < 3) return;
+                        if (!f || /^[=\-|—–\s]+$/.test(f) || /^[A-Z]{2,5}$/.test(f) || f.replace(/[^a-zA-Z]/g, '').length < 3) return;
+                        if (/^(?:AP|ASP|Prof|Asst|Assoc|Professor|Assistant|Associate|CSE|IT|ECE|EEE|MECH|CIVIL|AIDS|AIML|CSBS|Maths|Chemistry|Soft\s*s?k?ill.*|Trainer|Trianer|Irianer|ioftskill.*|Aptitude.*|Faculty.*)$/i.test(f)) return;
+                        if (/^(?:AP|ASP)\s*\/?\s*[A-Za-z]*$/i.test(f) || /\b(?:trainer|trianer|irianer|professor|ioftskill)\b/i.test(f)) return;
                         const k = f.toLowerCase().replace(/[^a-z]/g, '');
                         if (k && !seenFac.has(k)) {
                             seenFac.add(k);
                             facLines.push(f);
                         }
                     });
-                    const faculty = facLines.slice(0, 6).join(' / ');
+                    const faculty = _deduplicateFacultyString(facLines.slice(0, 6).join(' / '), window._uatTeachersCache);
                     if (!venue && !faculty) return;
-                    const rawTitle = String(titleRowsText[rowIdx] || '').replace(/^[^A-Za-z0-9]+/, '').trim();
                     const codeMatch = rawTitle.match(/^([A-Z]\d{2}[A-Z0-9]{2,3}[0-9OlI]{2,3}|\d{2}[A-Z0-9]{2,4}[0-9OlI]{2,3})\b\s*(.*)$/i);
                     const subjectCode = codeMatch
                         ? codeMatch[1].toUpperCase().replace(/([0-9OlI]{2,3})$/, m => m.replace(/O/g, '0').replace(/[IL]/g, '1'))
@@ -17810,12 +18091,81 @@ async function initSubstitutionModal() {
                         exactKey: shortName.toUpperCase().replace(/[^A-Z0-9]/g, ''),
                         normKey: _normalizeOcrCodeKey(shortName),
                         faculty,
-                        theoryFaculty: isMergedTheoryLab ? facLines[0] : faculty,
+                        theoryFaculty: isMergedTheoryLab ? (_deduplicateFacultyString(facLines[0], window._uatTeachersCache) || facLines[0]) : faculty,
                         isMergedTheoryLab,
                         venue
                     });
                 });
                 return out;
+            }
+
+            function _deskewTimetableCanvas(imgEl) {
+                const w = imgEl.naturalWidth, h = imgEl.naturalHeight;
+                const rawCanvas = document.createElement('canvas');
+                rawCanvas.width = w;
+                rawCanvas.height = h;
+                const rctx = rawCanvas.getContext('2d');
+                if (!rctx) return rawCanvas;
+                rctx.fillStyle = '#fff';
+                rctx.fillRect(0, 0, w, h);
+                rctx.drawImage(imgEl, 0, 0);
+
+                const px = rctx.getImageData(0, 0, w, h).data;
+                const pts = [];
+                const yMin = Math.floor(h * 0.14), yMax = Math.floor(h * 0.88);
+                const xMin = Math.floor(w * 0.06), xMax = Math.floor(w * 0.94);
+                for (let y = yMin; y < yMax; y += 2) {
+                    for (let x = xMin; x < xMax; x += 2) {
+                        const idx = (y * w + x) * 4;
+                        if (0.299 * px[idx] + 0.587 * px[idx + 1] + 0.114 * px[idx + 2] < 170) {
+                            pts.push(x, y);
+                        }
+                    }
+                }
+                if (pts.length < 150) return rawCanvas;
+
+                const cx = w / 2, cy = h / 2;
+                const scoreAngle = (deg) => {
+                    const rad = (deg * Math.PI) / 180;
+                    const sinA = Math.sin(rad), cosA = Math.cos(rad);
+                    const bins = new Uint16Array(h);
+                    for (let i = 0; i < pts.length; i += 2) {
+                        const ry = Math.round((pts[i] - cx) * sinA + (pts[i + 1] - cy) * cosA + cy);
+                        if (ry >= 0 && ry < h) bins[ry]++;
+                    }
+                    let s = 0;
+                    for (let i = 0; i < h; i++) {
+                        if (bins[i] > 50) s += bins[i] * bins[i];
+                    }
+                    return s;
+                };
+
+                let bestA = 0, bestS = -1;
+                for (let deg = -5.0; deg <= 5.0; deg += 0.4) {
+                    const s = scoreAngle(deg);
+                    if (s > bestS) { bestS = s; bestA = deg; }
+                }
+                const coarseA = bestA;
+                for (let deg = coarseA - 0.5; deg <= coarseA + 0.5; deg += 0.1) {
+                    const s = scoreAngle(deg);
+                    if (s > bestS) { bestS = s; bestA = deg; }
+                }
+                if (Math.abs(bestA) < 0.22) return rawCanvas;
+
+                const rotCanvas = document.createElement('canvas');
+                rotCanvas.width = w;
+                rotCanvas.height = h;
+                const rotCtx = rotCanvas.getContext('2d');
+                if (!rotCtx) return rawCanvas;
+                rotCtx.fillStyle = '#fff';
+                rotCtx.fillRect(0, 0, w, h);
+                rotCtx.imageSmoothingEnabled = true;
+                rotCtx.imageSmoothingQuality = 'high';
+                rotCtx.translate(cx, cy);
+                rotCtx.rotate((bestA * Math.PI) / 180);
+                rotCtx.translate(-cx, -cy);
+                rotCtx.drawImage(rawCanvas, 0, 0);
+                return rotCanvas;
             }
 
             async function _extractGridByLinesViaOcr(imageSrc) {
@@ -17829,12 +18179,9 @@ async function initSubstitutionModal() {
                 const w = img.naturalWidth, h = img.naturalHeight;
                 if (w < 120 || h < 120) return null;
 
-                const base = document.createElement('canvas');
-                base.width = w;
-                base.height = h;
+                const base = _deskewTimetableCanvas(img);
                 const bctx = base.getContext('2d');
                 if (!bctx) return null;
-                bctx.drawImage(img, 0, 0);
                 const idata = bctx.getImageData(0, 0, w, h).data;
                 const lum = (x, y) => {
                     if (x < 0 || x >= w || y < 0 || y >= h) return 255;
@@ -17845,12 +18192,16 @@ async function initSubstitutionModal() {
                 const hRaw = [];
                 for (let y = 0; y < h; y++) {
                     let d = 0;
-                    for (let x = 0; x < w; x++) if (lum(x, y) < 140) d++;
-                    if (d > w * 0.42) hRaw.push(y);
+                    for (let x = 0; x < w; x++) {
+                        if (Math.min(lum(x, y - 1), lum(x, y), lum(x, y + 1)) < 172) d++;
+                    }
+                    if (d > w * 0.36) hRaw.push(y);
                 }
                 const hLines = _clusterPixelCoords(hRaw, 3).map(c => {
                     let d = 0;
-                    for (let x = 0; x < w; x++) if (lum(x, c.pos) < 145) d++;
+                    for (let x = 0; x < w; x++) {
+                        if (Math.min(lum(x, c.pos - 1), lum(x, c.pos), lum(x, c.pos + 1)) < 175) d++;
+                    }
                     return { y: c.pos, ratio: d / w };
                 });
                 if (hLines.length < 6) return null;
@@ -17859,59 +18210,98 @@ async function initSubstitutionModal() {
                     const span = Math.max(1, botY - topY);
                     const vRaw = [];
                     for (let x = 0; x < w; x++) {
-                        let d = 0;
-                        for (let y = topY; y < botY; y++) if (lum(x, y) < 140) d++;
-                        if (d > span * minRatio) vRaw.push(x);
+                        let d = 0, run = 0, longestRun = 0;
+                        for (let y = topY; y < botY; y++) {
+                            if (lum(x, y) < 175) {
+                                d++;
+                                run++;
+                                longestRun = Math.max(longestRun, run);
+                            } else {
+                                run = 0;
+                            }
+                        }
+                        if (d > span * minRatio && longestRun >= Math.max(12, span * 0.10)) vRaw.push(x);
                     }
-                    return _clusterPixelCoords(vRaw, 3).map(c => c.pos);
+                    let cols = _clusterPixelCoords(vRaw, 4).map(c => c.pos);
+                    while (cols.length >= 6 && (cols[1] - cols[0]) < 22) cols.shift();
+                    while (cols.length >= 6 && (cols[cols.length - 1] - cols[cols.length - 2]) < 22) cols.pop();
+                    return cols;
                 };
 
-                // Weekly schedule rows sit in upper ~62% of the timetable sheet
-                const upperHs = hLines.filter(l => l.y >= h * 0.06 && l.y <= h * 0.62);
+                // Weekly schedule rows sit in upper ~65% of the timetable sheet
+                const upperHs = hLines.filter(l => l.y >= h * 0.06 && l.y <= h * 0.65);
                 if (upperHs.length < 5) return null;
-                const vUpper = detectVLines(upperHs[0].y, upperHs[upperHs.length - 1].y, 0.36);
+                let vUpper = detectVLines(upperHs[0].y, upperHs[upperHs.length - 1].y, 0.28);
+                if (vUpper.length < 5) vUpper = detectVLines(upperHs[0].y, upperHs[upperHs.length - 1].y, 0.18);
                 if (vUpper.length < 5) return null;
 
                 const cleanUpperYs = [];
                 for (const l of upperHs) {
-                    if (!cleanUpperYs.length || (l.y - cleanUpperYs[cleanUpperYs.length - 1].y) >= 12) {
+                    if (!cleanUpperYs.length || (l.y - cleanUpperYs[cleanUpperYs.length - 1].y) >= 9) {
                         cleanUpperYs.push(l);
                     }
                 }
                 const rowPairs = [];
                 for (let i = 0; i < cleanUpperYs.length - 1; i++) {
                     const y0 = cleanUpperYs[i].y, y1 = cleanUpperYs[i + 1].y;
-                    if (y1 - y0 >= 12 && y1 - y0 <= h * 0.14) rowPairs.push({ y0, y1 });
+                    if (y1 - y0 >= 9 && y1 - y0 <= h * 0.14) rowPairs.push({ y0, y1 });
                 }
                 if (rowPairs.length < 3) return null;
 
-                // Identify Monday..Saturday rows by OCR'ing Column 0 cleanly
-                const dayColX0 = vUpper[0], dayColX1 = vUpper[1];
-                const daySprite = document.createElement('canvas');
-                daySprite.width = 480;
-                daySprite.height = rowPairs.length * 110;
-                const dsCtx = daySprite.getContext('2d');
-                dsCtx.fillStyle = '#fff';
-                dsCtx.fillRect(0, 0, daySprite.width, daySprite.height);
-                rowPairs.forEach((rp, idx) => {
-                    const crop = _renderSmoothOcrCrop(base, dayColX0, rp.y0, dayColX1, rp.y1, 4.0);
-                    dsCtx.drawImage(crop, 20, idx * 110 + 12);
-                });
-                const dayOcr = await Tesseract.recognize(daySprite.toDataURL('image/png'), 'eng');
-                const rowDayWords = rowPairs.map(() => []);
-                for (const wd of (dayOcr?.data?.words || [])) {
-                    if (!wd.text || !wd.text.trim()) continue;
-                    const cy = (wd.bbox.y0 + wd.bbox.y1) / 2;
-                    const ri = Math.floor(cy / 110);
-                    if (ri >= 0 && ri < rowPairs.length) rowDayWords[ri].push(wd.text.trim());
-                }
-
                 const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-                const detectedDayRows = {};
-                rowPairs.forEach((rp, idx) => {
-                    const d = _detectDayFromOcrText(rowDayWords[idx].join(' '));
-                    if (d && !detectedDayRows[d]) detectedDayRows[d] = rp;
-                });
+                let detectedDayRows = {};
+                let dayColumn = null;
+                const dayColumnCandidates = [];
+                for (let i = 0; i < Math.min(vUpper.length - 1, 6); i++) {
+                    const width = vUpper[i + 1] - vUpper[i];
+                    if (width >= Math.max(24, w * 0.025) && width <= w * 0.22) {
+                        dayColumnCandidates.push({ x0: vUpper[i], x1: vUpper[i + 1] });
+                    }
+                }
+                for (const candidate of dayColumnCandidates) {
+                    const daySprite = document.createElement('canvas');
+                    daySprite.width = 480;
+                    daySprite.height = rowPairs.length * 110;
+                    const dsCtx = daySprite.getContext('2d');
+                    dsCtx.fillStyle = '#fff';
+                    dsCtx.fillRect(0, 0, daySprite.width, daySprite.height);
+                    rowPairs.forEach((rp, idx) => {
+                        const crop = _renderSmoothOcrCrop(base, candidate.x0, rp.y0, candidate.x1, rp.y1, 4.0);
+                        dsCtx.drawImage(crop, 20, idx * 110 + 12);
+                    });
+                    const dayOcr = await Tesseract.recognize(daySprite.toDataURL('image/png'), 'eng');
+                    const rowDayWords = rowPairs.map(() => []);
+                    for (const wd of (dayOcr?.data?.words || [])) {
+                        if (!wd.text || !wd.text.trim()) continue;
+                        const cy = (wd.bbox.y0 + wd.bbox.y1) / 2;
+                        const ri = Math.floor(cy / 110);
+                        if (ri >= 0 && ri < rowPairs.length) rowDayWords[ri].push(wd.text.trim());
+                    }
+                    const candidateDayRows = {};
+                    rowPairs.forEach((rp, idx) => {
+                        const d = _detectDayFromOcrText(rowDayWords[idx].join(' '));
+                        if (d && !candidateDayRows[d]) candidateDayRows[d] = rp;
+                    });
+                    if (Object.keys(candidateDayRows).length >= 3) {
+                        detectedDayRows = candidateDayRows;
+                        dayColumn = candidate;
+                        break;
+                    }
+                }
+                for (let dayIndex = 0; dayIndex < dayOrder.length; dayIndex++) {
+                    if (detectedDayRows[dayOrder[dayIndex]]) continue;
+                    let previousDay = dayIndex - 1;
+                    while (previousDay >= 0 && !detectedDayRows[dayOrder[previousDay]]) previousDay--;
+                    let nextDay = dayIndex + 1;
+                    while (nextDay < dayOrder.length && !detectedDayRows[dayOrder[nextDay]]) nextDay++;
+                    if (previousDay < 0 || nextDay >= dayOrder.length) continue;
+
+                    const previousRow = rowPairs.indexOf(detectedDayRows[dayOrder[previousDay]]);
+                    const nextRow = rowPairs.indexOf(detectedDayRows[dayOrder[nextDay]]);
+                    if (previousRow >= 0 && nextRow - previousRow === nextDay - previousDay) {
+                        detectedDayRows[dayOrder[dayIndex]] = rowPairs[previousRow + dayIndex - previousDay];
+                    }
+                }
                 const activeDays = dayOrder.filter(d => Boolean(detectedDayRows[d]));
                 if (activeDays.length < 3) return null;
 
@@ -17922,9 +18312,23 @@ async function initSubstitutionModal() {
 
                 const gridTopY = detectedDayRows[activeDays[0]].y0;
                 const gridBotY = detectedDayRows[activeDays[activeDays.length - 1]].y1;
-                const vGrid = detectVLines(gridTopY, gridBotY, 0.35);
+                // Locate column header band first so vGrid spans [headerTopY..gridBotY] (preserving P5|P6|P7 dividers even when 4/6 days are merged)
+                const tableSpanW = Math.max(1, vUpper[vUpper.length - 1] - vUpper[0]);
+                const fullAboveLines = hLines.filter(l => l.y < gridTopY - 8 && l.ratio >= Math.min(0.82, (tableSpanW / w) * 0.78));
+                let headerTopY = Math.max(0, gridTopY - Math.round(h * 0.08));
+                for (let hi = fullAboveLines.length - 1; hi >= 0; hi--) {
+                    const gap = gridTopY - fullAboveLines[hi].y;
+                    if (gap >= 12 && gap <= h * 0.14) {
+                        headerTopY = fullAboveLines[hi].y;
+                        break;
+                    }
+                }
+                let vGrid = detectVLines(headerTopY, gridBotY, 0.48);
+                if (vGrid.length < 5) vGrid = detectVLines(gridTopY, gridBotY, 0.35);
+                const dayRightIndex = vGrid.findIndex(x => Math.abs(x - dayColumn.x1) <= Math.max(6, w * 0.008));
+                if (dayRightIndex < 0) return null;
                 const colRects = [];
-                for (let c = 1; c < vGrid.length - 1; c++) {
+                for (let c = dayRightIndex; c < vGrid.length - 1; c++) {
                     const cx0 = vGrid[c], cx1 = vGrid[c + 1];
                     if (cx1 - cx0 < 18) continue;
                     let crossCount = 0;
@@ -17934,24 +18338,13 @@ async function initSubstitutionModal() {
                         for (let x = cx0 + 5; x < cx1 - 5; x++) {
                             let minL = 255;
                             for (let dy = -2; dy <= 2; dy++) minL = Math.min(minL, lum(x, divY + dy));
-                            if (minL < 145) dark++;
+                            if (minL < 175) dark++;
                         }
                         if ((dark / span) >= 0.45) crossCount++;
                     }
                     colRects.push({ x0: cx0, x1: cx1, crossCount, colIdx: colRects.length });
                 }
                 if (colRects.length < 4) return null;
-
-                // Locate column header band directly above gridTopY so any column ordering (e.g. Activity first, middle, last) and exact timings are preserved dynamically
-                const fullAboveLines = hLines.filter(l => l.y < gridTopY - 8 && l.ratio >= 0.85);
-                let headerTopY = Math.max(0, gridTopY - Math.round(h * 0.08));
-                for (let hi = fullAboveLines.length - 1; hi >= 0; hi--) {
-                    const gap = gridTopY - fullAboveLines[hi].y;
-                    if (gap >= 12 && gap <= h * 0.14) {
-                        headerTopY = fullAboveLines[hi].y;
-                        break;
-                    }
-                }
 
                 // Render header strip + rotated vertical break strip into one batched sprite for Tesseract
                 const hdrSlotW = 900, hdrSlotH = 260, hdrBodyX = 460;
@@ -17965,7 +18358,7 @@ async function initSubstitutionModal() {
                 colRects.forEach((col, ci) => {
                     col.isMergedBreak = col.crossCount < mergedThresh;
                     if (gridTopY - headerTopY >= 12) {
-                        const hCrop = _renderSmoothOcrCrop(base, col.x0, headerTopY, col.x1, gridTopY, 3.2);
+                        const hCrop = _renderSmoothOcrCrop(base, col.x0, headerTopY, col.x1, gridTopY, 3.2, 1);
                         const drawScale = Math.min(1, (hdrBodyX - 40) / hCrop.width, (hdrSlotH - 24) / hCrop.height);
                         hctx.drawImage(hCrop, 16, ci * hdrSlotH + 12, hCrop.width * drawScale, hCrop.height * drawScale);
                     }
@@ -17983,12 +18376,12 @@ async function initSubstitutionModal() {
 
                 const _extractTimeRangeLabel = (rawTxt) => {
                     const txt = String(rawTxt || '').replace(/\s+/g, ' ').trim();
-                    const m = txt.match(/(\d{1,2})[.:](\d{2})\s*(?:a\.?m\.?|p\.?m\.?)?\s*(?:-|to|–|—|\s)+\s*(\d{1,2})[.:](\d{2})\s*(?:a\.?m\.?|p\.?m\.?)?/i);
+                    const m = txt.match(/(\d{1,2})[.:]([0-9OQC]{2})\s*(?:a\.?m\.?|p\.?m\.?)?\s*(?:-|to|–|—|\+|\s)+\s*(\d{1,2})[.:]([0-9OQC]{2})\s*(?:a\.?m\.?|p\.?m\.?|o\.?m\.?)?/i);
                     if (!m) return '';
                     const h1 = String(parseInt(m[1], 10)).padStart(2, '0');
-                    const m1 = m[2];
+                    const m1 = m[2].replace(/[OQC]/gi, '0');
                     const h2 = String(parseInt(m[3], 10)).padStart(2, '0');
-                    const m2 = m[4];
+                    const m2 = m[4].replace(/[OQC]/gi, '0');
                     return `${h1}.${m1} - ${h2}.${m2}`;
                 };
 
@@ -17997,14 +18390,24 @@ async function initSubstitutionModal() {
                 if (dividedCols.length < 4 || dividedCols.length > 9) return null;
 
                 const hasVerticalDividerInBand = (vx, y0, y1) => {
-                    const tot = Math.max(1, (y1 - 3) - (y0 + 3));
-                    let d = 0;
-                    for (let y = y0 + 3; y < y1 - 3; y++) {
-                        let minL = 255;
-                        for (let dx = -2; dx <= 2; dx++) minL = Math.min(minL, lum(vx + dx, y));
-                        if (minL < 145) d++;
+                    const tot = Math.max(1, (y1 - 2) - (y0 + 2));
+                    let bestColRatio = 0;
+                    for (let dx = -2; dx <= 2; dx++) {
+                        let d = 0, run = 0, longestRun = 0;
+                        for (let y = y0 + 2; y < y1 - 2; y++) {
+                            if (lum(vx + dx, y) < 175) {
+                                d++;
+                                run++;
+                                longestRun = Math.max(longestRun, run);
+                            } else {
+                                run = 0;
+                            }
+                        }
+                        if (longestRun >= tot * 0.70) {
+                            bestColRatio = Math.max(bestColRatio, d / tot);
+                        }
                     }
-                    return (d / tot) >= 0.48;
+                    return bestColRatio >= 0.72;
                 };
 
                 const hdrRes = await Tesseract.recognize(hdrSprite.toDataURL('image/png'), 'eng');
@@ -18038,7 +18441,7 @@ async function initSubstitutionModal() {
                     actCol.isUnmergedSpecial = true;
                     periodCols = dividedCols.slice(1);
                 }
-                if (periodCols.length < 4 || periodCols.length > 8) return null;
+                if (periodCols.length !== 7) return null;
 
                 // Assign canonical keys P1..Pn and ACT/TEA/LUNCH across ALL colRects in exact left-to-right sheet order
                 let pCounter = 0;
@@ -18096,6 +18499,37 @@ async function initSubstitutionModal() {
                         if (defTime) extractedHeaders[pKey] = defTime;
                     }
                 });
+
+                if (!extractedColumns.some(col => col.key === 'LUNCH')) {
+                    for (let ci = 0; ci < extractedColumns.length - 1; ci++) {
+                        const current = extractedColumns[ci];
+                        const next = extractedColumns[ci + 1];
+                        if (current.isBreak || next.isBreak) continue;
+                        const currentEnd = String(current.defTime || '').match(/-\s*(\d{1,2})\.(\d{2})/);
+                        const nextStart = String(next.defTime || '').match(/(\d{1,2})\.(\d{2})/);
+                        if (!currentEnd || !nextStart) continue;
+                        const endMinutes = Number(currentEnd[1]) * 60 + Number(currentEnd[2]);
+                        let startMinutes = Number(nextStart[1]) * 60 + Number(nextStart[2]);
+                        if (startMinutes <= endMinutes && endMinutes >= 11 * 60) startMinutes += 12 * 60;
+                        const gapMinutes = startMinutes - endMinutes;
+                        if (endMinutes < 11 * 60 + 30 || endMinutes > 13 * 60 + 30
+                            || startMinutes < 12 * 60 || startMinutes > 14 * 60 + 30
+                            || gapMinutes < 25 || gapMinutes > 90) continue;
+
+                        const endLabel = `${currentEnd[1].padStart(2, '0')}.${currentEnd[2]}`;
+                        const startLabel = `${nextStart[1].padStart(2, '0')}.${nextStart[2]}`;
+                        const lunchColumn = {
+                            key: 'LUNCH',
+                            label: 'Lunch Break',
+                            isBreak: true,
+                            breakType: 'LUNCH',
+                            defTime: `${endLabel} - ${startLabel}`
+                        };
+                        extractedColumns.splice(ci + 1, 0, lunchColumn);
+                        extractedHeaders.LUNCH = lunchColumn.defTime;
+                        break;
+                    }
+                }
 
                 // Infer any missing contiguous period timing from adjacent columns (e.g. P4 between P3 end 12.05 and Lunch start 12.55)
                 for (let ci = 0; ci < extractedColumns.length; ci++) {
@@ -18214,7 +18648,7 @@ async function initSubstitutionModal() {
                     if (refHit) {
                         subName = refHit.shortName;
                         if (!faculty && refHit.faculty) {
-                            const wantsLabFac = /\bLAB\b/i.test(raw) || !refHit.isMergedTheoryLab;
+                            const wantsLabFac = /\bLAB\b/i.test(subName) || /\bLAB\b/i.test(raw) || !refHit.isMergedTheoryLab;
                             faculty = wantsLabFac ? refHit.faculty : (refHit.theoryFaculty || refHit.faculty);
                         }
                         if (!venue && refHit.venue) venue = refHit.venue;
@@ -18243,12 +18677,17 @@ async function initSubstitutionModal() {
                 if (typeof Tesseract === 'undefined') {
                     throw new Error('The browser OCR engine did not load. Check your connection, reload the page, and try again.');
                 }
-                const gridByLines = await _extractGridByLinesViaOcr(imageSrc).catch(() => null);
+                // Run line-grid extraction on crisp original image first (pre-deskew inside avoids double-rotation blur on thin table rules)
+                const directGrid = await _extractGridByLinesViaOcr(imageSrc).catch(() => null);
+                if (directGrid) {
+                    return directGrid;
+                }
+                const ocrImage = await _preprocessTimetableImageForOcr(imageSrc);
+                const gridByLines = await _extractGridByLinesViaOcr(ocrImage).catch(() => null);
                 if (gridByLines) {
                     return gridByLines;
                 }
 
-                const ocrImage = await _preprocessTimetableImageForOcr(imageSrc);
                 const result = await Tesseract.recognize(ocrImage, 'eng');
                 const words = (result && result.data && Array.isArray(result.data.words)) ? result.data.words : [];
                 if (words.length === 0) return null;
@@ -18330,6 +18769,7 @@ async function initSubstitutionModal() {
                 const hdrCandidates = rows
                     .filter(r => r[0].y < firstDayY - 10 && r[0].y >= firstDayY - 180)
                     .sort((a, b) => b[0].y - a[0].y);
+                let hasExplicitPeriodHeaders = false;
                 for (const row of hdrCandidates) {
                     const found = {};
                     for (const w of row) {
@@ -18338,13 +18778,16 @@ async function initSubstitutionModal() {
                             found[parseInt(clean, 10)] = (w.x + w.endX) / 2;
                         }
                     }
-                    if (Object.keys(found).length >= 5) {
-                        for (let p = 1; p <= 7; p++) {
-                            if (found[p] !== undefined) centers[p - 1] = found[p];
+                    if (Object.keys(found).length === 7) {
+                        const headerCenters = Array.from({ length: 7 }, (_, i) => found[i + 1]);
+                        if (headerCenters.every((center, i) => i === 0 || center > headerCenters[i - 1])) {
+                            centers.splice(0, centers.length, ...headerCenters);
+                            hasExplicitPeriodHeaders = true;
+                            break;
                         }
-                        break;
                     }
                 }
+                if (!hasExplicitPeriodHeaders) return null;
 
                 const dayYs = alignedDays.map(day => dayRows[day].y);
                 const dayGaps = dayYs.slice(1).map((y, i) => y - dayYs[i]).filter(gap => gap > 0).sort((a, b) => a - b);
