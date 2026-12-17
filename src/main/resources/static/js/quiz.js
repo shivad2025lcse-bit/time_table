@@ -408,8 +408,16 @@ function injectQuizModals() {
         .cc-sub-strip { background: #0a041f; border: 1px solid #3b0764; }
         .cc-analytics-table { color: #e0e0ff; background: #0d0d2e; }
         .cc-analytics-table thead { background: #1a003a; }
-        .cc-weak-card { background: #1a0000; border: 1px solid #dc2626; }
-        .cc-weak-card .card-header { background: #2d0000; }
+        .cc-weak-card { background: #1a0000; border: 1px solid #dc2626; border-radius: 10px; overflow: hidden; }
+        .cc-weak-card .card-header { background: #2d0000; border-bottom: 1px solid rgba(220, 38, 38, 0.35); }
+        .cc-weak-diag { display: flex; flex-direction: column; gap: 0.6rem; font-size: 0.86rem; }
+        .cc-weak-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.45rem; }
+        .cc-weak-lbl { font-weight: 700; font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; color: #fca5a5; min-width: 118px; }
+        .cc-weak-topic-pill { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.18rem 0.55rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: rgba(239, 68, 68, 0.18); color: #fecaca; border: 1px solid rgba(248, 113, 113, 0.4); }
+        .cc-weak-concepts { margin: 0; padding-left: 1.1rem; color: #fde68a; }
+        .cc-weak-concepts li { margin-bottom: 0.15rem; line-height: 1.35; }
+        .cc-weak-tip-box { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.55rem 0.75rem; border-radius: 8px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(251, 191, 36, 0.35); color: #fef3c7; }
+        .cc-weak-tip-badge { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; padding: 0.15rem 0.48rem; border-radius: 6px; background: #d97706; color: #ffffff; white-space: nowrap; }
         .cc-detail-answer-card { background: #1e1e1e; }
         body[data-theme="light"] .cc-modal-content,
         html[data-theme="light"] .cc-modal-content {
@@ -672,6 +680,26 @@ function injectQuizModals() {
         body[data-theme="light"] .cc-weak-card p,
         html[data-theme="light"] .cc-weak-card p {
             color: #7f1d1d !important;
+        }
+        body[data-theme="light"] .cc-weak-lbl,
+        html[data-theme="light"] .cc-weak-lbl {
+            color: #991b1b !important;
+        }
+        body[data-theme="light"] .cc-weak-topic-pill,
+        html[data-theme="light"] .cc-weak-topic-pill {
+            background: #fee2e2 !important;
+            color: #991b1b !important;
+            border-color: #fca5a5 !important;
+        }
+        body[data-theme="light"] .cc-weak-concepts,
+        html[data-theme="light"] .cc-weak-concepts {
+            color: #334155 !important;
+        }
+        body[data-theme="light"] .cc-weak-tip-box,
+        html[data-theme="light"] .cc-weak-tip-box {
+            background: #fffbeb !important;
+            border-color: #fcd34d !important;
+            color: #78350f !important;
         }
         body[data-theme="light"] .cc-detail-answer-card,
         html[data-theme="light"] .cc-detail-answer-card {
@@ -1861,6 +1889,151 @@ window.quizLoadFacultyList = async () => {
     } catch (err) { console.error(err); }
 };
 
+function _escapeWeakHtml(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function _cleanWeakSnippet(s) {
+    return String(s == null ? '' : s)
+        .replace(/\[add\s+gemini\.api\.key[^\]]*\]/ig, '')
+        .replace(/[ \t]+/g, ' ')
+        .trim();
+}
+
+function _detectWeakTopicLabel(topicConcept, questionText) {
+    const cleanConcept = _cleanWeakSnippet(topicConcept);
+    const generic = !cleanConcept || /^(general|core fundamentals)$/i.test(cleanConcept);
+    if (!generic) return cleanConcept;
+    const text = _cleanWeakSnippet(questionText).toLowerCase();
+    const map = [
+        ['binary search', 'Binary Search'],
+        ['lifo', 'Stack / LIFO'],
+        ['stack', 'Stack / LIFO'],
+        ['fifo', 'Queue / FIFO'],
+        ['queue', 'Queue / FIFO'],
+        ['linked list', 'Linked Lists'],
+        ['binary tree', 'Trees'],
+        ['bst', 'Trees'],
+        ['graph', 'Graphs'],
+        ['recursion', 'Recursion'],
+        ['time complexity', 'Time Complexity'],
+        ['sorting', 'Sorting Algorithms'],
+        ['hashing', 'Hashing'],
+        ['abstraction', 'Abstraction & Design'],
+        ['deadlock', 'Deadlocks'],
+        ['paging', 'Memory & Paging'],
+        ['scheduling', 'CPU Scheduling'],
+        ['normalization', 'Normalization'],
+        ['sql', 'SQL & Queries'],
+        ['tcp', 'Transport & TCP/UDP'],
+        ['virtualization', 'Virtualization']
+    ];
+    for (const [kw, label] of map) {
+        if (text.includes(kw)) return label;
+    }
+    return cleanConcept || 'Core Fundamentals';
+}
+
+function _quizBuildWeaknessDiagnosticsHtml(sub, isFacultyView) {
+    const rawText = _cleanWeakSnippet(sub && sub.aiWeaknessAnalysis);
+    const pct = sub && sub.percentage != null ? Number(sub.percentage) : 0;
+    const answers = Array.isArray(sub && sub.answers) ? sub.answers : [];
+    const missedAnswers = answers.filter(a => a && !a.isCorrect);
+
+    const topicCounts = new Map();
+    const conceptStems = [];
+    const seenStems = new Set();
+
+    missedAnswers.forEach(a => {
+        const q = a.question || {};
+        const label = _detectWeakTopicLabel(q.topicConcept, q.questionText);
+        topicCounts.set(label, (topicCounts.get(label) || 0) + 1);
+        const stem = _cleanWeakSnippet(q.questionText).replace(/\r?\n+/g, ' ');
+        const stemKey = stem.toLowerCase();
+        if (stem && !seenStems.has(stemKey)) {
+            seenStems.add(stemKey);
+            conceptStems.push(stem.length > 78 ? stem.slice(0, 75) + '...' : stem);
+        }
+    });
+
+    let parsedWeakTopics = '';
+    let parsedFocusGap = '';
+    let parsedTeachingMethod = '';
+    if (rawText) {
+        const wtMatch = rawText.match(/Weak Topics:\s*([^\r\n]+)/i);
+        const fgMatch = rawText.match(/Focus Gap:\s*([^\r\n]+)/i);
+        const tmMatch = rawText.match(/Teaching Method:\s*([^\r\n]+)/i);
+        if (wtMatch) parsedWeakTopics = wtMatch[1].trim();
+        if (fgMatch) parsedFocusGap = fgMatch[1].trim();
+        if (tmMatch) parsedTeachingMethod = tmMatch[1].trim();
+
+        if (topicCounts.size === 0 && !wtMatch) {
+            const bracketMatch = rawText.match(/\[(.*)\]/s);
+            if (bracketMatch && bracketMatch[1]) {
+                bracketMatch[1].split(',').forEach(part => {
+                    const cleanPart = _cleanWeakSnippet(part.replace(/\(Topic:\s*[^)]*\)/ig, '')).replace(/\r?\n+/g, ' ');
+                    if (!cleanPart) return;
+                    const label = _detectWeakTopicLabel('', cleanPart);
+                    topicCounts.set(label, (topicCounts.get(label) || 0) + 1);
+                    const sk = cleanPart.toLowerCase();
+                    if (!seenStems.has(sk)) {
+                        seenStems.add(sk);
+                        conceptStems.push(cleanPart.length > 78 ? cleanPart.slice(0, 75) + '...' : cleanPart);
+                    }
+                });
+            }
+        }
+    }
+
+    const sortedTopics = Array.from(topicCounts.entries()).sort((a, b) => b[1] - a[1]);
+    const topicPillsHtml = sortedTopics.length > 0
+        ? sortedTopics.slice(0, 4).map(([label, cnt]) =>
+            `<span class="cc-weak-topic-pill">${_escapeWeakHtml(label)} <strong>(${cnt} missed)</strong></span>`
+        ).join('')
+        : (parsedWeakTopics
+            ? `<span class="cc-weak-topic-pill">${_escapeWeakHtml(parsedWeakTopics)}</span>`
+            : `<span class="cc-weak-topic-pill">Core Concepts</span>`);
+
+    const topTopicName = sortedTopics.length > 0 ? sortedTopics[0][0] : 'weak topics';
+    const remainingCount = Math.max(0, conceptStems.length - 3);
+    const conceptsHtml = conceptStems.length > 0
+        ? `<ul class="cc-weak-concepts">${conceptStems.slice(0, 3).map(s => `<li>${_escapeWeakHtml(s)}</li>`).join('')}${remainingCount > 0 ? `<li class="text-muted fst-italic">+ ${remainingCount} more similar missed concept(s)</li>` : ''}</ul>`
+        : (parsedFocusGap ? `<div class="small">${_escapeWeakHtml(parsedFocusGap)}</div>` : '');
+
+    let methodText = parsedTeachingMethod;
+    if (!methodText) {
+        if (isFacultyView) {
+            methodText = pct < 25
+                ? `Major foundational gap — hold a 10-min recap on ${topTopicName} with visual trace & 2 worked examples, then run a short re-test.`
+                : `Partial concept gap — review missed ${topTopicName} steps during tutorial hour and assign 5 practice problems.`;
+        } else {
+            methodText = `Review ${topTopicName} definitions and solve 3–5 worked examples step by step before retrying.`;
+        }
+    }
+
+    const methodLabel = isFacultyView ? 'Teaching Method' : 'How to Improve';
+    return `
+        <div class="cc-weak-diag">
+            <div class="cc-weak-row">
+                <span class="cc-weak-lbl">Weak Topics</span>
+                <div class="d-flex flex-wrap gap-1">${topicPillsHtml}</div>
+            </div>
+            ${conceptsHtml ? `
+            <div class="cc-weak-row align-items-start">
+                <span class="cc-weak-lbl">Missed Focus</span>
+                <div class="flex-grow-1">${conceptsHtml}</div>
+            </div>` : ''}
+            <div class="cc-weak-tip-box">
+                <span class="cc-weak-tip-badge"><i class="fa-solid fa-lightbulb me-1"></i>${methodLabel}</span>
+                <span>${_escapeWeakHtml(methodText)}</span>
+            </div>
+        </div>`;
+}
+
 // ── Faculty: Load Results for Selected Quiz ──────────────────────────────────
 window.quizLoadResults = async (quizId) => {
     const body = document.getElementById('fqResultsBody');
@@ -1976,18 +2149,21 @@ window.quizLoadResults = async (quizId) => {
                 correct = r.answers.filter(a => a.isCorrect).length;
             }
             const accuracy = totalQ > 0 ? ((correct / totalQ) * 100).toFixed(1) : '?';
+            const failLabel = parseFloat(pct) < 25 ? 'CRITICAL FAIL' : 'FAIL (<50%)';
             return `
             <div class="card mb-3 cc-weak-card">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                    <strong class="text-danger"><i class="fa-solid fa-user-xmark me-1"></i>${name}</strong>
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="badge bg-danger">${failLabel}</span>
+                        <strong class="text-danger"><i class="fa-solid fa-user-xmark me-1"></i>${_escapeWeakHtml(name)}</strong>
+                    </div>
                     <div class="d-flex gap-2 align-items-center">
                         <span class="badge bg-danger">${pct}%</span>
-                        <span class="badge bg-secondary">Accuracy: ${accuracy}%</span>
+                        <span class="badge bg-secondary">${correct}/${totalQ} Correct (${accuracy}%)</span>
                     </div>
                 </div>
-                <div class="card-body">
-                    <h6 class="text-warning"><i class="fa-solid fa-robot me-1"></i>AI Weakness Analysis</h6>
-                    <p style="color:#fde68a;white-space:pre-wrap;">${r.aiWeaknessAnalysis || 'No analysis available.'}</p>
+                <div class="card-body py-2 px-3">
+                    ${_quizBuildWeaknessDiagnosticsHtml(r, true)}
                 </div>
             </div>`;
         }).join('');
@@ -2537,8 +2713,8 @@ window.quizStudentSubmit = async (e) => {
                 ${reviewHtml ? `<div class="mb-3"><h6 class="fw-bold text-info mb-2"><i class="fa-solid fa-magnifying-glass-chart me-1"></i>Answer Review</h6>${reviewHtml}</div>` : ''}
                 ${!isPassed && sub.aiWeaknessAnalysis ? `
                 <div class="p-3 rounded mb-3 cc-weak-card">
-                    <h6 class="text-warning fw-bold"><i class="fa-solid fa-robot me-1"></i>AI Study Recommendations</h6>
-                    <p style="color:#fde68a;white-space:pre-wrap;">${sub.aiWeaknessAnalysis}</p>
+                    <h6 class="text-warning fw-bold mb-2"><i class="fa-solid fa-robot me-1"></i>Topic Feedback & How to Improve</h6>
+                    ${_quizBuildWeaknessDiagnosticsHtml(sub, false)}
                 </div>` : ''}
                 <div class="text-center mt-4">
                     <button class="btn btn-outline-info" data-bs-dismiss="modal">Close</button>
@@ -2925,7 +3101,7 @@ window.showQuizHistoryDetails = (sub) => {
         <div class="d-flex justify-content-center mb-4">
             <div style="width:160px;height:160px;"><canvas id="${detailDonutId}"></canvas></div>
         </div>
-        ${sub.aiWeaknessAnalysis ? `<div class="p-3 rounded mb-3 cc-weak-card"><div class="text-warning small"><strong>AI Feedback:</strong><br/>${String(sub.aiWeaknessAnalysis).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\\n|\r?\n/g, '<br/>')}</div></div>` : ''}
+        ${sub.aiWeaknessAnalysis ? `<div class="p-3 rounded mb-3 cc-weak-card"><div class="text-warning fw-bold small mb-2"><i class="fa-solid fa-robot me-1"></i>Topic Feedback & How to Improve</div>${_quizBuildWeaknessDiagnosticsHtml(sub, false)}</div>` : ''}
         <h6 class="fw-bold mb-3 border-bottom border-secondary pb-2">Questions & Answers</h6>
     `;
 

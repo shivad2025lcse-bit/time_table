@@ -11,7 +11,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Service
@@ -23,9 +26,87 @@ public class MockAiEvaluationServiceImpl implements AiEvaluationService {
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    private static final Map<String, String> CONCEPT_PATTERNS = new LinkedHashMap<>();
+    static {
+        CONCEPT_PATTERNS.put("binary search", "Binary Search");
+        CONCEPT_PATTERNS.put("lifo", "Stack / LIFO");
+        CONCEPT_PATTERNS.put("stack", "Stack / LIFO");
+        CONCEPT_PATTERNS.put("fifo", "Queue / FIFO");
+        CONCEPT_PATTERNS.put("queue", "Queue / FIFO");
+        CONCEPT_PATTERNS.put("linked list", "Linked Lists");
+        CONCEPT_PATTERNS.put("binary tree", "Trees");
+        CONCEPT_PATTERNS.put("bst", "Trees");
+        CONCEPT_PATTERNS.put("graph", "Graphs");
+        CONCEPT_PATTERNS.put("recursion", "Recursion");
+        CONCEPT_PATTERNS.put("time complexity", "Time Complexity");
+        CONCEPT_PATTERNS.put("sorting", "Sorting Algorithms");
+        CONCEPT_PATTERNS.put("hashing", "Hashing");
+        CONCEPT_PATTERNS.put("abstraction", "Abstraction & Design");
+        CONCEPT_PATTERNS.put("deadlock", "Deadlocks");
+        CONCEPT_PATTERNS.put("paging", "Memory & Paging");
+        CONCEPT_PATTERNS.put("scheduling", "CPU Scheduling");
+        CONCEPT_PATTERNS.put("normalization", "Normalization");
+        CONCEPT_PATTERNS.put("sql", "SQL & Queries");
+        CONCEPT_PATTERNS.put("tcp", "Transport & TCP/UDP");
+        CONCEPT_PATTERNS.put("virtualization", "Virtualization");
+    }
+
     private String truncate(String s, int max) {
         if (s == null) return "";
         return s.length() <= max ? s : s.substring(0, max - 3) + "...";
+    }
+
+    private String sanitizeStem(String raw) {
+        if (raw == null) return "";
+        return raw.replaceAll("(?i)\\[add\\s+gemini\\.api\\.key[^\\]]*\\]", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private String resolveTopicLabel(String topicConcept, String questionText) {
+        String cleanConcept = topicConcept == null ? "" : sanitizeStem(topicConcept);
+        boolean generic = cleanConcept.isBlank()
+                || "general".equalsIgnoreCase(cleanConcept)
+                || "core fundamentals".equalsIgnoreCase(cleanConcept);
+        if (!generic) {
+            return cleanConcept;
+        }
+        String lowerQ = sanitizeStem(questionText).toLowerCase(Locale.ROOT);
+        for (Map.Entry<String, String> entry : CONCEPT_PATTERNS.entrySet()) {
+            if (lowerQ.contains(entry.getKey())) {
+                return entry.getValue();
+            }
+        }
+        return cleanConcept.isBlank() ? "Core Fundamentals" : cleanConcept;
+    }
+
+    private String buildCompactSummary(List<StudentAnswer> missed) {
+        Map<String, Integer> topicMisses = new LinkedHashMap<>();
+        for (StudentAnswer a : missed) {
+            String label = resolveTopicLabel(a.getQuestion().getTopicConcept(), a.getQuestion().getQuestionText());
+            topicMisses.merge(label, 1, Integer::sum);
+        }
+
+        String weakTopicsLine = topicMisses.entrySet().stream()
+                .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
+                .limit(4)
+                .map(e -> e.getKey() + " (" + e.getValue() + " missed)")
+                .collect(Collectors.joining(", "));
+
+        String topTopic = topicMisses.entrySet().stream()
+                .max(Map.Entry.comparingByValue())
+                .map(Map.Entry::getKey)
+                .orElse("Core Concepts");
+
+        String teachingMethod = missed.size() >= 5
+                ? "Hold a 10-min recap on " + topTopic + " using visual trace & 2 worked examples, then give a short re-test."
+                : "Walk through missed logic on " + topTopic + " in tutorial hour and assign 5 targeted practice problems.";
+
+        return truncate(
+                "Weak Topics: " + weakTopicsLine
+                        + "\nFocus Gap: Missed " + missed.size() + " question(s), mainly around " + topTopic + "."
+                        + "\nTeaching Method: " + teachingMethod,
+                600);
     }
 
     @Override
@@ -34,26 +115,35 @@ public class MockAiEvaluationServiceImpl implements AiEvaluationService {
             return "No significant weaknesses detected. Good job!";
         }
 
-        String concepts = truncate(incorrectAnswers.stream()
+        List<StudentAnswer> missed = incorrectAnswers.stream()
                 .filter(a -> a != null && a.getQuestion() != null)
-                .map(a -> a.getQuestion().getQuestionText() + " (Topic: " + a.getQuestion().getTopicConcept() + ")")
-                .collect(Collectors.joining(", ")), 1400);
-
-        if (geminiApiKey == null || geminiApiKey.trim().isEmpty()) {
-            return truncate("AI Analysis: The student seems to struggle with the following concepts based on incorrect answers: ["
-                    + concepts + "]. Recommend reviewing these topics and practicing similar problems.", 1950);
+                .toList();
+        if (missed.isEmpty()) {
+            return "No significant weaknesses detected. Good job!";
         }
+
+        String fallbackSummary = buildCompactSummary(missed);
+        if (geminiApiKey == null || geminiApiKey.trim().isEmpty()) {
+            return fallbackSummary;
+        }
+
+        String compactTopics = truncate(missed.stream()
+                .map(a -> resolveTopicLabel(a.getQuestion().getTopicConcept(), a.getQuestion().getQuestionText())
+                        + ": " + truncate(sanitizeStem(a.getQuestion().getQuestionText()), 90))
+                .limit(6)
+                .collect(Collectors.joining(" | ")), 700);
 
         try {
             String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent";
 
-            String prompt = "You are an expert AI tutor. A student has answered the following questions incorrectly in their recent quiz:\n"
-                            + concepts + "\n\n"
-                            + "Please provide a brief, encouraging, and highly specific analysis of their weaknesses based ONLY on these failed concepts. "
-                            + "Provide actionable steps on how they can improve. Keep it under 3-4 sentences. Do not use markdown format, just plain text.";
+            String prompt = "A student failed a quiz on these weak items:\n" + compactTopics + "\n\n"
+                    + "Reply in plain text using EXACTLY 3 short lines (under 420 characters total, no markdown):\n"
+                    + "Weak Topics: <comma-separated weak topics>\n"
+                    + "Focus Gap: <1 short phrase on what concept they misunderstood>\n"
+                    + "Teaching Method: <1 practical classroom/remedial step faculty can use>";
 
-            String requestBody = objectMapper.writeValueAsString(java.util.Map.of(
-                    "contents", java.util.List.of(java.util.Map.of("parts", java.util.List.of(java.util.Map.of("text", prompt))))
+            String requestBody = objectMapper.writeValueAsString(Map.of(
+                    "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt))))
             ));
 
             HttpHeaders headers = new HttpHeaders();
@@ -67,13 +157,12 @@ public class MockAiEvaluationServiceImpl implements AiEvaluationService {
             JsonNode textNode = rootNode.path("candidates").path(0).path("content").path("parts").path(0).path("text");
             String text = textNode.asText("").trim();
             if (!text.isEmpty()) {
-                return truncate(text, 1950);
+                return truncate(text, 600);
             }
-            return truncate("AI Analysis (Fallback): The student struggles with these concepts: [" + concepts + "]. Please review them.", 1950);
+            return fallbackSummary;
         } catch (Exception e) {
-            System.err.println("Gemini API failed for evaluation, falling back to basic mock.");
-            return truncate("AI Analysis (Fallback): The student struggles with these concepts: ["
-                    + concepts + "]. Please review them.", 1950);
+            System.err.println("Gemini API failed for evaluation, using compact topic summary.");
+            return fallbackSummary;
         }
     }
 }

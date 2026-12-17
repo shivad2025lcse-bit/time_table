@@ -15,6 +15,8 @@ import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.student.dto.QuizCreateRequest;
 import com.smarttimetable.student.entity.Quiz;
 import com.smarttimetable.student.entity.QuizQuestion;
+import com.smarttimetable.student.entity.StudentAnswer;
+import com.smarttimetable.student.service.AiEvaluationService;
 import com.smarttimetable.student.service.AiQuizGeneratorService;
 import com.smarttimetable.student.service.QuizService;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AiQuizGeneratorAgentTests {
 
     @Autowired private AiQuizGeneratorService aiQuizGeneratorService;
+    @Autowired private AiEvaluationService aiEvaluationService;
     @Autowired private QuizService quizService;
     @Autowired private MockMvc mockMvc;
     @Autowired private JwtUtil jwtUtil;
@@ -216,5 +219,38 @@ class AiQuizGeneratorAgentTests {
             assertThat(new HashSet<>(opts)).hasSize(4);
             assertThat(opts).contains(q.getCorrectAnswer());
         }
+    }
+
+    @Test
+    void formatsConciseTopicBasedWeaknessSummaryForFailingStudents() {
+        QuizQuestion q1 = new QuizQuestion();
+        q1.setTopicConcept("Core Fundamentals");
+        q1.setQuestionText("Which data structure follows LIFO (Last In First Out) order?");
+
+        QuizQuestion q2 = new QuizQuestion();
+        q2.setTopicConcept("Core Fundamentals");
+        q2.setQuestionText("What is the worst-case time complexity of Binary Search? [Add gemini.api.key in application.properties for real AI questions]");
+
+        QuizQuestion q3 = new QuizQuestion();
+        q3.setTopicConcept("Core Fundamentals");
+        q3.setQuestionText("Which pitfall happens in Binary Search overflow?");
+
+        StudentAnswer a1 = new StudentAnswer();
+        a1.setQuestion(q1);
+        a1.setIsCorrect(false);
+        StudentAnswer a2 = new StudentAnswer();
+        a2.setQuestion(q2);
+        a2.setIsCorrect(false);
+        StudentAnswer a3 = new StudentAnswer();
+        a3.setQuestion(q3);
+        a3.setIsCorrect(false);
+
+        String summary = aiEvaluationService.analyzeWeakness(List.of(a1, a2, a3));
+        assertThat(summary).contains("Weak Topics:");
+        assertThat(summary).contains("Binary Search (2 missed)");
+        assertThat(summary).contains("Stack / LIFO (1 missed)");
+        assertThat(summary).contains("Teaching Method:");
+        assertThat(summary).doesNotContain("Add gemini.api.key");
+        assertThat(summary).doesNotContain("The student seems to struggle with the following concepts");
     }
 }

@@ -184,4 +184,48 @@ describe('AI Quiz Generator frontend deduplication and selection', () => {
     expect(qSummaryEl.innerText || qSummaryEl.textContent).toBe('100 Questions');
     expect(mSummaryEl.innerText || mSummaryEl.textContent).toBe('1000 Marks');
   });
+
+  it('renders concise weak-topic pills and teaching improvement box instead of giant paragraph for failed students', async () => {
+    const failedSubmissions = [
+      {
+        id: 77,
+        percentage: 0.0,
+        totalScore: 0,
+        submittedAt: '2026-12-17T10:25:00Z',
+        startedAt: '2026-12-17T10:20:00Z',
+        student: { registerNumber: '25cs303', name: 'dwarakeshhh G' },
+        answers: [
+          { isCorrect: false, question: { topicConcept: 'Core Fundamentals', questionText: 'Which data structure follows LIFO order?' } },
+          { isCorrect: false, question: { topicConcept: 'Core Fundamentals', questionText: 'What is worst-case complexity of Binary Search? [Add gemini.api.key in application.properties for real AI questions]' } },
+          { isCorrect: false, question: { topicConcept: 'Core Fundamentals', questionText: 'Why does Binary Search fail on unsorted arrays?' } },
+          { isCorrect: false, question: { topicConcept: 'Core Fundamentals', questionText: 'What is the midpoint overflow fix in Binary Search?' } },
+        ],
+        aiWeaknessAnalysis: 'AI Analysis: The student seems to struggle with the following concepts based on incorrect answers: [What is the primary purpose of BINARY SEARCH? [Add gemini.api.key in application.properties for real AI questions] (Topic: Core Fundamentals)]. Recommend reviewing these topics.',
+      },
+    ];
+
+    loadQuizModule(async (url) => {
+      if (String(url).endsWith('/results/weak')) {
+        return { ok: true, json: async () => failedSubmissions };
+      }
+      if (String(url).endsWith('/results')) {
+        return { ok: true, json: async () => failedSubmissions };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+
+    await window.quizLoadResults(77);
+
+    const card = document.querySelector('#fqResultsBody .cc-weak-card');
+    expect(card).not.toBeNull();
+    expect(card.textContent).toContain('CRITICAL FAIL');
+    expect(card.textContent).toContain('25cs303 - dwarakeshhh G');
+    expect(card.textContent).toContain('Binary Search');
+    expect(card.textContent).toContain('3 missed');
+    expect(card.textContent).toContain('Stack / LIFO');
+    expect(card.textContent).toContain('Teaching Method');
+    expect(card.textContent).not.toContain('Add gemini.api.key');
+    expect(card.textContent).not.toContain('The student seems to struggle with the following concepts');
+    expect(card.querySelectorAll('.cc-weak-concepts li')).toHaveLength(4); // 3 items + 1 "+ 1 more" summary
+  });
 });
