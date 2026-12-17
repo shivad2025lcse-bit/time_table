@@ -64,18 +64,25 @@ public class QuizService {
         quiz = quizRepository.save(quiz);
         
         if (request.questions != null) {
+            if (quiz.getQuestions() == null) {
+                quiz.setQuestions(new java.util.ArrayList<>());
+            }
+            java.util.Set<String> seenStems = new java.util.HashSet<>();
             for (com.smarttimetable.student.dto.QuizCreateRequest.QuestionDto dto : request.questions) {
-            QuizQuestion q = new QuizQuestion();
-            q.setQuestionText(dto.questionText);
-            q.setType(dto.type);
-            q.setOptions(dto.options);
-            q.setCorrectAnswer(dto.correctAnswer);
-            q.setMarks(dto.marks != null ? dto.marks : 10);
-            q.setTopicConcept(dto.topicConcept);
-            q.setExplanation(dto.explanation);
-            q.setDifficulty(dto.difficulty);
-            q.setQuiz(quiz);
-            questionRepository.save(q);
+                if (dto == null || dto.questionText == null || dto.questionText.trim().isEmpty()) continue;
+                String stem = AiQuizGeneratorService.normalizeStem(dto.questionText);
+                if (!seenStems.add(stem)) continue;
+                QuizQuestion q = new QuizQuestion();
+                q.setQuestionText(dto.questionText.trim());
+                q.setType(dto.type);
+                q.setOptions(dto.options);
+                q.setCorrectAnswer(dto.correctAnswer);
+                q.setMarks(dto.marks != null ? dto.marks : 10);
+                q.setTopicConcept(dto.topicConcept);
+                q.setExplanation(dto.explanation);
+                q.setDifficulty(dto.difficulty);
+                q.setQuiz(quiz);
+                quiz.getQuestions().add(questionRepository.save(q));
             }
         }
         return quiz;

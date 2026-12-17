@@ -165,7 +165,7 @@ export default function DashboardLayout() {
             return;
         }
         window.__seceLegacyScriptsLoaded = true;
-        const scripts = ["/js/theme.js", "/js/app.js", "/js/timetable.js", `/js/frontend_app.js?v=${EXPECTED_LEGACY_VER}`, "/js/charts.js", "/js/reports.js", "/js/quiz.js?v=6", "/js/temp_timetable.js?v=1"];
+        const scripts = ["/js/theme.js", "/js/app.js", "/js/timetable.js", `/js/frontend_app.js?v=${EXPECTED_LEGACY_VER}`, "/js/charts.js", "/js/reports.js", "/js/quiz.js?v=7", "/js/temp_timetable.js?v=1"];
         scripts.forEach(src => {
             const script = document.createElement("script");
             script.src = src + (src.includes("?") ? "&" : "?") + "t=" + new Date().getTime();

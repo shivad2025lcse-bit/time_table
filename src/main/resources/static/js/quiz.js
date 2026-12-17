@@ -14,6 +14,7 @@ if (document.readyState === 'loading') {
 
 // ── Modal HTML ───────────────────────────────────────────────────────────────
 function injectQuizModals() {
+    if (document.getElementById('facultyQuizModal')) return;
     const html = `
     <!-- ============================================================ -->
     <!--  FACULTY: Manage Quizzes (Capacity Connect)                  -->
@@ -741,6 +742,7 @@ function injectQuizModals() {
                                             <option value="Easy">Easy</option>
                                             <option value="Medium" selected>Medium</option>
                                             <option value="Hard">Hard</option>
+                                            <option value="Mixed">Balanced Mix</option>
                                         </select>
                                     </div>
                                     <div class="col-md-2">
@@ -810,7 +812,19 @@ function injectQuizModals() {
                                 <div class="row g-3 mb-3">
                                     <div class="col-md-5">
                                         <label class="cc-form-label">Topic *</label>
-                                        <input type="text" id="aiTopic" class="form-control cc-form-control" placeholder="e.g. Linked Lists, Deadlocks, Normalization" required>
+                                        <input type="text" id="aiTopic" list="aiTopicSuggestions" class="form-control cc-form-control" placeholder="e.g. Linked Lists, Operating Systems, Cloud Computing, DBMS" required>
+                                        <datalist id="aiTopicSuggestions">
+                                            <option value="Data Structures & Algorithms">
+                                            <option value="Java & Spring Boot">
+                                            <option value="Database Management Systems (DBMS)">
+                                            <option value="Operating Systems (OS)">
+                                            <option value="Computer Networks (CN)">
+                                            <option value="Cloud Computing">
+                                            <option value="Full Stack Development">
+                                            <option value="AI & Machine Learning">
+                                            <option value="Software Engineering & DevOps">
+                                            <option value="Probability & Statistics">
+                                        </datalist>
                                     </div>
                                     <div class="col-md-3">
                                         <label class="cc-form-label">AI Model / Provider</label>
@@ -820,7 +834,7 @@ function injectQuizModals() {
                                             <option value="PERPLEXITY">Perplexity (Sonar Pro)</option>
                                             <option value="GEMINI">Google Gemini (2.5 Flash)</option>
                                             <option value="GROQ">Groq (Llama 3.3 70B)</option>
-                                            <option value="BUILT_IN">Built-In Academic Engine</option>
+                                            <option value="BUILT_IN">Built-In Academic Agent</option>
                                         </select>
                                     </div>
                                     <div class="col-md-2">
@@ -829,6 +843,7 @@ function injectQuizModals() {
                                             <option value="Easy">Easy (5m)</option>
                                             <option value="Medium" selected>Medium (10m)</option>
                                             <option value="Hard">Hard (15m)</option>
+                                            <option value="Mixed">Balanced Mix (5/10/15m)</option>
                                         </select>
                                     </div>
                                     <div class="col-md-1">
@@ -864,9 +879,14 @@ function injectQuizModals() {
                                     </div>
                                 </div>
                                 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
-                                    <button id="aiGenBtn" type="submit" class="btn cc-btn-purple fw-bold px-4 py-2">
-                                        <i class="fa-solid fa-wand-magic-sparkles me-2"></i> Generate Unique Questions with AI
-                                    </button>
+                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                        <button id="aiGenBtn" type="submit" class="btn cc-btn-purple fw-bold px-4 py-2">
+                                            <i class="fa-solid fa-wand-magic-sparkles me-2"></i> Generate Unique Questions with AI
+                                        </button>
+                                        <button type="button" id="aiResetHistoryBtn" class="btn btn-sm btn-outline-secondary" title="Allow previously generated stems for this topic to be selected again" onclick="quizClearAiTopicHistory()">
+                                            <i class="fa-solid fa-rotate-left me-1"></i> Reset Used History
+                                        </button>
+                                    </div>
                                     <div id="fqAiStatusBadge" class="small text-info"></div>
                                 </div>
                             </form>
@@ -1185,6 +1205,54 @@ window.quizShowAiPrompt = () => {
     window.quizOnAiProviderChange();
 };
 
+function _quizNormStemClient(txt) {
+    return String(txt || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function _quizHistoryStorageKey(topic) {
+    const k = _quizNormStemClient(topic || 'default').replace(/\s+/g, '_').slice(0, 60);
+    return 'quiz_ai_hist_' + (k || 'default');
+}
+
+function _loadQuizAiTopicHistory(topic) {
+    try {
+        const parsed = JSON.parse(sessionStorage.getItem(_quizHistoryStorageKey(topic)) || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (_) { return []; }
+}
+
+function _appendQuizAiTopicHistory(topic, questions) {
+    if (!Array.isArray(questions) || questions.length === 0) return;
+    const prev = _loadQuizAiTopicHistory(topic);
+    const seen = new Set(prev.map(_quizNormStemClient));
+    questions.forEach(q => {
+        const txt = String(q?.questionText || '').trim();
+        const st = _quizNormStemClient(txt);
+        if (st && !seen.has(st)) {
+            seen.add(st);
+            prev.push(txt);
+        }
+    });
+    try {
+        sessionStorage.setItem(_quizHistoryStorageKey(topic), JSON.stringify(prev.slice(-120)));
+    } catch (_) { }
+}
+
+window.quizClearAiTopicHistory = () => {
+    const topic = document.getElementById('aiTopic')?.value.trim() || '';
+    if (topic) {
+        try { sessionStorage.removeItem(_quizHistoryStorageKey(topic)); } catch (_) { }
+    } else {
+        try {
+            Object.keys(sessionStorage).filter(k => k.startsWith('quiz_ai_hist_')).forEach(k => sessionStorage.removeItem(k));
+        } catch (_) { }
+    }
+    const statusEl = document.getElementById('fqAiStatusBadge');
+    if (statusEl) {
+        statusEl.innerHTML = `<span class="badge bg-info text-dark">History Cleared</span> Fresh question pool ready${topic ? ` for "${topic}"` : ''}.`;
+    }
+};
+
 window.quizGenerateAI = async (e) => {
     e.preventDefault();
     const btn = document.getElementById('aiGenBtn');
@@ -1200,11 +1268,22 @@ window.quizGenerateAI = async (e) => {
     const provider = document.getElementById('aiProvider') ? document.getElementById('aiProvider').value : 'AUTO';
     const apiKey = document.getElementById('aiApiKeyInput') ? document.getElementById('aiApiKeyInput').value.trim() : '';
     const insertMode = document.getElementById('aiInsertMode') ? document.getElementById('aiInsertMode').value : 'REPLACE';
+    const sectionIdVal = parseInt(document.getElementById('fqSectionId')?.value || '0', 10) || null;
 
-    // Collect existing question texts so regenerations never repeat questions
-    const excludeQuestions = Array.from(document.querySelectorAll('#fqQuestionsWrap .q-text'))
+    // Combine current draft stems + topic session history so regenerations never repeat questions even in REPLACE mode
+    const draftQuestions = Array.from(document.querySelectorAll('#fqQuestionsWrap .q-text'))
         .map(el => el.value.trim())
         .filter(Boolean);
+    const historyQuestions = _loadQuizAiTopicHistory(topic);
+    const excludeSeen = new Set();
+    const excludeQuestions = [];
+    [...draftQuestions, ...historyQuestions].forEach(txt => {
+        const st = _quizNormStemClient(txt);
+        if (st && !excludeSeen.has(st)) {
+            excludeSeen.add(st);
+            excludeQuestions.push(txt);
+        }
+    });
 
     try {
         const token = localStorage.getItem('jwt_token') || '';
@@ -1222,20 +1301,32 @@ window.quizGenerateAI = async (e) => {
                 count: num,
                 provider,
                 apiKey,
+                sectionId: sectionIdVal,
                 excludeQuestions
             })
         });
 
         if (res.ok) {
             const payload = await res.json();
-            const list = Array.isArray(payload) ? payload : (payload.questions || []);
-            const wrap = document.getElementById('fqQuestionsWrap');
+            const rawList = Array.isArray(payload) ? payload : (payload.questions || []);
+            // Client-side safety dedup when appending onto existing draft cards
+            const existingDraftStems = insertMode === 'APPEND'
+                ? new Set(draftQuestions.map(_quizNormStemClient))
+                : new Set();
+            const list = [];
+            rawList.forEach(q => {
+                const st = _quizNormStemClient(q?.questionText);
+                if (st && !existingDraftStems.has(st)) {
+                    existingDraftStems.add(st);
+                    list.push(q);
+                }
+            });
 
+            const wrap = document.getElementById('fqQuestionsWrap');
             if (insertMode === 'REPLACE' && wrap) {
                 wrap.innerHTML = '';
                 _questionCount = 0;
             } else if (wrap) {
-                // Remove untouched empty starter card when appending
                 const cards = wrap.querySelectorAll('.cc-q-card');
                 if (cards.length === 1 && !cards[0].querySelector('.q-text')?.value.trim()) {
                     wrap.innerHTML = '';
@@ -1251,7 +1342,7 @@ window.quizGenerateAI = async (e) => {
             if (fqTopic && topic) fqTopic.value = topic;
             if (fqDiff && diff) fqDiff.value = diff;
             if (fqSubject && !fqSubject.value.trim() && topic) fqSubject.value = topic;
-            if (fqTitle && !fqTitle.value.trim() && topic) fqTitle.value = `${topic} (${diff} Level Quiz)`;
+            if (fqTitle && !fqTitle.value.trim() && topic) fqTitle.value = `${topic} (${diff === 'Mixed' ? 'Balanced Mix' : diff} Quiz)`;
 
             list.forEach(q => {
                 quizAddQuestion();
@@ -1259,10 +1350,20 @@ window.quizGenerateAI = async (e) => {
                 const lastCard = cards[cards.length - 1];
                 const qid = lastCard.querySelector('.q-text').dataset.qid;
 
+                lastCard.dataset.concept = q.topicConcept || topic;
+                lastCard.dataset.explanation = q.explanation || '';
+                lastCard.dataset.difficulty = q.difficulty || (diff === 'Mixed' ? 'Medium' : diff);
+
+                const headerBadge = lastCard.querySelector('.q-concept-badge');
+                if (headerBadge && q.topicConcept) {
+                    headerBadge.textContent = `${q.topicConcept} • ${lastCard.dataset.difficulty}`;
+                    headerBadge.classList.remove('d-none');
+                }
+
                 lastCard.querySelector('.q-text').value = q.questionText || '';
                 lastCard.querySelector('.q-type').value = q.type || 'MCQ';
                 quizToggleType(lastCard.querySelector('.q-type'), qid);
-                lastCard.querySelector('.q-marks').value = q.marks || (diff === 'Hard' ? 15 : (diff === 'Easy' ? 5 : 10));
+                lastCard.querySelector('.q-marks').value = q.marks || (lastCard.dataset.difficulty === 'Hard' ? 15 : (lastCard.dataset.difficulty === 'Easy' ? 5 : 10));
 
                 if ((q.type || 'MCQ') === 'MCQ') {
                     if (q.options) {
@@ -1279,16 +1380,20 @@ window.quizGenerateAI = async (e) => {
                 }
             });
 
+            _appendQuizAiTopicHistory(topic, list);
             quizRefreshSummaryBadge();
-            const usedProv = payload.providerUsed || 'AI Generator';
+            const usedProv = payload.providerUsed || 'Academic Smart Agent';
             const usedModel = payload.modelUsed || diff;
+            const dupNote = (payload.duplicatesFiltered && payload.duplicatesFiltered > 0)
+                ? ` • <span class="text-success">${payload.duplicatesFiltered} duplicate(s) auto-filtered</span>`
+                : ' • <span class="text-success">0 duplicates</span>';
             if (statusEl) {
-                statusEl.innerHTML = `<span class="badge bg-success me-1">${usedProv}</span> ${usedModel} &bull; ${list.length} unique ${diff} question(s)${payload.warning ? ` <span class="text-warning">(${payload.warning})</span>` : ''}`;
+                statusEl.innerHTML = `<span class="badge bg-success me-1">${usedProv}</span> ${usedModel} &bull; ${list.length} unique ${diff} question(s)${dupNote}${payload.warning ? ` <span class="text-warning">(${payload.warning})</span>` : ''}`;
             }
 
             const createTab = new bootstrap.Tab(document.querySelector('button[data-bs-target="#fqCreateTab"]'));
             createTab.show();
-            _showSuccess(`Generated ${list.length} unique ${diff} question(s) using ${usedProv}!`);
+            _showSuccess(`Generated ${list.length} strictly unique ${diff} question(s) using ${usedProv}!`);
         } else {
             const errText = await res.text();
             alert(`Failed to generate questions (Status: ${res.status}): ${errText}`);
@@ -1329,6 +1434,10 @@ window.quizPickOptionAsAnswer = (qid, optIdx) => {
 window.quizOnCreateDifficultyChange = (diff) => {
     const aiDiff = document.getElementById('aiDifficulty');
     if (aiDiff && diff) aiDiff.value = diff;
+    if (diff === 'Mixed') {
+        quizRefreshSummaryBadge();
+        return;
+    }
     const targetMarks = diff === 'Hard' ? 15 : (diff === 'Easy' ? 5 : 10);
     document.querySelectorAll('#fqQuestionsWrap .q-marks').forEach(inp => {
         inp.value = targetMarks;
@@ -1353,8 +1462,11 @@ window.quizAddQuestion = () => {
     card.className = 'cc-q-card';
     card.id = 'qcard_' + n;
     card.innerHTML = `
-        <div class="d-flex justify-content-between align-items-center mb-2">
-            <span class="fw-bold" style="color: #eab308;">Q${n}</span>
+        <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <span class="fw-bold" style="color: #eab308;">Q${n}</span>
+                <span class="badge bg-info text-dark q-concept-badge d-none" style="font-size:0.72rem;"></span>
+            </div>
             <button type="button" class="btn btn-sm" style="color: #ef4444; border: 1px solid #ef4444;" onclick="document.getElementById('qcard_${n}').remove(); quizRefreshSummaryBadge();"><i class="fa-solid fa-xmark"></i></button>
         </div>
         <div class="mb-2">
@@ -1482,6 +1594,7 @@ window.quizHandleCreate = async (e) => {
     const passingPercentage = parseFloat(document.getElementById('fqPassPercent')?.value) || 50;
 
     const questions = [];
+    const seenDraftStems = new Set();
     document.querySelectorAll('[id^="qcard_"]').forEach(card => {
         const type = card.querySelector('.q-type').value;
         const text = card.querySelector('.q-text').value.trim();
@@ -1499,8 +1612,19 @@ window.quizHandleCreate = async (e) => {
             correct = card.querySelector('.q-answer-desc') ? card.querySelector('.q-answer-desc').value.trim() : '';
         }
 
-        if (text) {
-            questions.push({ questionText: text, type, options, correctAnswer: correct, marks, topicConcept: topic, difficulty });
+        const normStem = _quizNormStemClient(text);
+        if (text && normStem && !seenDraftStems.has(normStem)) {
+            seenDraftStems.add(normStem);
+            questions.push({
+                questionText: text,
+                type,
+                options,
+                correctAnswer: correct,
+                marks,
+                topicConcept: card.dataset.concept || topic,
+                explanation: card.dataset.explanation || '',
+                difficulty: card.dataset.difficulty || difficulty
+            });
         }
     });
 

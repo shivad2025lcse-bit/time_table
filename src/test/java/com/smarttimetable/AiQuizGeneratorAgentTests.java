@@ -1,0 +1,181 @@
+package com.smarttimetable;
+
+import com.smarttimetable.admin.entity.Course;
+import com.smarttimetable.admin.entity.Department;
+import com.smarttimetable.admin.repository.CourseRepository;
+import com.smarttimetable.admin.repository.DepartmentRepository;
+import com.smarttimetable.advisor.entity.Section;
+import com.smarttimetable.advisor.repository.SectionRepository;
+import com.smarttimetable.common.entity.Role;
+import com.smarttimetable.common.entity.User;
+import com.smarttimetable.common.repository.UserRepository;
+import com.smarttimetable.common.security.JwtUtil;
+import com.smarttimetable.faculty.entity.Teacher;
+import com.smarttimetable.faculty.repository.TeacherRepository;
+import com.smarttimetable.student.dto.QuizCreateRequest;
+import com.smarttimetable.student.entity.Quiz;
+import com.smarttimetable.student.entity.QuizQuestion;
+import com.smarttimetable.student.service.AiQuizGeneratorService;
+import com.smarttimetable.student.service.QuizService;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.*;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Transactional
+class AiQuizGeneratorAgentTests {
+
+    @Autowired private AiQuizGeneratorService aiQuizGeneratorService;
+    @Autowired private QuizService quizService;
+    @Autowired private MockMvc mockMvc;
+    @Autowired private JwtUtil jwtUtil;
+    @Autowired private UserDetailsService userDetailsService;
+    @Autowired private UserRepository userRepository;
+    @Autowired private DepartmentRepository departmentRepository;
+    @Autowired private CourseRepository courseRepository;
+    @Autowired private SectionRepository sectionRepository;
+    @Autowired private TeacherRepository teacherRepository;
+    @Autowired private PasswordEncoder passwordEncoder;
+
+    @Test
+    void generatesDistinctZeroRepeatQuestionsAcrossLargeAndConsecutiveBatches() {
+        // Large 18-question request on Operating Systems should have 0 repeated or paraphrased stems
+        AiQuizGeneratorService.GenerationResult batch1 = aiQuizGeneratorService.generateQuestionsWithMeta(
+                "Operating Systems", "", "Medium", "MCQ", 12, "BUILT_IN", "", "", List.of());
+
+        assertThat(batch1.questions()).hasSize(12);
+        Set<String> stems1 = new HashSet<>();
+        for (QuizQuestion q : batch1.questions()) {
+            assertThat(q.getQuestionText()).isNotBlank();
+            assertThat(q.getOptions().split(",")).hasSize(4);
+            assertThat(Arrays.asList(q.getOptions().split(","))).contains(q.getCorrectAnswer());
+            assertThat(stems1.add(q.getQuestionText().trim().toLowerCase(Locale.ROOT))).isTrue();
+        }
+
+        // Consecutive call for the same topic/difficulty must NOT recycle batch 1 stems
+        AiQuizGeneratorService.GenerationResult batch2 = aiQuizGeneratorService.generateQuestionsWithMeta(
+                "Operating Systems", "", "Medium", "MCQ", 6, "BUILT_IN", "", "", List.of());
+
+        assertThat(batch2.questions()).hasSize(6);
+        for (QuizQuestion q : batch2.questions()) {
+            assertThat(stems1).doesNotContain(q.getQuestionText().trim().toLowerCase(Locale.ROOT));
+        }
+    }
+
+    @Test
+    void usesWordBoundaryTopicMatchingAndSupportsMixedBloomDifficulty() {
+        // "DevOps CI/CD" contains "os" letters in DevOps but must route to Software Engineering/DevOps, NOT OS Scheduling/TLB
+        AiQuizGeneratorService.GenerationResult devopsRes = aiQuizGeneratorService.generateQuestionsWithMeta(
+                "DevOps CI/CD", "", "Easy", "MCQ", 5, "BUILT_IN", "", "", List.of());
+        assertThat(devopsRes.questions()).hasSize(5);
+        String devopsJoined = devopsRes.questions().stream()
+                .map(QuizQuestion::getTopicConcept)
+                .collect(Collectors.joining(" "))
+                .toLowerCase(Locale.ROOT);
+        assertThat(devopsJoined).doesNotContain("paging");
+        assertThat(devopsJoined).doesNotContain("coffman");
+
+        // Mixed difficulty mixes Easy (5), Medium (10), and Hard (15) across a 6-question quiz
+        AiQuizGeneratorService.GenerationResult mixedRes = aiQuizGeneratorService.generateQuestionsWithMeta(
+                "Cloud Computing", "", "Mixed", "MCQ", 6, "BUILT_IN", "", "", List.of());
+        assertThat(mixedRes.questions()).hasSize(6);
+        assertThat(mixedRes.questions().stream().map(QuizQuestion::getDifficulty).collect(Collectors.toSet()))
+                .containsExactlyInAnyOrder("Easy", "Medium", "Hard");
+        assertThat(mixedRes.questions().stream().map(QuizQuestion::getMarks).collect(Collectors.toSet()))
+                .containsExactlyInAnyOrder(5, 10, 15);
+    }
+
+    @Test
+    void deduplicatesQuizCreationAndExcludesSavedQuestionsInGenerateEndpoint() throws Exception {
+        User facUser = userRepository.save(new User("quiz_agent_fac", passwordEncoder.encode("pass123"), "pass123", Role.ROLE_FACULTY, "qaf@test.edu", true));
+        Department dept = departmentRepository.findByCode("CSE")
+                .orElseGet(() -> departmentRepository.save(new Department("CSE", "CSE")));
+        Course course = courseRepository.findByCode("BTECH-CSE")
+                .orElseGet(() -> courseRepository.save(new Course("BTECH-CSE", "B.Tech CSE", dept)));
+        Section sec = sectionRepository.findBySectionName("II QAZ A")
+                .orElseGet(() -> sectionRepository.save(new Section("II QAZ A", course, 3, 60)));
+        Teacher teacher = new Teacher();
+        teacher.setEmployeeId("EMP_QAZ_1");
+        teacher.setFirstName("QuizAgent");
+        teacher.setLastName("Fac");
+        teacher.setDisplayName("Dr. QuizAgent Fac");
+        teacher.setPersonalEmail("qafp@test.edu");
+        teacher.setCollegeEmail("qaf@test.edu");
+        teacher.setDepartment(dept);
+        teacher.setUser(facUser);
+        teacher = teacherRepository.save(teacher);
+
+        // Saving a quiz with duplicate questions removes duplicate stems cleanly
+        QuizCreateRequest req = new QuizCreateRequest();
+        req.sectionId = sec.getId();
+        req.teacherId = teacher.getId();
+        req.title = "Networks Agent Check";
+        req.subjectName = "Computer Networks";
+        req.topic = "Computer Networks";
+        req.difficulty = "Easy";
+
+        QuizCreateRequest.QuestionDto q1 = new QuizCreateRequest.QuestionDto();
+        q1.questionText = "Which OSI layer is responsible for logical IP addressing and packet routing across heterogeneous networks?";
+        q1.type = "MCQ";
+        q1.options = "Network Layer (Layer 3),Physical Layer (Layer 1),Data Link Layer (Layer 2),Presentation Layer (Layer 6)";
+        q1.correctAnswer = "Network Layer (Layer 3)";
+        q1.marks = 5;
+        q1.topicConcept = "OSI Model";
+        q1.difficulty = "Easy";
+
+        QuizCreateRequest.QuestionDto qDup = new QuizCreateRequest.QuestionDto();
+        qDup.questionText = "  Which OSI layer is responsible for logical IP addressing and packet routing across heterogeneous networks? ";
+        qDup.type = "MCQ";
+        qDup.options = q1.options;
+        qDup.correctAnswer = q1.correctAnswer;
+        qDup.marks = 5;
+        qDup.topicConcept = "OSI Model";
+        qDup.difficulty = "Easy";
+
+        req.questions = List.of(q1, qDup);
+        Quiz saved = quizService.createQuiz(sec.getId(), teacher.getId(), req);
+        assertThat(saved.getQuestions()).hasSize(1);
+
+        // Endpoint returns uniqueCount + does not regenerate the saved question or its paraphrase
+        String facJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(facUser.getUsername()), "ROLE_FACULTY");
+        String genPayload = """
+            {
+              "topic": "Computer Networks",
+              "difficulty": "Easy",
+              "type": "MCQ",
+              "count": 4,
+              "provider": "BUILT_IN",
+              "sectionId": %d,
+              "excludeQuestions": [
+                "Which Transport Layer protocol provides reliable, ordered, connection-oriented byte streams?"
+              ]
+            }
+            """.formatted(sec.getId());
+
+        String respJson = mockMvc.perform(post("/api/quizzes/generate")
+                        .header("Authorization", "Bearer " + facJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(genPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uniqueCount").value(4))
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(respJson).doesNotContain("heterogeneous networks");
+        assertThat(respJson).doesNotContain("connection-oriented byte streams");
+    }
+}

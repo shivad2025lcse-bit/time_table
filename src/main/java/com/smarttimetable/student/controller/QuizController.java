@@ -135,17 +135,24 @@ public class QuizController {
             List<String> excludeQuestions = request.get("excludeQuestions") instanceof List
                     ? (List<String>) request.get("excludeQuestions")
                     : java.util.Collections.emptyList();
+            Long sectionId = null;
+            Object rawSec = request.get("sectionId");
+            if (rawSec != null && !rawSec.toString().isBlank()) {
+                try { sectionId = Long.parseLong(rawSec.toString().trim()); } catch (NumberFormatException ignored) {}
+            }
 
             AiQuizGeneratorService.GenerationResult result = aiQuizGeneratorService.generateQuestionsWithMeta(
-                    topic, notes, difficulty, type, count, provider, apiKey, model, excludeQuestions);
-            return ResponseEntity.ok(Map.of(
-                    "questions", result.questions(),
-                    "providerUsed", result.providerUsed(),
-                    "modelUsed", result.modelUsed(),
-                    "difficultyApplied", result.difficultyApplied(),
-                    "usedExternalAi", result.usedExternalAi(),
-                    "warning", result.warning() != null ? result.warning() : ""
-            ));
+                    topic, notes, difficulty, type, count, provider, apiKey, model, excludeQuestions, sectionId);
+            java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+            body.put("questions", result.questions());
+            body.put("providerUsed", result.providerUsed());
+            body.put("modelUsed", result.modelUsed());
+            body.put("difficultyApplied", result.difficultyApplied());
+            body.put("usedExternalAi", result.usedExternalAi());
+            body.put("uniqueCount", result.questions().size());
+            body.put("duplicatesFiltered", result.duplicatesFiltered());
+            body.put("warning", result.warning() != null ? result.warning() : "");
+            return ResponseEntity.ok(body);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage() != null ? e.getMessage() : "AI generation failed"));
         }
