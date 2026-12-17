@@ -178,4 +178,43 @@ class AiQuizGeneratorAgentTests {
         assertThat(respJson).doesNotContain("heterogeneous networks");
         assertThat(respJson).doesNotContain("connection-oriented byte streams");
     }
+
+    @Test
+    void generates100To200UniqueVerifiedQuestionsForBothKnownAndArbitrarySubjects() {
+        var cloudResult = aiQuizGeneratorService.generateQuestionsWithMeta(
+                "Cloud Computing", "INTRO", "Medium", "MCQ", 100, "BUILT_IN", "", "", List.of());
+
+        assertThat(cloudResult.questions()).hasSize(100);
+        Set<String> cloudStems = cloudResult.questions().stream()
+                .map(q -> q.getQuestionText().trim().toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+        assertThat(cloudStems).hasSize(100);
+        for (QuizQuestion q : cloudResult.questions()) {
+            List<String> opts = Arrays.stream(q.getOptions().split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isBlank())
+                    .toList();
+            assertThat(opts).hasSize(4);
+            assertThat(new HashSet<>(opts)).hasSize(4);
+            assertThat(opts).contains(q.getCorrectAnswer());
+        }
+
+        var quantumResult = aiQuizGeneratorService.generateQuestionsWithMeta(
+                "Quantum Computing", "", "Mixed", "MCQ", 200, "BUILT_IN", "", "", List.of());
+
+        assertThat(quantumResult.questions()).hasSize(200);
+        Set<String> quantumStems = quantumResult.questions().stream()
+                .map(q -> q.getQuestionText().trim().toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+        assertThat(quantumStems).hasSize(200);
+        for (QuizQuestion q : quantumResult.questions()) {
+            List<String> opts = Arrays.stream(q.getOptions().split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isBlank())
+                    .toList();
+            assertThat(opts).hasSize(4);
+            assertThat(new HashSet<>(opts)).hasSize(4);
+            assertThat(opts).contains(q.getCorrectAnswer());
+        }
+    }
 }

@@ -847,8 +847,8 @@ function injectQuizModals() {
                                         </select>
                                     </div>
                                     <div class="col-md-1">
-                                        <label class="cc-form-label">Count</label>
-                                        <input type="number" id="aiNumQ" class="form-control cc-form-control" value="5" min="1" max="20" required>
+                                        <label class="cc-form-label" title="Generate 1 to 200 unique questions">Count (Max 200)</label>
+                                        <input type="number" id="aiNumQ" class="form-control cc-form-control" value="5" min="1" max="200" required>
                                     </div>
                                     <div class="col-md-1">
                                         <label class="cc-form-label">Type</label>
@@ -1234,7 +1234,7 @@ function _appendQuizAiTopicHistory(topic, questions) {
         }
     });
     try {
-        sessionStorage.setItem(_quizHistoryStorageKey(topic), JSON.stringify(prev.slice(-120)));
+        sessionStorage.setItem(_quizHistoryStorageKey(topic), JSON.stringify(prev.slice(-260)));
     } catch (_) { }
 }
 
@@ -1262,7 +1262,12 @@ window.quizGenerateAI = async (e) => {
 
     const topic = document.getElementById('aiTopic').value.trim();
     const diff = document.getElementById('aiDifficulty').value;
-    const num = parseInt(document.getElementById('aiNumQ').value, 10) || 5;
+    const rawNum = parseInt(document.getElementById('aiNumQ').value, 10) || 5;
+    const num = Math.max(1, Math.min(200, rawNum));
+    if (document.getElementById('aiNumQ')) document.getElementById('aiNumQ').value = String(num);
+    if (statusEl && num > 25) {
+        statusEl.innerHTML = `<span class="badge bg-info text-dark me-1">Multi-Wave Agent</span> Generating ${num} verified unique questions... large sets may take a moment.`;
+    }
     const type = document.getElementById('aiType') ? document.getElementById('aiType').value : 'MCQ';
     const notes = document.getElementById('aiNotes') ? document.getElementById('aiNotes').value : '';
     const provider = document.getElementById('aiProvider') ? document.getElementById('aiProvider').value : 'AUTO';
@@ -1344,41 +1349,47 @@ window.quizGenerateAI = async (e) => {
             if (fqSubject && !fqSubject.value.trim() && topic) fqSubject.value = topic;
             if (fqTitle && !fqTitle.value.trim() && topic) fqTitle.value = `${topic} (${diff === 'Mixed' ? 'Balanced Mix' : diff} Quiz)`;
 
-            list.forEach(q => {
-                quizAddQuestion();
-                const cards = document.querySelectorAll('#fqQuestionsWrap .cc-q-card');
-                const lastCard = cards[cards.length - 1];
-                const qid = lastCard.querySelector('.q-text').dataset.qid;
+            // Suspend per-card summary recalculations while batch-rendering up to 200 cards cleanly
+            window._quizSuspendSummaryRefresh = true;
+            try {
+                list.forEach(q => {
+                    quizAddQuestion();
+                    const lastCard = wrap ? wrap.lastElementChild : null;
+                    if (!lastCard) return;
+                    const qid = lastCard.querySelector('.q-text').dataset.qid;
 
-                lastCard.dataset.concept = q.topicConcept || topic;
-                lastCard.dataset.explanation = q.explanation || '';
-                lastCard.dataset.difficulty = q.difficulty || (diff === 'Mixed' ? 'Medium' : diff);
+                    lastCard.dataset.concept = q.topicConcept || topic;
+                    lastCard.dataset.explanation = q.explanation || '';
+                    lastCard.dataset.difficulty = q.difficulty || (diff === 'Mixed' ? 'Medium' : diff);
 
-                const headerBadge = lastCard.querySelector('.q-concept-badge');
-                if (headerBadge && q.topicConcept) {
-                    headerBadge.textContent = `${q.topicConcept} • ${lastCard.dataset.difficulty}`;
-                    headerBadge.classList.remove('d-none');
-                }
-
-                lastCard.querySelector('.q-text').value = q.questionText || '';
-                lastCard.querySelector('.q-type').value = q.type || 'MCQ';
-                quizToggleType(lastCard.querySelector('.q-type'), qid);
-                lastCard.querySelector('.q-marks').value = q.marks || (lastCard.dataset.difficulty === 'Hard' ? 15 : (lastCard.dataset.difficulty === 'Easy' ? 5 : 10));
-
-                if ((q.type || 'MCQ') === 'MCQ') {
-                    if (q.options) {
-                        const optsArr = q.options.split(',');
-                        const optInputs = lastCard.querySelectorAll('.q-opt');
-                        optInputs.forEach((input, idx) => {
-                            input.value = optsArr[idx] ? optsArr[idx].trim() : '';
-                        });
+                    const headerBadge = lastCard.querySelector('.q-concept-badge');
+                    if (headerBadge && q.topicConcept) {
+                        headerBadge.textContent = `${q.topicConcept} • ${lastCard.dataset.difficulty}`;
+                        headerBadge.classList.remove('d-none');
                     }
-                    lastCard.querySelector('.q-answer').value = q.correctAnswer || '';
-                } else {
-                    const descInput = lastCard.querySelector('.q-answer-desc');
-                    if (descInput) descInput.value = q.correctAnswer || q.explanation || '';
-                }
-            });
+
+                    lastCard.querySelector('.q-text').value = q.questionText || '';
+                    lastCard.querySelector('.q-type').value = q.type || 'MCQ';
+                    quizToggleType(lastCard.querySelector('.q-type'), qid);
+                    lastCard.querySelector('.q-marks').value = q.marks || (lastCard.dataset.difficulty === 'Hard' ? 15 : (lastCard.dataset.difficulty === 'Easy' ? 5 : 10));
+
+                    if ((q.type || 'MCQ') === 'MCQ') {
+                        if (q.options) {
+                            const optsArr = q.options.split(',');
+                            const optInputs = lastCard.querySelectorAll('.q-opt');
+                            optInputs.forEach((input, idx) => {
+                                input.value = optsArr[idx] ? optsArr[idx].trim() : '';
+                            });
+                        }
+                        lastCard.querySelector('.q-answer').value = q.correctAnswer || '';
+                    } else {
+                        const descInput = lastCard.querySelector('.q-answer-desc');
+                        if (descInput) descInput.value = q.correctAnswer || q.explanation || '';
+                    }
+                });
+            } finally {
+                window._quizSuspendSummaryRefresh = false;
+            }
 
             _appendQuizAiTopicHistory(topic, list);
             quizRefreshSummaryBadge();
@@ -1529,7 +1540,7 @@ window.quizAddQuestion = () => {
         </div>
     `;
     wrap.appendChild(card);
-    quizRefreshSummaryBadge();
+    if (!window._quizSuspendSummaryRefresh) quizRefreshSummaryBadge();
 };
 
 window.quizLoadSampleTemplate = () => {
@@ -3084,7 +3095,7 @@ window._processFacultyVoiceCommand = (rawTranscript) => {
         if (topic) {
             quizShowAiPrompt();
             document.getElementById('aiTopic').value = topic;
-            document.getElementById('aiNumQ').value = Math.min(15, Math.max(1, count));
+            document.getElementById('aiNumQ').value = Math.min(200, Math.max(1, count));
             _setVoiceStatus(`Generating ${count} AI questions on "${topic}"...`);
             quizSpeakFeedback(_getVoiceLangMsg(`Generating ${count} questions on ${topic}.`, `${topic} தலைப்பில் ${count} கேள்விகள் உருவாக்கப்படுகிறது.`, `${topic} topic la ${count} questions generate panren.`));
             document.getElementById('aiGenForm').dispatchEvent(new Event('submit', { cancelable: true }));

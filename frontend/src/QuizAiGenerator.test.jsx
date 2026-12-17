@@ -37,8 +37,11 @@ function loadQuizModule(fetchImpl) {
   };
   globalThis.bootstrap = window.bootstrap;
 
-  const quizJs = fs.readFileSync(path.resolve(__dirname, '../public/js/quiz.js'), 'utf8');
-  vm.runInThisContext(quizJs, { filename: 'quiz.js' });
+  if (!globalThis.__quizJsEvaluated) {
+    const quizJs = fs.readFileSync(path.resolve(__dirname, '../public/js/quiz.js'), 'utf8');
+    vm.runInThisContext(quizJs, { filename: 'quiz.js' });
+    globalThis.__quizJsEvaluated = true;
+  }
   window.initQuizSystem?.();
 }
 
@@ -127,5 +130,55 @@ describe('AI Quiz Generator frontend deduplication and selection', () => {
     expect(sentPayloads[1].excludeQuestions).toContain('Why does Priority Inheritance mitigate Priority Inversion?');
     // Still 3 unique cards (duplicate "What is a Semaphore in OS?" dropped client-side)
     expect(document.querySelectorAll('#fqQuestionsWrap .cc-q-card')).toHaveLength(3);
+  });
+
+  it('allows up to 200 unique questions in #aiNumQ and renders 100-question batch with accurate totals', async () => {
+    const sentPayloads = [];
+    const generatedBatch = Array.from({ length: 100 }, (_, idx) => ({
+      questionText: `In Cloud Computing, which mechanism uniquely solves Distributed Challenge #${idx + 1}?`,
+      type: 'MCQ',
+      options: `Mechanism-${idx + 1},Distractor-A-${idx + 1},Distractor-B-${idx + 1},Distractor-C-${idx + 1}`,
+      correctAnswer: `Mechanism-${idx + 1}`,
+      marks: 10,
+      topicConcept: `Cloud Concept ${idx + 1}`,
+      difficulty: 'Medium',
+    }));
+
+    loadQuizModule(async (_url, opts) => {
+      sentPayloads.push(JSON.parse(opts.body));
+      return {
+        ok: true,
+        json: async () => ({
+          providerUsed: 'Academic Smart Agent',
+          modelUsed: 'Zero-Repeat Stratifier v4 (Medium)',
+          uniqueCount: 100,
+          duplicatesFiltered: 0,
+          questions: generatedBatch,
+        }),
+      };
+    });
+
+    const numInput = document.getElementById('aiNumQ');
+    expect(numInput.getAttribute('min')).toBe('1');
+    expect(numInput.getAttribute('max')).toBe('200');
+    expect(numInput.checkValidity()).toBe(true);
+
+    numInput.value = '100';
+    expect(numInput.checkValidity()).toBe(true);
+
+    document.getElementById('aiTopic').value = 'Cloud Computing';
+    document.getElementById('aiNotes').value = 'INTRO';
+    document.getElementById('aiDifficulty').value = 'Medium';
+
+    await window.quizGenerateAI({ preventDefault: () => {} });
+
+    expect(sentPayloads).toHaveLength(1);
+    expect(sentPayloads[0].count).toBe(100);
+    expect(sentPayloads[0].topic).toBe('Cloud Computing');
+    expect(document.querySelectorAll('#fqQuestionsWrap .cc-q-card')).toHaveLength(100);
+    const qSummaryEl = document.getElementById('fqSummaryQCount');
+    const mSummaryEl = document.getElementById('fqSummaryMarks');
+    expect(qSummaryEl.innerText || qSummaryEl.textContent).toBe('100 Questions');
+    expect(mSummaryEl.innerText || mSummaryEl.textContent).toBe('1000 Marks');
   });
 });
