@@ -2,6 +2,7 @@ package com.smarttimetable.student.service;
 
 import com.smarttimetable.student.entity.Quiz;
 import com.smarttimetable.student.entity.QuizQuestion;
+import com.smarttimetable.student.entity.QuizRetestRequest;
 import com.smarttimetable.student.entity.QuizSubmission;
 import com.smarttimetable.advisor.entity.Section;
 import com.smarttimetable.student.entity.Student;
@@ -10,6 +11,7 @@ import com.smarttimetable.faculty.entity.Teacher;
 import com.smarttimetable.student.entity.TopicPerformance;
 import com.smarttimetable.student.repository.QuizQuestionRepository;
 import com.smarttimetable.student.repository.QuizRepository;
+import com.smarttimetable.student.repository.QuizRetestRequestRepository;
 import com.smarttimetable.student.repository.QuizSubmissionRepository;
 import com.smarttimetable.advisor.repository.SectionRepository;
 import com.smarttimetable.student.repository.StudentAnswerRepository;
@@ -34,6 +36,8 @@ public class QuizService {
     private QuizQuestionRepository questionRepository;
     @Autowired
     private QuizSubmissionRepository submissionRepository;
+    @Autowired
+    private QuizRetestRequestRepository retestRequestRepository;
     @Autowired
     private StudentAnswerRepository answerRepository;
     @Autowired
@@ -100,8 +104,19 @@ public class QuizService {
     public QuizSubmission submitQuiz(Long quizId, Long studentId, List<StudentAnswer> answers) {
         Quiz quiz = quizRepository.findById(quizId).orElseThrow(() -> new RuntimeException("Quiz not found"));
         Student student = studentRepository.findById(studentId).orElseThrow(() -> new RuntimeException("Student not found"));
-        if (submissionRepository.findByQuizIdAndStudentId(quizId, studentId).isPresent()) {
-            throw new IllegalStateException("You have already submitted this quiz.");
+        List<QuizSubmission> existingSubs = submissionRepository.findByQuizIdAndStudentIdOrderBySubmittedAtDesc(quizId, studentId);
+        if (!existingSubs.isEmpty()) {
+            QuizRetestRequest approvedRequest = retestRequestRepository
+                    .findByQuizIdAndStudentIdOrderByRequestedAtDesc(quizId, studentId)
+                    .stream()
+                    .filter(r -> "APPROVED".equalsIgnoreCase(r.getStatus()))
+                    .findFirst()
+                    .orElse(null);
+            if (approvedRequest == null) {
+                throw new IllegalStateException("You have already completed your allowed attempt for this quiz. Request a retest from your assigning faculty.");
+            }
+            approvedRequest.setStatus("CONSUMED");
+            retestRequestRepository.save(approvedRequest);
         }
 
         QuizSubmission submission = new QuizSubmission();
@@ -235,7 +250,106 @@ public class QuizService {
     }
 
     public java.util.Optional<QuizSubmission> getSubmissionForStudent(Long quizId, Long studentId) {
-        return submissionRepository.findByQuizIdAndStudentId(quizId, studentId);
+        return submissionRepository.findByQuizIdAndStudentIdOrderBySubmittedAtDesc(quizId, studentId)
+                .stream()
+                .findFirst();
+    }
+
+    public java.util.Map<String, Object> getStudentQuizAttemptState(Long quizId, Long studentId) {
+        List<QuizSubmission> subs = submissionRepository.findByQuizIdAndStudentIdOrderBySubmittedAtDesc(quizId, studentId);
+        int attemptCount = subs.size();
+        QuizRetestRequest latestReq = retestRequestRepository
+                .findByQuizIdAndStudentIdOrderByRequestedAtDesc(quizId, studentId)
+                .stream()
+                .findFirst()
+                .orElse(null);
+
+        String retestStatus = latestReq != null ? latestReq.getStatus() : "NONE";
+        boolean canAttempt = attemptCount == 0 || "APPROVED".equalsIgnoreCase(retestStatus);
+
+        java.util.Map<String, Object> state = new java.util.LinkedHashMap<>();
+        state.put("attempted", attemptCount > 0);
+        state.put("attemptCount", attemptCount);
+        state.put("canAttempt", canAttempt);
+        state.put("retestStatus", retestStatus);
+        state.put("retestRequestId", latestReq != null ? latestReq.getId() : null);
+        if (!subs.isEmpty()) {
+            QuizSubmission latestSub = subs.get(0);
+            state.put("latestScore", latestSub.getTotalScore());
+            state.put("latestPercentage", latestSub.getPercentage());
+        }
+        return state;
+    }
+
+    @Transactional
+    public QuizRetestRequest requestRetest(Long quizId, Long studentId, String reason) {
+        Quiz quiz = quizRepository.findById(quizId)
+                .orElseThrow(() -> new IllegalArgumentException("Quiz not found."));
+        Student student = studentRepository.findById(studentId)
+                .orElseThrow(() -> new IllegalArgumentException("Student not found."));
+
+        if (quiz.getTeacher() == null) {
+            throw new IllegalStateException("This quiz has no assigning faculty to review retest requests.");
+        }
+        if (quiz.getSection() != null && student.getSection() != null
+                && !quiz.getSection().getId().equals(student.getSection().getId())) {
+            throw new IllegalStateException("Students can only request retests for quizzes assigned to their class.");
+        }
+
+        List<QuizSubmission> subs = submissionRepository.findByQuizIdAndStudentIdOrderBySubmittedAtDesc(quizId, studentId);
+        if (subs.isEmpty()) {
+            throw new IllegalStateException("You have not taken this quiz yet. Your initial attempt is already available.");
+        }
+
+        QuizRetestRequest latest = retestRequestRepository
+                .findByQuizIdAndStudentIdOrderByRequestedAtDesc(quizId, studentId)
+                .stream()
+                .findFirst()
+                .orElse(null);
+
+        if (latest != null && "PENDING".equalsIgnoreCase(latest.getStatus())) {
+            throw new IllegalStateException("Your retest request is already pending approval from the assigning faculty.");
+        }
+        if (latest != null && "APPROVED".equalsIgnoreCase(latest.getStatus())) {
+            throw new IllegalStateException("Your retest request is already approved. You can start the retest now.");
+        }
+
+        QuizRetestRequest req = new QuizRetestRequest();
+        req.setQuiz(quiz);
+        req.setStudent(student);
+        req.setTeacher(quiz.getTeacher());
+        req.setStatus("PENDING");
+        String cleanReason = reason != null ? reason.trim() : "";
+        req.setReason(cleanReason.length() > 450 ? cleanReason.substring(0, 450) : cleanReason);
+        req.setRequestedAt(java.time.LocalDateTime.now());
+        return retestRequestRepository.save(req);
+    }
+
+    public List<QuizRetestRequest> getRetestRequestsForTeacher(Long teacherId) {
+        if (teacherId == null) return java.util.Collections.emptyList();
+        return retestRequestRepository.findByTeacherIdOrderByRequestedAtDesc(teacherId);
+    }
+
+    public List<QuizRetestRequest> getRetestRequestsForStudent(Long studentId) {
+        if (studentId == null) return java.util.Collections.emptyList();
+        return retestRequestRepository.findByStudentIdOrderByRequestedAtDesc(studentId);
+    }
+
+    @Transactional
+    public QuizRetestRequest respondToRetestRequest(Long requestId, Long actingTeacherId, boolean approve, String respondedBy) {
+        QuizRetestRequest req = retestRequestRepository.findById(requestId)
+                .orElseThrow(() -> new IllegalArgumentException("Retest request not found."));
+        Long ownerTeacherId = req.getTeacher() != null ? req.getTeacher().getId() : null;
+        if (ownerTeacherId == null || !ownerTeacherId.equals(actingTeacherId)) {
+            throw new SecurityException("Only the faculty who assigned this quiz can accept or decline this retest request.");
+        }
+        if (!"PENDING".equalsIgnoreCase(req.getStatus())) {
+            throw new IllegalStateException("This retest request has already been processed (" + req.getStatus() + ").");
+        }
+        req.setStatus(approve ? "APPROVED" : "REJECTED");
+        req.setRespondedAt(java.time.LocalDateTime.now());
+        req.setRespondedBy(respondedBy != null ? respondedBy : "Faculty");
+        return retestRequestRepository.save(req);
     }
 
     public List<QuizSubmission> getStudentQuizHistory(Long studentId) {
@@ -249,6 +363,8 @@ public class QuizService {
     public void deleteQuiz(Long quizId) {
         Quiz quiz = quizRepository.findById(quizId)
             .orElseThrow(() -> new RuntimeException("Quiz not found with id: " + quizId));
+
+        retestRequestRepository.deleteByQuizId(quizId);
 
         List<QuizSubmission> submissions = submissionRepository.findByQuizId(quizId);
         for (QuizSubmission sub : submissions) {

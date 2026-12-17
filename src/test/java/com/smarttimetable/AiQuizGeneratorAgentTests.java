@@ -15,7 +15,10 @@ import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.student.dto.QuizCreateRequest;
 import com.smarttimetable.student.entity.Quiz;
 import com.smarttimetable.student.entity.QuizQuestion;
+import com.smarttimetable.student.entity.Student;
 import com.smarttimetable.student.entity.StudentAnswer;
+import com.smarttimetable.student.repository.QuizRetestRequestRepository;
+import com.smarttimetable.student.repository.StudentRepository;
 import com.smarttimetable.student.service.AiEvaluationService;
 import com.smarttimetable.student.service.AiQuizGeneratorService;
 import com.smarttimetable.student.service.QuizService;
@@ -33,6 +36,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -53,6 +57,8 @@ class AiQuizGeneratorAgentTests {
     @Autowired private CourseRepository courseRepository;
     @Autowired private SectionRepository sectionRepository;
     @Autowired private TeacherRepository teacherRepository;
+    @Autowired private StudentRepository studentRepository;
+    @Autowired private QuizRetestRequestRepository retestRequestRepository;
     @Autowired private PasswordEncoder passwordEncoder;
 
     @Test
@@ -252,5 +258,156 @@ class AiQuizGeneratorAgentTests {
         assertThat(summary).contains("Teaching Method:");
         assertThat(summary).doesNotContain("Add gemini.api.key");
         assertThat(summary).doesNotContain("The student seems to struggle with the following concepts");
+    }
+
+    @Test
+    void enforcesSingleAttemptAndAssigningFacultyOnlyRetestApproval() throws Exception {
+        Department dept = departmentRepository.findByCode("CSE")
+                .orElseGet(() -> departmentRepository.save(new Department("CSE", "CSE")));
+        Course course = courseRepository.findByCode("BTECH-CSE")
+                .orElseGet(() -> courseRepository.save(new Course("BTECH-CSE", "B.Tech CSE", dept)));
+        Section sec = sectionRepository.findBySectionName("II RETEST A")
+                .orElseGet(() -> sectionRepository.save(new Section("II RETEST A", course, 3, 60)));
+
+        User facAUser = userRepository.save(new User("retest_fac_a", passwordEncoder.encode("pass123"), "pass123", Role.ROLE_FACULTY, "rfa@test.edu", true));
+        Teacher facA = new Teacher();
+        facA.setEmployeeId("EMP_RFA_1");
+        facA.setFirstName("Alpha");
+        facA.setLastName("Assigner");
+        facA.setDisplayName("Dr. Alpha Assigner");
+        facA.setPersonalEmail("rfap@test.edu");
+        facA.setCollegeEmail("rfa@test.edu");
+        facA.setDepartment(dept);
+        facA.setUser(facAUser);
+        facA = teacherRepository.save(facA);
+
+        User facBUser = userRepository.save(new User("retest_fac_b", passwordEncoder.encode("pass123"), "pass123", Role.ROLE_FACULTY, "rfb@test.edu", true));
+        Teacher facB = new Teacher();
+        facB.setEmployeeId("EMP_RFB_2");
+        facB.setFirstName("Beta");
+        facB.setLastName("Other");
+        facB.setDisplayName("Mr. Beta Other");
+        facB.setPersonalEmail("rfbp@test.edu");
+        facB.setCollegeEmail("rfb@test.edu");
+        facB.setDepartment(dept);
+        facB.setUser(facBUser);
+        teacherRepository.save(facB);
+
+        User stuUser = userRepository.save(new User("retest_stu_1", passwordEncoder.encode("pass123"), "pass123", Role.ROLE_STUDENT, "rstu@test.edu", true));
+        Student stu = new Student();
+        stu.setRegisterNumber("25CS999");
+        stu.setFirstName("Retest");
+        stu.setLastName("Student");
+        stu.setEmail("rstu@test.edu");
+        stu.setCollegeEmail("rstu@test.edu");
+        stu.setDepartment(dept);
+        stu.setCourse(course);
+        stu.setSection(sec);
+        stu.setSemester(3);
+        stu.setUser(stuUser);
+        stu = studentRepository.save(stu);
+
+        QuizCreateRequest req = new QuizCreateRequest();
+        req.sectionId = sec.getId();
+        req.teacherId = facA.getId();
+        req.title = "Single Attempt Lock Quiz";
+        req.subjectName = "DSA";
+        req.topic = "Stacks";
+        req.difficulty = "Easy";
+        QuizCreateRequest.QuestionDto q1 = new QuizCreateRequest.QuestionDto();
+        q1.questionText = "Which principle governs a Stack?";
+        q1.type = "MCQ";
+        q1.options = "LIFO,FIFO,Random,Priority";
+        q1.correctAnswer = "LIFO";
+        q1.marks = 10;
+        q1.topicConcept = "Stack / LIFO";
+        q1.difficulty = "Easy";
+        req.questions = List.of(q1);
+        Quiz quiz = quizService.createQuiz(sec.getId(), facA.getId(), req);
+        Long questionId = quiz.getQuestions().get(0).getId();
+
+        String stuJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(stuUser.getUsername()), "ROLE_STUDENT");
+        String facAJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(facAUser.getUsername()), "ROLE_FACULTY");
+        String facBJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername(facBUser.getUsername()), "ROLE_FACULTY");
+
+        String submitBody = """
+            {"studentId": %d, "answers": [{"questionId": %d, "answerText": "FIFO"}]}
+            """.formatted(stu.getId(), questionId);
+
+        // 1st attempt succeeds
+        mockMvc.perform(post("/api/quizzes/" + quiz.getId() + "/submit")
+                        .header("Authorization", "Bearer " + stuJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(submitBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.percentage").value(0.0));
+
+        // Immediate 2nd attempt without approval is blocked
+        mockMvc.perform(post("/api/quizzes/" + quiz.getId() + "/submit")
+                        .header("Authorization", "Bearer " + stuJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(submitBody))
+                .andExpect(status().isForbidden());
+
+        // Student sends retest request
+        String reqResp = mockMvc.perform(post("/api/quizzes/" + quiz.getId() + "/retest-request")
+                        .header("Authorization", "Bearer " + stuJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Need retest after revision\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andReturn().getResponse().getContentAsString();
+
+        // Non-assigning faculty B sees empty queue and is forbidden from responding
+        mockMvc.perform(get("/api/quizzes/retest-requests/faculty")
+                        .header("Authorization", "Bearer " + facBJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+
+        Long retestReqId = retestRequestRepository.findByQuizIdAndStudentIdOrderByRequestedAtDesc(quiz.getId(), stu.getId()).get(0).getId();
+        mockMvc.perform(post("/api/quizzes/retest-requests/" + retestReqId + "/respond")
+                        .header("Authorization", "Bearer " + facBJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approve\":true}"))
+                .andExpect(status().isForbidden());
+
+        // Assigning faculty A sees the request and approves it
+        mockMvc.perform(get("/api/quizzes/retest-requests/faculty")
+                        .header("Authorization", "Bearer " + facAJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(retestReqId))
+                .andExpect(jsonPath("$[0].status").value("PENDING"));
+
+        mockMvc.perform(post("/api/quizzes/retest-requests/" + retestReqId + "/respond")
+                        .header("Authorization", "Bearer " + facAJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approve\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"));
+
+        // Student section list shows approved retest available
+        mockMvc.perform(get("/api/quizzes/section/" + sec.getId())
+                        .header("Authorization", "Bearer " + stuJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].attempted").value(true))
+                .andExpect(jsonPath("$[0].canAttempt").value(true))
+                .andExpect(jsonPath("$[0].retestStatus").value("APPROVED"));
+
+        // Approved retest submission succeeds once, then locks again
+        String retakeBody = """
+            {"studentId": %d, "answers": [{"questionId": %d, "answerText": "LIFO"}]}
+            """.formatted(stu.getId(), questionId);
+        mockMvc.perform(post("/api/quizzes/" + quiz.getId() + "/submit")
+                        .header("Authorization", "Bearer " + stuJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(retakeBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.percentage").value(100.0));
+
+        mockMvc.perform(post("/api/quizzes/" + quiz.getId() + "/submit")
+                        .header("Authorization", "Bearer " + stuJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(retakeBody))
+                .andExpect(status().isForbidden());
     }
 }

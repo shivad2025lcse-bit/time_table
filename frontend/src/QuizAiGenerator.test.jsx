@@ -31,9 +31,16 @@ function loadQuizModule(fetchImpl) {
   Object.defineProperty(window, 'localStorage', { value: localShim, configurable: true, writable: true });
 
   globalThis.fetch = fetchImpl || (async () => ({ ok: true, json: async () => ({ questions: [] }) }));
+  class MockModal {
+    show() {}
+    hide() {}
+    static getOrCreateInstance() {
+      return new MockModal();
+    }
+  }
   window.bootstrap = {
     Tab: class { show() {} },
-    Modal: { getOrCreateInstance: () => ({ show() {}, hide() {} }) },
+    Modal: MockModal,
   };
   globalThis.bootstrap = window.bootstrap;
 
@@ -220,12 +227,127 @@ describe('AI Quiz Generator frontend deduplication and selection', () => {
     expect(card).not.toBeNull();
     expect(card.textContent).toContain('CRITICAL FAIL');
     expect(card.textContent).toContain('25cs303 - dwarakeshhh G');
-    expect(card.textContent).toContain('Binary Search');
-    expect(card.textContent).toContain('3 missed');
-    expect(card.textContent).toContain('Stack / LIFO');
-    expect(card.textContent).toContain('Teaching Method');
-    expect(card.textContent).not.toContain('Add gemini.api.key');
-    expect(card.textContent).not.toContain('The student seems to struggle with the following concepts');
-    expect(card.querySelectorAll('.cc-weak-concepts li')).toHaveLength(4); // 3 items + 1 "+ 1 more" summary
+
+    // Compact by default: weakness details drawer hidden until faculty clicks View Weakness
+    const drawer = card.querySelector('.cc-weak-drawer');
+    const toggleBtn = card.querySelector('.cc-weak-toggle-btn');
+    expect(drawer).not.toBeNull();
+    expect(toggleBtn).not.toBeNull();
+    expect(drawer.style.display).toBe('none');
+    expect(toggleBtn.textContent).toContain('View Weakness');
+
+    window.quizToggleWeakDetails(drawer.id, toggleBtn);
+    expect(drawer.style.display).toBe('block');
+    expect(toggleBtn.textContent).toContain('Hide Weakness');
+    expect(drawer.textContent).toContain('Binary Search');
+    expect(drawer.textContent).toContain('3 missed');
+    expect(drawer.textContent).toContain('Stack / LIFO');
+    expect(drawer.textContent).toContain('Teaching Method');
+    expect(drawer.textContent).not.toContain('Add gemini.api.key');
+    expect(drawer.textContent).not.toContain('The student seems to struggle with the following concepts');
+    expect(drawer.querySelectorAll('.cc-weak-concepts li')).toHaveLength(4);
+  });
+
+  it('enforces single-attempt UI, student retest request button, and assigning-faculty approval queue', async () => {
+    localStorage.setItem('username', 'student1');
+    localStorage.setItem('user_role', 'STUDENT');
+    const quizzes = [
+      {
+        id: 10,
+        title: 'Fresh Quiz',
+        subjectName: 'OS',
+        topic: 'Deadlocks',
+        difficulty: 'Easy',
+        durationMinutes: 10,
+        passingPercentage: 50,
+        attempted: false,
+        canAttempt: true,
+        retestStatus: 'NONE',
+        assignedTeacherName: 'Dr. Alpha',
+        questions: [{ id: 1, marks: 10 }],
+      },
+      {
+        id: 11,
+        title: 'Used Quiz',
+        subjectName: 'DSA',
+        topic: 'Stacks',
+        difficulty: 'Medium',
+        durationMinutes: 10,
+        passingPercentage: 50,
+        attempted: true,
+        canAttempt: false,
+        retestStatus: 'NONE',
+        latestPercentage: 30.0,
+        assignedTeacherName: 'Dr. Alpha',
+        questions: [{ id: 2, marks: 10 }],
+      },
+      {
+        id: 12,
+        title: 'Pending Retest Quiz',
+        subjectName: 'CN',
+        topic: 'TCP',
+        difficulty: 'Medium',
+        durationMinutes: 10,
+        passingPercentage: 50,
+        attempted: true,
+        canAttempt: false,
+        retestStatus: 'PENDING',
+        latestPercentage: 40.0,
+        assignedTeacherName: 'Dr. Alpha',
+        questions: [{ id: 3, marks: 10 }],
+      },
+      {
+        id: 13,
+        title: 'Approved Retest Quiz',
+        subjectName: 'DBMS',
+        topic: 'SQL',
+        difficulty: 'Medium',
+        durationMinutes: 10,
+        passingPercentage: 50,
+        attempted: true,
+        canAttempt: true,
+        retestStatus: 'APPROVED',
+        latestPercentage: 20.0,
+        assignedTeacherName: 'Dr. Alpha',
+        questions: [{ id: 4, marks: 10 }],
+      },
+    ];
+    const facultyRequests = [
+      {
+        id: 501,
+        status: 'PENDING',
+        reason: 'Reviewed binary search notes',
+        requestedAt: '2026-12-17T10:30:00Z',
+        student: { registerNumber: '25CS999', name: 'Retest Student' },
+        quiz: { title: 'Used Quiz', section: { sectionName: 'II CSE A' } },
+      },
+    ];
+
+    loadQuizModule(async (url) => {
+      if (String(url).includes('/api/auth/me') || String(url).includes('/api/student/me')) {
+        return { ok: true, json: async () => ({ id: 99, studentId: 99, sectionId: 5, section: { id: 5 } }) };
+      }
+      if (String(url).includes('/api/quizzes/section/')) {
+        return { ok: true, json: async () => quizzes };
+      }
+      if (String(url).includes('/api/quizzes/retest-requests/faculty')) {
+        return { ok: true, json: async () => facultyRequests };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+
+    await window.openStudentQuizModal();
+    const listText = document.getElementById('sqQuizList').textContent;
+    expect(listText).toContain('Play Quiz');
+    expect(listText).toContain('Request Retest (Dr. Alpha)');
+    expect(listText).toContain('Waiting Faculty Approval');
+    expect(listText).toContain('Start Approved Retest');
+
+    await window.quizLoadFacultyRetestRequests(false);
+    expect(document.getElementById('fqRetestBadge').textContent).toBe('1');
+    const facBodyText = document.getElementById('fqRetestBody').textContent;
+    expect(facBodyText).toContain('25CS999 - Retest Student');
+    expect(facBodyText).toContain('Accept Retest');
+    expect(facBodyText).toContain('Decline');
   });
 });

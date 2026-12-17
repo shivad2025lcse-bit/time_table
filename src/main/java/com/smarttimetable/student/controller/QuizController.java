@@ -4,9 +4,14 @@ import com.smarttimetable.student.dto.QuizCreateRequest;
 import com.smarttimetable.student.dto.QuizSubmitRequest;
 import com.smarttimetable.student.entity.Quiz;
 import com.smarttimetable.student.entity.QuizQuestion;
+import com.smarttimetable.student.entity.QuizRetestRequest;
 import com.smarttimetable.student.entity.QuizSubmission;
 import com.smarttimetable.student.entity.Student;
 import com.smarttimetable.student.entity.StudentAnswer;
+import com.smarttimetable.common.entity.User;
+import com.smarttimetable.common.repository.UserRepository;
+import com.smarttimetable.faculty.entity.Teacher;
+import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.student.repository.QuizQuestionRepository;
 import com.smarttimetable.student.service.QuizService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +50,39 @@ public class QuizController {
 
     @Autowired
     private com.smarttimetable.student.repository.StudentRepository studentRepository;
+
+    @Autowired
+    private TeacherRepository teacherRepository;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    private Teacher resolveTeacherActor(Authentication authentication) {
+        if (authentication == null || authentication.getName() == null) return null;
+        User user = userRepository.findByUsernameIgnoreCase(authentication.getName()).orElse(null);
+        if (user != null) {
+            Optional<Teacher> byUid = teacherRepository.findByUserId(user.getId());
+            if (byUid.isPresent()) return byUid.get();
+        }
+        return teacherRepository.findByEmployeeId(authentication.getName()).orElse(null);
+    }
+
+    private boolean isFacultyOnly(Authentication authentication) {
+        if (authentication == null) return false;
+        boolean hasFaculty = authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_FACULTY".equals(a.getAuthority()));
+        boolean hasAdmin = authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        return hasFaculty && !hasAdmin;
+    }
+
+    private String formatTeacherName(Teacher t) {
+        if (t == null) return "Assigned Faculty";
+        if (t.getDisplayName() != null && !t.getDisplayName().isBlank()) return t.getDisplayName().trim();
+        String full = ((t.getFirstName() != null ? t.getFirstName() : "") + " "
+                + (t.getLastName() != null ? t.getLastName() : "")).trim();
+        return full.isEmpty() ? "Assigned Faculty" : full;
+    }
 
     private boolean isStudentOnly(Authentication authentication) {
         if (authentication == null) return false;
@@ -106,9 +144,16 @@ public class QuizController {
 
     @PostMapping
     @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
-    public ResponseEntity<?> createQuiz(@RequestBody QuizCreateRequest request) {
+    public ResponseEntity<?> createQuiz(@RequestBody QuizCreateRequest request, Authentication authentication) {
         try {
-            Quiz quiz = quizService.createQuiz(request.sectionId, request.teacherId, request);
+            Long effectiveTeacherId = request.teacherId;
+            if (isFacultyOnly(authentication)) {
+                Teacher actor = resolveTeacherActor(authentication);
+                if (actor != null) {
+                    effectiveTeacherId = actor.getId();
+                }
+            }
+            Quiz quiz = quizService.createQuiz(request.sectionId, effectiveTeacherId, request);
             return ResponseEntity.ok(quiz);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body("Error: " + e.getMessage());
@@ -199,6 +244,8 @@ public class QuizController {
                     }
                 }
                 qm.put("questions", qs);
+                qm.put("assignedTeacherName", formatTeacherName(q.getTeacher()));
+                qm.putAll(quizService.getStudentQuizAttemptState(q.getId(), me.getId()));
                 sanitized.add(qm);
             }
             return ResponseEntity.ok(sanitized);
@@ -251,8 +298,104 @@ public class QuizController {
             }
             QuizSubmission submission = quizService.submitQuiz(quizId, targetStudentId, answers);
             return ResponseEntity.ok(submission);
+        } catch (IllegalStateException ex) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", ex.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body("Error: " + (e.getMessage() != null ? e.getMessage() : "Submission failed."));
+        }
+    }
+
+    @PostMapping("/{quizId}/retest-request")
+    @PreAuthorize("hasAnyAuthority('ROLE_STUDENT', 'ROLE_ADMIN', 'ROLE_FACULTY')")
+    public ResponseEntity<?> requestQuizRetest(
+            @PathVariable Long quizId,
+            @RequestBody(required = false) Map<String, Object> body,
+            Authentication authentication) {
+        try {
+            Long targetStudentId = null;
+            if (body != null && body.get("studentId") != null && !String.valueOf(body.get("studentId")).isBlank()) {
+                try { targetStudentId = Long.parseLong(String.valueOf(body.get("studentId")).trim()); } catch (NumberFormatException ignored) {}
+            }
+            if (isStudentOnly(authentication)) {
+                Student me = resolveStudentActor(authentication);
+                if (me == null) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Student profile not found."));
+                }
+                targetStudentId = me.getId();
+                Quiz quiz = quizRepository.findById(quizId).orElse(null);
+                Long secId = (quiz != null && quiz.getSection() != null) ? quiz.getSection().getId() : null;
+                if (secId != null && !quizVisibilityService.isQuizVisibleForSection(secId)) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Quiz access is currently disabled for your class."));
+                }
+            }
+            if (targetStudentId == null) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Student ID is required."));
+            }
+            String reason = (body != null && body.get("reason") != null) ? String.valueOf(body.get("reason")) : "";
+            QuizRetestRequest created = quizService.requestRetest(quizId, targetStudentId, reason);
+            return ResponseEntity.ok(Map.of(
+                    "id", created.getId(),
+                    "status", created.getStatus(),
+                    "assignedTeacherName", formatTeacherName(created.getTeacher()),
+                    "message", "Retest request sent to " + formatTeacherName(created.getTeacher()) + "."
+            ));
+        } catch (IllegalStateException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+        } catch (Exception ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Could not submit retest request."));
+        }
+    }
+
+    @GetMapping("/retest-requests/faculty")
+    @PreAuthorize("hasAnyAuthority('ROLE_FACULTY', 'ROLE_ADMIN')")
+    public ResponseEntity<?> getMyFacultyRetestRequests(Authentication authentication) {
+        return getFacultyRetestRequests(null, authentication);
+    }
+
+    @GetMapping("/retest-requests/faculty/{teacherId}")
+    @PreAuthorize("hasAnyAuthority('ROLE_FACULTY', 'ROLE_ADMIN')")
+    public ResponseEntity<?> getFacultyRetestRequests(
+            @PathVariable(required = false) Long teacherId,
+            Authentication authentication) {
+        Teacher me = resolveTeacherActor(authentication);
+        if (isFacultyOnly(authentication)) {
+            if (me == null) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Faculty profile not resolved."));
+            }
+            if (teacherId != null && !me.getId().equals(teacherId)) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.of("error", "Only the assigning faculty can view their retest requests."));
+            }
+            return ResponseEntity.ok(quizService.getRetestRequestsForTeacher(me.getId()));
+        }
+        Long targetId = teacherId != null ? teacherId : (me != null ? me.getId() : null);
+        return ResponseEntity.ok(quizService.getRetestRequestsForTeacher(targetId));
+    }
+
+    @PostMapping("/retest-requests/{requestId}/respond")
+    @PreAuthorize("hasAnyAuthority('ROLE_FACULTY', 'ROLE_ADMIN')")
+    public ResponseEntity<?> respondToRetestRequest(
+            @PathVariable Long requestId,
+            @RequestBody(required = false) Map<String, Object> body,
+            Authentication authentication) {
+        try {
+            Teacher me = resolveTeacherActor(authentication);
+            if (me == null) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.of("error", "Only the assigning faculty account can accept or decline retest requests."));
+            }
+            boolean approve = body != null && Boolean.parseBoolean(String.valueOf(body.get("approve")));
+            QuizRetestRequest updated = quizService.respondToRetestRequest(requestId, me.getId(), approve, formatTeacherName(me));
+            return ResponseEntity.ok(Map.of(
+                    "id", updated.getId(),
+                    "status", updated.getStatus(),
+                    "respondedAt", updated.getRespondedAt() != null ? updated.getRespondedAt().toString() : "",
+                    "message", approve ? "Retest approved! Student can now retake the quiz once." : "Retest request declined."
+            ));
+        } catch (SecurityException ex) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", ex.getMessage()));
+        } catch (Exception ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Unable to update retest request."));
         }
     }
 

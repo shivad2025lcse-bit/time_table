@@ -781,6 +781,11 @@ function injectQuizModals() {
                             📊 Class Analytics
                         </button>
                     </li>
+                    <li class="nav-item">
+                        <button class="cc-nav-link" id="fqRetestNavBtn" data-bs-toggle="tab" data-bs-target="#fqRetestTab" role="tab" onclick="quizLoadFacultyRetestRequests()">
+                            🔔 Retest Requests <span id="fqRetestBadge" class="badge bg-danger ms-1 d-none">0</span>
+                        </button>
+                    </li>
                 </ul>
 
                 <div class="modal-body cc-modal-body p-4" style="background-color: #120326;">
@@ -1088,6 +1093,20 @@ function injectQuizModals() {
                                 <div id="fqAiStatusBadge" class="small text-info"></div>
                             </form>
                         </div>
+
+                        <!-- RETEST REQUESTS TAB (Assigning Faculty Only) -->
+                        <div class="tab-pane fade" id="fqRetestTab" role="tabpanel">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                                <div>
+                                    <h6 class="fw-bold mb-0"><i class="fa-solid fa-rotate-right text-warning me-2"></i>Student Retest Requests (Assigned Quizzes Only)</h6>
+                                    <small class="text-muted">Only requests for quizzes you assigned appear here. Students can retake once only after you click Accept.</small>
+                                </div>
+                                <button type="button" class="btn btn-sm btn-outline-info" onclick="quizLoadFacultyRetestRequests()">
+                                    <i class="fa-solid fa-arrows-rotate me-1"></i> Refresh
+                                </button>
+                            </div>
+                            <div id="fqRetestBody" class="small text-muted">Loading retest requests...</div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -1363,6 +1382,9 @@ window.openFacultyQuizModal = async () => {
     quizRefreshSummaryBadge();
     if (typeof window.quizLoadVisibilityControls === 'function') {
         window.quizLoadVisibilityControls();
+    }
+    if (typeof window.quizLoadFacultyRetestRequests === 'function') {
+        window.quizLoadFacultyRetestRequests(true);
     }
 };
 
@@ -2136,9 +2158,21 @@ window.quizLoadResults = async (quizId) => {
     });
     const studentPcts  = all.map(r => +(r.percentage || 0).toFixed(1));
 
+    window.quizToggleWeakDetails = (drawerId, btn) => {
+        const drawer = document.getElementById(drawerId);
+        if (!drawer) return;
+        const hidden = drawer.style.display === 'none' || !drawer.style.display;
+        drawer.style.display = hidden ? 'block' : 'none';
+        if (btn) {
+            btn.innerHTML = hidden
+                ? '<i class="fa-solid fa-chevron-up me-1"></i> Hide Weakness'
+                : '<i class="fa-solid fa-magnifying-glass-chart me-1"></i> View Weakness';
+        }
+    };
+
     const weakCards = weak.length === 0
         ? '<p class="text-success fw-bold"><i class="fa-solid fa-trophy me-1"></i> All students scored 50% or above!</p>'
-        : weak.map(r => {
+        : weak.map((r, idx) => {
             const reg = r.student ? (r.student.registerNumber || r.student.id) : '?';
             const n = r.student ? (r.student.name || r.student.studentName || r.student.firstName || 'Unknown') : 'Unknown';
             const name = `${reg} - ${n}`;
@@ -2150,19 +2184,23 @@ window.quizLoadResults = async (quizId) => {
             }
             const accuracy = totalQ > 0 ? ((correct / totalQ) * 100).toFixed(1) : '?';
             const failLabel = parseFloat(pct) < 25 ? 'CRITICAL FAIL' : 'FAIL (<50%)';
+            const drawerId = `fqWeakDetail_${quizId}_${idx}`;
             return `
-            <div class="card mb-3 cc-weak-card">
-                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="card mb-2 cc-weak-card">
+                <div class="card-header py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <div class="d-flex align-items-center gap-2">
                         <span class="badge bg-danger">${failLabel}</span>
                         <strong class="text-danger"><i class="fa-solid fa-user-xmark me-1"></i>${_escapeWeakHtml(name)}</strong>
                     </div>
-                    <div class="d-flex gap-2 align-items-center">
+                    <div class="d-flex flex-wrap gap-2 align-items-center">
                         <span class="badge bg-danger">${pct}%</span>
-                        <span class="badge bg-secondary">${correct}/${totalQ} Correct (${accuracy}%)</span>
+                        <span class="badge bg-secondary">${correct}/${totalQ} (${accuracy}%)</span>
+                        <button type="button" class="btn btn-sm btn-outline-warning fw-semibold cc-weak-toggle-btn" onclick="quizToggleWeakDetails('${drawerId}', this)">
+                            <i class="fa-solid fa-magnifying-glass-chart me-1"></i> View Weakness
+                        </button>
                     </div>
                 </div>
-                <div class="card-body py-2 px-3">
+                <div id="${drawerId}" class="card-body py-2 px-3 cc-weak-drawer" style="display:none;">
                     ${_quizBuildWeaknessDiagnosticsHtml(r, true)}
                 </div>
             </div>`;
@@ -2456,25 +2494,48 @@ window.openStudentQuizModal = async () => {
                 const diffCls = diff === 'Easy' ? 'bg-success' : (diff === 'Hard' ? 'bg-danger' : 'bg-warning text-dark');
                 const dur = q.durationMinutes || 15;
                 const passPct = q.passingPercentage || 50;
+                const attempted = Boolean(q.attempted);
+                const canAttempt = q.canAttempt !== false;
+                const retestStatus = String(q.retestStatus || 'NONE').toUpperCase();
+                const assignedTeacher = _escapeWeakHtml(q.assignedTeacherName || 'Faculty');
+                const prevPct = q.latestPercentage != null ? Number(q.latestPercentage).toFixed(1) + '%' : null;
+
+                let attemptBadge = '<span class="badge bg-success">1 Attempt Allowed</span>';
+                let actionBtnHtml = `<button type="button" class="sq-play-3d-btn" onclick="quizStudentStart(${q.id})"><i class="fa-solid fa-play me-1"></i> Play Quiz</button>`;
+
+                if (attempted && canAttempt) {
+                    attemptBadge = `<span class="badge bg-success"><i class="fa-solid fa-check-double me-1"></i>Retest Approved by ${assignedTeacher}</span>`;
+                    actionBtnHtml = `<button type="button" class="sq-play-3d-btn" style="background:linear-gradient(135deg,#10b981,#059669);" onclick="quizStudentStart(${q.id})"><i class="fa-solid fa-rotate-right me-1"></i> Start Approved Retest</button>`;
+                } else if (attempted && retestStatus === 'PENDING') {
+                    attemptBadge = `<span class="badge bg-warning text-dark"><i class="fa-solid fa-hourglass-half me-1"></i>Retest Pending (${assignedTeacher})</span>`;
+                    actionBtnHtml = `<button type="button" class="btn btn-sm btn-secondary fw-semibold px-3" disabled><i class="fa-solid fa-lock me-1"></i> Waiting Faculty Approval</button>`;
+                } else if (attempted) {
+                    const rejectedNote = retestStatus === 'REJECTED'
+                        ? '<span class="badge bg-danger ms-1">Previous Retest Declined</span>'
+                        : '';
+                    attemptBadge = `<span class="badge bg-info text-dark">Attempted (${prevPct || 'Submitted'})</span>${rejectedNote}`;
+                    actionBtnHtml = `<button type="button" class="btn btn-sm btn-outline-warning fw-bold px-3" onclick="quizStudentRequestRetest(${q.id}, '${assignedTeacher.replace(/'/g, "\\'")}')"><i class="fa-solid fa-paper-plane me-1"></i> Request Retest (${assignedTeacher})</button>`;
+                }
+
                 return `
                 <div class="sq-challenge-card d-flex flex-wrap justify-content-between align-items-center gap-3">
                     <div>
                         <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                             <span class="badge ${diffCls}">${diff}</span>
-                            ${q.subjectName ? `<span class="badge bg-info text-dark">${q.subjectName}</span>` : ''}
-                            ${q.topic ? `<span class="badge bg-secondary">${q.topic}</span>` : ''}
+                            ${q.subjectName ? `<span class="badge bg-info text-dark">${_escapeWeakHtml(q.subjectName)}</span>` : ''}
+                            ${q.topic ? `<span class="badge bg-secondary">${_escapeWeakHtml(q.topic)}</span>` : ''}
+                            ${attemptBadge}
                         </div>
-                        <h5 class="fw-bold text-white mb-1"><i class="fa-solid fa-bolt text-warning me-2"></i>${q.title}</h5>
+                        <h5 class="fw-bold text-white mb-1"><i class="fa-solid fa-bolt text-warning me-2"></i>${_escapeWeakHtml(q.title)}</h5>
                         <div class="small text-light opacity-75">
                             <span><i class="fa-solid fa-list-check me-1 text-info"></i>${qCount} Questions</span> &bull;
                             <span><i class="fa-solid fa-trophy me-1 text-warning"></i>${totalM} Marks</span> &bull;
                             <span><i class="fa-solid fa-stopwatch me-1 text-success"></i>${dur} mins</span> &bull;
-                            <span>Pass: ${passPct}%</span>
+                            <span>Pass: ${passPct}%</span> &bull;
+                            <span>Assigned by: <strong>${assignedTeacher}</strong></span>
                         </div>
                     </div>
-                    <button type="button" class="sq-play-3d-btn" onclick="quizStudentStart(${q.id})">
-                        <i class="fa-solid fa-play me-1"></i> Play Quiz
-                    </button>
+                    <div>${actionBtnHtml}</div>
                 </div>`;
             }).join('');
         }
@@ -2500,6 +2561,15 @@ window.quizStudentStart = async (quizId) => {
         const list  = await res.json();
         const quiz  = Array.isArray(list) ? list.find(q => q.id === quizId) : null;
         if (!quiz) { alert('Quiz not found.'); return; }
+        if (quiz.attempted && quiz.canAttempt === false) {
+            const teacher = quiz.assignedTeacherName || 'your assigning faculty';
+            if (String(quiz.retestStatus || '').toUpperCase() === 'PENDING') {
+                alert(`Your retest request is still pending approval from ${teacher}.`);
+            } else {
+                alert(`You already took this quiz once. Click "Request Retest" and wait for ${teacher} to approve before retaking.`);
+            }
+            return;
+        }
 
         _currentQuizData = quiz;
         _quizActive = true;
@@ -2746,12 +2816,140 @@ window.quizStudentSubmit = async (e) => {
                 });
             });
         } else {
-            const errText = await res.text();
-            alert('Submission failed: ' + errText);
+            const rawErr = await res.text();
+            let errMsg = rawErr;
+            try {
+                const parsed = JSON.parse(rawErr);
+                if (parsed && parsed.error) errMsg = parsed.error;
+            } catch (_) {}
+            if (res.status === 403) {
+                _quizActive = false;
+                _clearStudentQuizTimer();
+            }
+            alert('Submission blocked: ' + errMsg);
         }
     } catch (err) {
         console.error(err);
         alert('Network error during submission.');
+    }
+};
+
+window.quizStudentRequestRetest = async (quizId, teacherName) => {
+    const info = await _resolveStudentInfo();
+    const reason = prompt(`Request a retest from ${teacherName || 'the assigning faculty'}.\nOptional short reason:`, 'Want to improve my score after reviewing weak topics');
+    if (reason === null) return;
+    try {
+        const res = await fetch('/api/quizzes/' + encodeURIComponent(quizId) + '/retest-request', {
+            method: 'POST',
+            headers: _authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+                studentId: info && info.studentId ? info.studentId : null,
+                reason: String(reason || '').trim()
+            })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            alert(data.error || 'Could not send retest request.');
+            return;
+        }
+        _showSuccess(data.message || `Retest request sent to ${teacherName || 'faculty'}.`);
+        if (typeof window.openStudentQuizModal === 'function') {
+            window.openStudentQuizModal();
+        }
+    } catch (err) {
+        console.error(err);
+        alert('Network error sending retest request.');
+    }
+};
+
+window.quizLoadFacultyRetestRequests = async (badgeOnly = false) => {
+    const badge = document.getElementById('fqRetestBadge');
+    const body = document.getElementById('fqRetestBody');
+    try {
+        const res = await fetch('/api/quizzes/retest-requests/faculty', { headers: _authHeaders() });
+        if (!res.ok) {
+            if (!badgeOnly && body) {
+                body.innerHTML = '<div class="alert alert-danger small mb-0">Could not load retest requests.</div>';
+            }
+            return;
+        }
+        const list = await res.json();
+        const items = Array.isArray(list) ? list : [];
+        const pending = items.filter(r => String(r.status || '').toUpperCase() === 'PENDING');
+        if (badge) {
+            badge.textContent = String(pending.length);
+            badge.classList.toggle('d-none', pending.length === 0);
+        }
+        if (badgeOnly || !body) return;
+
+        if (items.length === 0) {
+            body.innerHTML = '<div class="p-3 rounded border border-secondary text-muted text-center">No student retest requests for your assigned quizzes yet.</div>';
+            return;
+        }
+
+        const processed = items.filter(r => String(r.status || '').toUpperCase() !== 'PENDING');
+        const renderItem = (r) => {
+            const st = r.student || {};
+            const qz = r.quiz || {};
+            const reg = st.registerNumber || st.id || '?';
+            const stName = st.name || st.studentName || st.firstName || 'Student';
+            const quizTitle = qz.title || 'Quiz';
+            const secName = (qz.section && qz.section.sectionName) ? qz.section.sectionName : '';
+            const status = String(r.status || 'PENDING').toUpperCase();
+            const isPending = status === 'PENDING';
+            const statusCls = status === 'APPROVED' ? 'bg-success' : (status === 'CONSUMED' ? 'bg-info text-dark' : (status === 'REJECTED' ? 'bg-danger' : 'bg-warning text-dark'));
+            const when = r.requestedAt ? new Date(r.requestedAt).toLocaleString() : '';
+            return `
+            <div class="p-3 rounded mb-2 cc-sub-strip d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                        <span class="badge ${statusCls}">${_escapeWeakHtml(status)}</span>
+                        <strong>${_escapeWeakHtml(reg + ' - ' + stName)}</strong>
+                        ${secName ? `<span class="badge bg-secondary">${_escapeWeakHtml(secName)}</span>` : ''}
+                    </div>
+                    <div class="small">Quiz: <strong>${_escapeWeakHtml(quizTitle)}</strong>${when ? ` &bull; <span class="text-muted">${_escapeWeakHtml(when)}</span>` : ''}</div>
+                    ${r.reason ? `<div class="small text-muted mt-1"><i class="fa-solid fa-comment-dots me-1"></i>Reason: ${_escapeWeakHtml(r.reason)}</div>` : ''}
+                </div>
+                ${isPending ? `
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-success fw-bold px-3" onclick="quizRespondRetestRequest(${r.id}, true)">
+                        <i class="fa-solid fa-check me-1"></i> Accept Retest
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-danger fw-semibold px-3" onclick="quizRespondRetestRequest(${r.id}, false)">
+                        <i class="fa-solid fa-xmark me-1"></i> Decline
+                    </button>
+                </div>` : `<span class="small text-muted">${r.respondedBy ? 'By ' + _escapeWeakHtml(r.respondedBy) : ''}</span>`}
+            </div>`;
+        };
+
+        body.innerHTML =
+            (pending.length > 0 ? `<h6 class="fw-bold text-warning mb-2">Pending Approval (${pending.length})</h6>` + pending.map(renderItem).join('') : '') +
+            (processed.length > 0 ? `<h6 class="fw-bold text-muted mt-3 mb-2">Recent History (${processed.length})</h6>` + processed.map(renderItem).join('') : '');
+    } catch (err) {
+        console.error(err);
+        if (!badgeOnly && body) {
+            body.innerHTML = '<div class="alert alert-danger small mb-0">Network error loading retest requests.</div>';
+        }
+    }
+};
+
+window.quizRespondRetestRequest = async (requestId, approve) => {
+    try {
+        const res = await fetch('/api/quizzes/retest-requests/' + encodeURIComponent(requestId) + '/respond', {
+            method: 'POST',
+            headers: _authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ approve: Boolean(approve) })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            alert(data.error || 'Could not update retest request.');
+            return;
+        }
+        _showSuccess(data.message || (approve ? 'Retest approved.' : 'Retest declined.'));
+        window.quizLoadFacultyRetestRequests(false);
+    } catch (err) {
+        console.error(err);
+        alert('Network error responding to retest request.');
     }
 };
 

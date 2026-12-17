@@ -11,6 +11,7 @@ import java.util.Optional;
 public interface QuizSubmissionRepository extends JpaRepository<QuizSubmission, Long> {
     List<QuizSubmission> findByQuizId(Long quizId);
     List<QuizSubmission> findByStudentId(Long studentId);
+    List<QuizSubmission> findByQuizIdAndStudentIdOrderBySubmittedAtDesc(Long quizId, Long studentId);
     Optional<QuizSubmission> findByQuizIdAndStudentId(Long quizId, Long studentId);
     
     @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true, clearAutomatically = true)
