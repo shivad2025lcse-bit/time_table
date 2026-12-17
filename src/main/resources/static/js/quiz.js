@@ -120,6 +120,122 @@ function injectQuizModals() {
             70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
             100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
         }
+        .cc-ai-studio {
+            background: rgba(15, 23, 42, 0.72);
+            border: 1px solid rgba(139, 92, 246, 0.42);
+            border-radius: 14px;
+            padding: 1.15rem 1.25rem;
+            box-shadow: 0 8px 24px rgba(10, 4, 31, 0.22);
+        }
+        .cc-ai-studio-banner {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+            padding-bottom: 0.85rem;
+            margin-bottom: 0.95rem;
+            border-bottom: 1px solid rgba(139, 92, 246, 0.28);
+        }
+        .cc-ai-top-grid {
+            display: grid;
+            grid-template-columns: minmax(210px, 2.4fr) minmax(175px, 1.8fr) minmax(135px, 1.35fr) minmax(112px, 0.95fr) minmax(112px, 0.95fr);
+            gap: 0.85rem;
+            align-items: end;
+            margin-bottom: 1rem;
+        }
+        @media (max-width: 991.98px) {
+            .cc-ai-top-grid {
+                grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+            }
+        }
+        .cc-ai-field {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+        .cc-ai-field-label {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.35rem;
+            min-height: 22px;
+            line-height: 1.2;
+            white-space: nowrap;
+            font-size: 0.83rem;
+            font-weight: 600;
+            color: #e2e8f0;
+            margin-bottom: 0.4rem;
+        }
+        .cc-ai-pill {
+            font-size: 0.7rem;
+            font-weight: 700;
+            padding: 0.14rem 0.45rem;
+            border-radius: 999px;
+            background: rgba(139, 92, 246, 0.24);
+            color: #ddd6fe;
+            border: 1px solid rgba(167, 139, 250, 0.35);
+            white-space: nowrap;
+        }
+        .cc-ai-input {
+            height: 42px !important;
+            border-radius: 8px !important;
+            font-size: 0.91rem;
+            padding-top: 0.45rem;
+            padding-bottom: 0.45rem;
+        }
+        .cc-ai-split-grid {
+            display: grid;
+            grid-template-columns: 1.45fr 1fr;
+            gap: 1rem;
+            align-items: stretch;
+            margin-bottom: 1rem;
+        }
+        @media (max-width: 767.98px) {
+            .cc-ai-split-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        .cc-ai-subcard {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            background: rgba(10, 4, 31, 0.56);
+            border: 1px solid rgba(109, 40, 217, 0.42);
+            border-radius: 10px;
+            padding: 0.9rem 1rem;
+        }
+        .cc-ai-textarea {
+            min-height: 122px;
+            height: 100%;
+            border-radius: 8px !important;
+            resize: vertical;
+            font-size: 0.91rem;
+        }
+        .cc-ai-footer {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            padding-top: 0.85rem;
+            border-top: 1px solid rgba(139, 92, 246, 0.25);
+        }
+        .cc-ai-action-btn {
+            min-height: 40px;
+            border-radius: 8px !important;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #fqAiStatusBadge:not(:empty) {
+            margin-top: 0.8rem;
+            padding: 0.6rem 0.85rem;
+            border-radius: 8px;
+            background: rgba(14, 165, 233, 0.12);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            line-height: 1.45;
+        }
         .sq-challenge-card {
             background: linear-gradient(135deg, #2b1055, #43178a);
             border: 2px solid #7c3aed;
@@ -391,6 +507,40 @@ function injectQuizModals() {
             background: #ffffff !important;
             border-color: #cbd5e1 !important;
             color: #0f172a !important;
+        }
+        body[data-theme="light"] .cc-ai-studio,
+        html[data-theme="light"] .cc-ai-studio {
+            background: #ffffff !important;
+            border-color: #cbd5e1 !important;
+            box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06) !important;
+            color: #0f172a !important;
+        }
+        body[data-theme="light"] .cc-ai-studio-banner,
+        html[data-theme="light"] .cc-ai-studio-banner,
+        body[data-theme="light"] .cc-ai-footer,
+        html[data-theme="light"] .cc-ai-footer {
+            border-color: #e2e8f0 !important;
+        }
+        body[data-theme="light"] .cc-ai-field-label,
+        html[data-theme="light"] .cc-ai-field-label {
+            color: #1e293b !important;
+        }
+        body[data-theme="light"] .cc-ai-pill,
+        html[data-theme="light"] .cc-ai-pill {
+            background: #eef2ff !important;
+            color: #4f46e5 !important;
+            border-color: #c7d2fe !important;
+        }
+        body[data-theme="light"] .cc-ai-subcard,
+        html[data-theme="light"] .cc-ai-subcard {
+            background: #f8fafc !important;
+            border-color: #e2e8f0 !important;
+        }
+        body[data-theme="light"] #fqAiStatusBadge:not(:empty),
+        html[data-theme="light"] #fqAiStatusBadge:not(:empty) {
+            background: #f0f9ff !important;
+            border-color: #bae6fd !important;
+            color: #0369a1 !important;
         }
         body[data-theme="light"] .sq-lobby-banner,
         html[data-theme="light"] .sq-lobby-banner {
@@ -808,11 +958,18 @@ function injectQuizModals() {
                         
                         <!-- AI TAB PLACEHOLDER -->
                         <div class="tab-pane fade" id="fqAiTab" role="tabpanel">
-                            <form id="aiGenForm" onsubmit="quizGenerateAI(event)">
-                                <div class="row g-3 mb-3">
-                                    <div class="col-md-5">
-                                        <label class="cc-form-label">Topic *</label>
-                                        <input type="text" id="aiTopic" list="aiTopicSuggestions" class="form-control cc-form-control" placeholder="e.g. Linked Lists, Operating Systems, Cloud Computing, DBMS" required>
+                            <form id="aiGenForm" class="cc-ai-studio" onsubmit="quizGenerateAI(event)">
+                                <div class="cc-ai-studio-banner">
+                                    <div class="d-flex align-items-center gap-2">
+                                        <span class="badge bg-primary"><i class="fa-solid fa-robot me-1"></i>AI Question Engine</span>
+                                        <span class="small text-muted">Difficulty-stratified, zero-repeat generator with multi-wave LLM orchestration</span>
+                                    </div>
+                                    <span class="cc-ai-pill">1 – 200 Unique Questions</span>
+                                </div>
+                                <div class="cc-ai-top-grid">
+                                    <div class="cc-ai-field">
+                                        <label for="aiTopic" class="cc-form-label cc-ai-field-label"><span>Topic *</span></label>
+                                        <input type="text" id="aiTopic" list="aiTopicSuggestions" class="form-control cc-form-control cc-ai-input" placeholder="e.g. Linked Lists, Operating Systems, Cloud Computing, DBMS" required>
                                         <datalist id="aiTopicSuggestions">
                                             <option value="Data Structures & Algorithms">
                                             <option value="Java & Spring Boot">
@@ -826,9 +983,9 @@ function injectQuizModals() {
                                             <option value="Probability & Statistics">
                                         </datalist>
                                     </div>
-                                    <div class="col-md-3">
-                                        <label class="cc-form-label">AI Model / Provider</label>
-                                        <select id="aiProvider" class="form-select cc-form-control" onchange="quizOnAiProviderChange()">
+                                    <div class="cc-ai-field">
+                                        <label for="aiProvider" class="cc-form-label cc-ai-field-label"><span>AI Model / Provider</span></label>
+                                        <select id="aiProvider" class="form-select cc-form-control cc-ai-input" onchange="quizOnAiProviderChange()">
                                             <option value="AUTO" selected>Auto (Best Available AI)</option>
                                             <option value="OPENAI">ChatGPT (OpenAI GPT-4o)</option>
                                             <option value="PERPLEXITY">Perplexity (Sonar Pro)</option>
@@ -837,58 +994,70 @@ function injectQuizModals() {
                                             <option value="BUILT_IN">Built-In Academic Agent</option>
                                         </select>
                                     </div>
-                                    <div class="col-md-2">
-                                        <label class="cc-form-label">Difficulty *</label>
-                                        <select id="aiDifficulty" class="form-select cc-form-control">
+                                    <div class="cc-ai-field">
+                                        <label for="aiDifficulty" class="cc-form-label cc-ai-field-label"><span>Difficulty *</span></label>
+                                        <select id="aiDifficulty" class="form-select cc-form-control cc-ai-input">
                                             <option value="Easy">Easy (5m)</option>
                                             <option value="Medium" selected>Medium (10m)</option>
                                             <option value="Hard">Hard (15m)</option>
                                             <option value="Mixed">Balanced Mix (5/10/15m)</option>
                                         </select>
                                     </div>
-                                    <div class="col-md-1">
-                                        <label class="cc-form-label" title="Generate 1 to 200 unique questions">Count (Max 200)</label>
-                                        <input type="number" id="aiNumQ" class="form-control cc-form-control" value="5" min="1" max="200" required>
+                                    <div class="cc-ai-field">
+                                        <label for="aiNumQ" class="cc-form-label cc-ai-field-label" title="Generate 1 to 200 unique questions">
+                                            <span>Count</span>
+                                            <span class="cc-ai-pill">Max 200</span>
+                                        </label>
+                                        <input type="number" id="aiNumQ" class="form-control cc-form-control cc-ai-input text-center fw-semibold" value="5" min="1" max="200" required>
                                     </div>
-                                    <div class="col-md-1">
-                                        <label class="cc-form-label">Type</label>
-                                        <select id="aiType" class="form-select cc-form-control">
+                                    <div class="cc-ai-field">
+                                        <label for="aiType" class="cc-form-label cc-ai-field-label"><span>Type</span></label>
+                                        <select id="aiType" class="form-select cc-form-control cc-ai-input">
                                             <option value="MCQ" selected>MCQ</option>
-                                            <option value="DESCRIPTIVE">Desc</option>
+                                            <option value="DESCRIPTIVE">Descriptive</option>
                                         </select>
                                     </div>
                                 </div>
-                                <div class="row g-3 mb-3">
-                                    <div class="col-md-8">
-                                        <label class="cc-form-label">Learning Objectives / Reference Notes</label>
-                                        <textarea id="aiNotes" class="form-control cc-form-control" rows="4" placeholder="Paste lesson notes, syllabus points, or code concepts here. Questions stay strictly unique and adapt directly to Easy / Medium / Hard difficulty..."></textarea>
+
+                                <div class="cc-ai-split-grid">
+                                    <div class="cc-ai-subcard">
+                                        <label for="aiNotes" class="cc-form-label cc-ai-field-label">
+                                            <span>Learning Objectives / Reference Notes</span>
+                                            <span class="cc-ai-pill">Context Boost</span>
+                                        </label>
+                                        <textarea id="aiNotes" class="form-control cc-form-control cc-ai-textarea flex-grow-1" rows="4" placeholder="Paste lesson notes, syllabus points, or code concepts here. Questions stay strictly unique and adapt directly to Easy / Medium / Hard difficulty..."></textarea>
                                     </div>
-                                    <div class="col-md-4">
-                                        <label class="cc-form-label d-flex justify-content-between align-items-center">
+                                    <div class="cc-ai-subcard">
+                                        <label for="aiApiKeyInput" class="cc-form-label cc-ai-field-label">
                                             <span>API Key (Optional Override)</span>
                                             <span class="badge bg-secondary" id="aiKeyHintBadge">Server / Local</span>
                                         </label>
-                                        <input type="password" id="aiApiKeyInput" class="form-control cc-form-control mb-2" placeholder="sk-... / pplx-... / AIza... / gsk_..." autocomplete="off" oninput="quizSaveLocalAiKey()">
-                                        <select id="aiInsertMode" class="form-select form-select-sm cc-form-control">
+                                        <input type="password" id="aiApiKeyInput" class="form-control cc-form-control cc-ai-input mb-2" placeholder="sk-... / pplx-... / AIza... / gsk_..." autocomplete="off" oninput="quizSaveLocalAiKey()">
+                                        <label for="aiInsertMode" class="cc-form-label cc-ai-field-label mt-1 mb-1">
+                                            <span>Draft Insert Mode</span>
+                                        </label>
+                                        <select id="aiInsertMode" class="form-select cc-form-control cc-ai-input">
                                             <option value="REPLACE" selected>Replace current draft questions</option>
                                             <option value="APPEND">Append unique questions (no repeats)</option>
                                         </select>
-                                        <small class="text-muted d-block mt-1" style="font-size:0.74rem;">
-                                            Leave API key empty to use the server key or Built-In Difficulty-Stratified Academic Engine.
+                                        <small class="text-muted mt-auto pt-2" style="font-size:0.74rem; line-height:1.35;">
+                                            <i class="fa-solid fa-circle-info me-1 text-info"></i>Leave API key empty to use the server key or Built-In Curriculum Knowledge Matrix.
                                         </small>
                                     </div>
                                 </div>
-                                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+
+                                <div class="cc-ai-footer">
                                     <div class="d-flex flex-wrap align-items-center gap-2">
-                                        <button id="aiGenBtn" type="submit" class="btn cc-btn-purple fw-bold px-4 py-2">
+                                        <button id="aiGenBtn" type="submit" class="btn cc-btn-purple cc-ai-action-btn fw-bold px-4">
                                             <i class="fa-solid fa-wand-magic-sparkles me-2"></i> Generate Unique Questions with AI
                                         </button>
-                                        <button type="button" id="aiResetHistoryBtn" class="btn btn-sm btn-outline-secondary" title="Allow previously generated stems for this topic to be selected again" onclick="quizClearAiTopicHistory()">
+                                        <button type="button" id="aiResetHistoryBtn" class="btn btn-outline-secondary cc-ai-action-btn px-3" title="Allow previously generated stems for this topic to be selected again" onclick="quizClearAiTopicHistory()">
                                             <i class="fa-solid fa-rotate-left me-1"></i> Reset Used History
                                         </button>
                                     </div>
-                                    <div id="fqAiStatusBadge" class="small text-info"></div>
+                                    <span class="small text-muted"><i class="fa-solid fa-shield-halved me-1 text-success"></i>Auto-deduplicated per topic &amp; DB history</span>
                                 </div>
+                                <div id="fqAiStatusBadge" class="small text-info"></div>
                             </form>
                         </div>
                     </div>

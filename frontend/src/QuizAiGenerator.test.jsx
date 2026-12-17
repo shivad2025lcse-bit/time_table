@@ -162,6 +162,9 @@ describe('AI Quiz Generator frontend deduplication and selection', () => {
     expect(numInput.getAttribute('min')).toBe('1');
     expect(numInput.getAttribute('max')).toBe('200');
     expect(numInput.checkValidity()).toBe(true);
+    expect(document.querySelector('#fqAiTab .cc-ai-studio .cc-ai-top-grid')).not.toBeNull();
+    expect(document.querySelectorAll('#fqAiTab .cc-ai-split-grid .cc-ai-subcard')).toHaveLength(2);
+    expect(document.querySelector('#fqAiTab .cc-ai-footer')).not.toBeNull();
 
     numInput.value = '100';
     expect(numInput.checkValidity()).toBe(true);
