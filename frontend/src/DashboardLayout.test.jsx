@@ -435,11 +435,13 @@ describe('DashboardLayout login and admin navigation', () => {
     ]);
   });
 
-  it('renders Interchange Period tab inside Availability modal for faculty and admin but hides it from students', () => {
+  it('renders Interchange Period tab inside Availability modal for faculty and admin without blocking date keyboard input', () => {
     const facView = renderRoute('/faculty');
     expect(facView.container.querySelector('#periodInterchangeTabBtn')).not.toBeNull();
     expect(facView.container.querySelector('#tabPeriodInterchange')).not.toBeNull();
-    expect(facView.container.querySelector('#interchangeDateInput')).not.toBeNull();
+    const dateInput = facView.container.querySelector('#interchangeDateInput');
+    expect(dateInput).not.toBeNull();
+    expect(dateInput.getAttribute('min')).toBeNull();
     expect(facView.container.querySelector('#interchangeMyPeriodSelect')).not.toBeNull();
     expect(facView.container.querySelector('#interchangeTargetSlotSelect')).not.toBeNull();
     expect(facView.container.querySelector('#interchangeIncomingList')).not.toBeNull();

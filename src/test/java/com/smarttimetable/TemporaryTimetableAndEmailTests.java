@@ -110,6 +110,7 @@ class TemporaryTimetableAndEmailTests {
     @Autowired private FacultyTimetableRepository facultyTimetableRepo;
     @Autowired private com.smarttimetable.faculty.service.TeacherService teacherService;
     @Autowired private com.smarttimetable.admin.service.AcademicCalendarService academicCalendarService;
+    @Autowired private com.smarttimetable.advisor.service.TimetableOperationsService timetableOperationsService;
 
     private User adminUser, fac1User, fac2User, stu1User, stu2User;
     private Section secA, secB;
@@ -3111,6 +3112,131 @@ class TemporaryTimetableAndEmailTests {
                 .andExpect(jsonPath("$.slots[?(@.periodNumber == 2)].effectiveFaculty").value(org.hamcrest.Matchers.hasItem("Ms. Priya")))
                 .andExpect(jsonPath("$.slots[?(@.periodNumber == 5)].effectiveSubject").value(org.hamcrest.Matchers.hasItem("Java Programming")))
                 .andExpect(jsonPath("$.slots[?(@.periodNumber == 5)].effectiveFaculty").value(org.hamcrest.Matchers.hasItem("Mr. Kumar")));
+    }
+
+    @Test
+    void periodInterchangeEnforcesPeriodTimingCutoffAndEmitsRoleNotificationsWithEndOfDayExpiry() throws Exception {
+        TimeSlot p6 = slotRepo.findAll().stream().filter(s -> Objects.equals(s.getSlotNumber(), 6)).findFirst()
+                .orElseGet(() -> slotRepo.save(new TimeSlot(6, "02:30 PM", "03:20 PM")));
+        TimeSlot p7 = slotRepo.findAll().stream().filter(s -> Objects.equals(s.getSlotNumber(), 7)).findFirst()
+                .orElseGet(() -> slotRepo.save(new TimeSlot(7, "03:20 PM", "04:10 PM")));
+
+        TimetableEntry tueP6 = new TimetableEntry();
+        tueP6.setSection(secA);
+        tueP6.setDay("Tuesday");
+        tueP6.setTimeSlot(p6);
+        tueP6.setSubject(subjJava);
+        tueP6.setTeacher(fac1);
+        tueP6.setAssignedFaculty("Mr. Kumar");
+        tueP6.setAssignedVenue("ZZ-101");
+        tueP6.setSemester(3);
+        timetableRepo.save(tueP6);
+
+        TimetableEntry tueP7 = new TimetableEntry();
+        tueP7.setSection(secA);
+        tueP7.setDay("Tuesday");
+        tueP7.setTimeSlot(p7);
+        tueP7.setSubject(subjDbms);
+        tueP7.setTeacher(fac2);
+        tueP7.setAssignedFaculty("Ms. Priya");
+        tueP7.setAssignedVenue("ZZ-204");
+        tueP7.setSemester(3);
+        timetableRepo.save(tueP7);
+
+        LocalDate todayTue = nextMonday.plusDays(1);
+        java.time.ZoneId zone = java.time.ZoneId.of("Asia/Kolkata");
+        String fac1Jwt = jwtFor(fac1User);
+        String fac2Jwt = jwtFor(fac2User);
+        String stu1Jwt = jwtFor(stu1User);
+
+        try {
+            // 1. Freeze college clock at 15:53 on Tuesday -> P6 (ends 15:20) is ENDED; P7 (ends 16:10) is ONGOING
+            java.time.Instant duringP7 = todayTue.atTime(15, 53).atZone(zone).toInstant();
+            timetableOperationsService.setCollegeClock(java.time.Clock.fixed(duringP7, zone));
+
+            mockMvc.perform(get("/api/operations/interchange/day-slots")
+                            .param("date", todayTue.toString())
+                            .header("Authorization", "Bearer " + fac1Jwt))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.mySlots").isEmpty())
+                    .andExpect(jsonPath("$.endedSlotsSkippedCount").value(1))
+                    .andExpect(jsonPath("$.allTodayPeriodsEnded").value(true));
+
+            // Attempting to raise interchange for ended P6 today returns 400 Bad Request
+            String endedTodayJson = String.format(
+                    "{\"date\":\"%s\",\"sectionName\":\"II ZZC A\",\"requesterPeriodIndex\":5,\"targetPeriodIndex\":6,\"reason\":\"Late\"}",
+                    todayTue);
+            mockMvc.perform(post("/api/operations/interchange/requests")
+                            .header("Authorization", "Bearer " + fac1Jwt)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(endedTodayJson))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("already ended today")));
+
+            // 2. Freeze clock at 15:00 (both P6 and P7 active) -> Raise request emits interchange_request notification (1-based periodIndex=6)
+            java.time.Instant duringP6 = todayTue.atTime(15, 0).atZone(zone).toInstant();
+            timetableOperationsService.setCollegeClock(java.time.Clock.fixed(duringP6, zone));
+
+            String createdBody = mockMvc.perform(post("/api/operations/interchange/requests")
+                            .header("Authorization", "Bearer " + fac1Jwt)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(endedTodayJson))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            Long req1Id = new com.fasterxml.jackson.databind.ObjectMapper().readTree(createdBody).get("id").asLong();
+
+            mockMvc.perform(get("/api/operations/period-notifications")
+                            .header("Authorization", "Bearer " + fac2Jwt))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.source=='interchange_request')].periodIndex").value(org.hamcrest.Matchers.hasItem(6)))
+                    .andExpect(jsonPath("$[?(@.source=='interchange_request')].staff").value(org.hamcrest.Matchers.hasItem("Ms. Priya")));
+
+            // Declining removes pending request alert and creates interchange_declined notification
+            mockMvc.perform(post("/api/operations/interchange/requests/" + req1Id + "/respond")
+                            .header("Authorization", "Bearer " + fac2Jwt)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"approve\":false}"))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/operations/period-notifications")
+                            .header("Authorization", "Bearer " + fac1Jwt))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.source=='interchange_request')]").isEmpty())
+                    .andExpect(jsonPath("$[?(@.source=='interchange_declined')]").isNotEmpty());
+
+            // 3. Re-raise and accept -> creates interchange_accepted notification visible for students & faculty until EOD
+            String secondBody = mockMvc.perform(post("/api/operations/interchange/requests")
+                            .header("Authorization", "Bearer " + fac1Jwt)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(endedTodayJson))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            Long req2Id = new com.fasterxml.jackson.databind.ObjectMapper().readTree(secondBody).get("id").asLong();
+
+            mockMvc.perform(post("/api/operations/interchange/requests/" + req2Id + "/respond")
+                            .header("Authorization", "Bearer " + fac2Jwt)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"approve\":true}"))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/operations/period-notifications")
+                            .header("Authorization", "Bearer " + stu1Jwt))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.source=='interchange_accepted')].sectionName").value(org.hamcrest.Matchers.hasItem("II ZZC A")));
+
+            // 4. Advance clock past end of day (next day 00:05) -> all today's interchange notifications vanish cleanly
+            java.time.Instant nextDay = todayTue.plusDays(1).atTime(0, 5).atZone(zone).toInstant();
+            timetableOperationsService.setCollegeClock(java.time.Clock.fixed(nextDay, zone));
+
+            mockMvc.perform(get("/api/operations/period-notifications")
+                            .header("Authorization", "Bearer " + stu1Jwt))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.source=='interchange_accepted')]").isEmpty())
+                    .andExpect(jsonPath("$[?(@.source=='interchange_declined')]").isEmpty())
+                    .andExpect(jsonPath("$[?(@.source=='interchange_request')]").isEmpty());
+        } finally {
+            timetableOperationsService.setCollegeClock(null);
+        }
     }
 
 }

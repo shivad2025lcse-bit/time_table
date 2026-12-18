@@ -404,4 +404,22 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     expect(window.normalizeIndianCourseCode('BE-IT', 'IT')).toBe('BTECH-IT');
     expect(window.normalizeIndianCourseCode('ME-CSE', 'CSE')).toBe('ME-CSE');
   });
+
+  it('preserves keyboard-entered future dates in interchangeDateInput without browser min clamping', () => {
+    document.body.innerHTML = `
+      <input type="date" id="interchangeDateInput" value="2099-12-20" />
+      <select id="interchangeMyPeriodSelect"></select>
+      <select id="interchangeTargetSlotSelect"></select>
+      <div id="interchangeFormStatusNote" class="d-none"></div>
+    `;
+    loadFrontendWithMocks();
+
+    const input = document.getElementById('interchangeDateInput');
+    input.focus();
+    input.value = '2099-12-25';
+    window.onInterchangeDateChange();
+    // Focused future keyboard input must never be overwritten back to today
+    expect(input.value).toBe('2099-12-25');
+    expect(input.getAttribute('min')).toBeNull();
+  });
 });

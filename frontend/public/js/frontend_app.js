@@ -4531,9 +4531,9 @@ async function initSubstitutionModal() {
 
     const today = todayDateStr();
     const icDateEl = document.getElementById('interchangeDateInput');
-    if (icDateEl) {
+    if (icDateEl && document.activeElement !== icDateEl) {
+        icDateEl.removeAttribute('min');
         if (currentUserRole === 'FACULTY') {
-            icDateEl.min = today;
             if (!icDateEl.value || icDateEl.value < today) icDateEl.value = today;
         } else if (!icDateEl.value) {
             icDateEl.value = today;
@@ -4662,6 +4662,24 @@ async function initSubstitutionModal() {
                 const myRec = myRecOverride || resolveLoggedInFacultyRecord();
                 if (!myRec) return false;
                 return Boolean(subFac && isMatchingFaculty(subFac, myRec));
+            }
+            if (src === 'interchange_request' || src === 'interchange_declined' || src === 'interchange_accepted' || src === 'period_interchange') {
+                if (role === 'ADMIN') return true;
+                if (role === 'FACULTY') {
+                    const myRec = myRecOverride || resolveLoggedInFacultyRecord();
+                    if (!myRec) return false;
+                    const matchesOrig = Boolean(origFac && isMatchingFaculty(origFac, myRec));
+                    const matchesSub = Boolean(subFac && isMatchingFaculty(subFac, myRec));
+                    return matchesOrig || matchesSub;
+                }
+                if (role === 'STUDENT') {
+                    if (src !== 'interchange_accepted' && src !== 'period_interchange') return false;
+                    const stuSec = studentSecOverride || currentStudentRecord()?.sec || localStorage.getItem('sece_last_viewed_section') || window.currentSection || '';
+                    const normStu = normalizeSectionCompare(stuSec);
+                    const normSec = normalizeSectionCompare(sec);
+                    return Boolean(normStu && normSec && normStu === normSec);
+                }
+                return false;
             }
             const isLeaveOrSub = (src === 'leave' || src === 'substitution' || Boolean(item.absentStaff) || Boolean(origFac));
 
@@ -5068,7 +5086,59 @@ async function initSubstitutionModal() {
                 )
                 : [];
 
-            let adminChangeHtml = approvalDecisionHtml + adminPendingBannerHtml;
+            const interchangeNotifs = (typeof loadPeriodNotifications === 'function')
+                ? loadPeriodNotifications().filter(n => {
+                    if (!n || !n.date || n.date < today) return false;
+                    const src = String(n.source || '').trim().toLowerCase();
+                    if (src !== 'interchange_request' && src !== 'interchange_accepted' && src !== 'interchange_declined' && src !== 'period_interchange') {
+                        return false;
+                    }
+                    return _isNotificationVisibleToCurrentUser(n, currentUserRole);
+                })
+                : [];
+
+            let interchangeHtml = '';
+            if (interchangeNotifs.length > 0) {
+                const myRecNow = currentUserRole === 'FACULTY' ? resolveLoggedInFacultyRecord() : null;
+                interchangeHtml = `<div class="mb-3">
+            ${interchangeNotifs.map(n => {
+                    const src = String(n.source || '').trim().toLowerCase();
+                    const isReq = src === 'interchange_request';
+                    const isDec = src === 'interchange_declined';
+                    const isAcc = src === 'interchange_accepted' || src === 'period_interchange';
+                    const isTargetFac = Boolean(myRecNow && n.staff && isMatchingFaculty(n.staff, myRecNow));
+                    let badgeCls = 'bg-info text-dark';
+                    let badgeText = 'INTERCHANGE REQUEST';
+                    let alertCls = 'alert-info border-info';
+                    if (isAcc) {
+                        badgeCls = 'bg-success';
+                        badgeText = 'INTERCHANGE ACCEPTED';
+                        alertCls = 'alert-success border-success';
+                    } else if (isDec) {
+                        badgeCls = 'bg-danger';
+                        badgeText = 'INTERCHANGE DECLINED';
+                        alertCls = 'alert-danger border-danger';
+                    } else if (isReq && currentUserRole === 'FACULTY' && !isTargetFac) {
+                        badgeCls = 'bg-warning text-dark';
+                        badgeText = 'INTERCHANGE REQUEST SENT';
+                        alertCls = 'alert-warning border-warning';
+                    }
+                    const reviewBtn = (isReq && currentUserRole === 'FACULTY' && isTargetFac)
+                        ? `<button type="button" class="btn btn-sm btn-primary fw-semibold" onclick="window.openInterchangeTabFromNotif?.()"><i class="fa-solid fa-arrows-rotate me-1"></i>Review Swap</button>`
+                        : '';
+                    return `<div class="alert ${alertCls} py-2 px-3 mb-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div>
+                            <span class="badge ${badgeCls} me-2">${badgeText}</span>
+                            <span class="fw-semibold">${escapeHtml(n.reason || 'Period Interchange Update')}</span>
+                            <small class="d-block text-muted mt-1">${escapeHtml(n.section || 'Class')} &bull; ${escapeHtml(n.date)}${n.day ? ' (' + escapeHtml(n.day) + ')' : ''}</small>
+                        </div>
+                        ${reviewBtn}
+                    </div>`;
+                }).join('')}
+        </div>`;
+            }
+
+            let adminChangeHtml = interchangeHtml + approvalDecisionHtml + adminPendingBannerHtml;
             if (currentUserRole === 'ADMIN' && classTtUpdateNotifs.length > 0) {
                 adminChangeHtml += `<div class="mb-3">
             <h6 class="text-info fw-bold mb-2"><i class="fa-solid fa-calendar-day me-2"></i>Class Timetable Updates Today</h6>
@@ -11491,7 +11561,9 @@ async function initSubstitutionModal() {
 
                 let rowsHtml = filteredArr.map((n, i) => {
                     const isLeave = n.source === 'leave';
-                    const isClassTtUpdate = String(n.source || '').toLowerCase() === 'class_tt_update';
+                    const srcLow = String(n.source || '').toLowerCase();
+                    const isClassTtUpdate = srcLow === 'class_tt_update';
+                    const isInterchangeNotif = srcLow === 'interchange_request' || srcLow === 'interchange_accepted' || srcLow === 'interchange_declined' || srcLow === 'period_interchange';
                     const canRemove = (currentUserRole === 'ADMIN' || currentUserRole === 'FACULTY');
 
                     const secStr = n.section || (typeof currentSection !== 'undefined' ? currentSection : 'II CSE C') || '-';
@@ -11522,6 +11594,27 @@ async function initSubstitutionModal() {
             <td><span class="badge bg-info text-dark">Full Timetable</span></td>
             <td class="fw-semibold text-start">${escapeHtml(n.reason || ('Your timetable for ' + secStr + ' is updated today.'))}</td>
             <td><span class="badge bg-primary">Updated Today</span></td>
+            <td>${escapeHtml(dept)}</td>
+            <td>${escapeHtml(year)}</td>
+            <td>${escapeHtml(sec)}</td>
+            <td>-</td>
+            <td>${btnHtml}</td>
+        </tr>`;
+                    }
+                    if (isInterchangeNotif) {
+                        const badgeCls = srcLow === 'interchange_declined'
+                            ? 'bg-danger'
+                            : (srcLow === 'interchange_request' ? 'bg-warning text-dark' : 'bg-success');
+                        const badgeLbl = srcLow === 'interchange_declined'
+                            ? 'Interchange Declined'
+                            : (srcLow === 'interchange_request' ? 'Interchange Requested' : 'Interchange Accepted');
+                        const facTxt = `${escapeHtml(n.originalFaculty || '-')} <i class="fa-solid fa-right-left text-warning mx-1"></i> ${escapeHtml(n.staff || '-')}`;
+                        return `
+        <tr class="align-middle">
+            <td class="fw-bold">${escapeHtml(dayName || 'Today')}<br><small class="text-muted">${escapeHtml(n.date || '')}</small></td>
+            <td><strong>${escapeHtml(String(n.period || '-'))}</strong><br><span class="badge ${badgeCls} mt-1">${badgeLbl}</span></td>
+            <td class="text-start small">${escapeHtml(n.reason || 'Period Interchange Update')}</td>
+            <td>${facTxt}</td>
             <td>${escapeHtml(dept)}</td>
             <td>${escapeHtml(year)}</td>
             <td>${escapeHtml(sec)}</td>
@@ -11757,6 +11850,7 @@ async function initSubstitutionModal() {
             window.respondToCoverageRequest = respondToCoverageRequest;
             window.renderCoverageRequests = renderCoverageRequests;
             window.renderAdminLeaveNotifications = renderAdminLeaveNotifications;
+            window.fetchPeriodNotificationsFromAPI = fetchPeriodNotificationsFromAPI;
             window.initSubstitutionModal = initSubstitutionModal;
             window.renderTimetableGrid = renderTimetableGrid;
             window.createCell = createCell;
@@ -27444,6 +27538,7 @@ async function initSubstitutionModal() {
     // PERIOD INTERCHANGE (MUTUAL PERIOD SWAP) WORKFLOW
     // =========================================================================
     let _interchangeDayData = null;
+    let _interchangeDateTimer = null;
 
     function _populateInterchangeTargetSelect() {
         const mySel = document.getElementById('interchangeMyPeriodSelect');
@@ -27451,18 +27546,32 @@ async function initSubstitutionModal() {
         const noteEl = document.getElementById('interchangeFormStatusNote');
         if (!mySel || !tgtSel) return;
 
+        const endedCount = Number(_interchangeDayData?.endedSlotsSkippedCount || 0);
+        const allEnded = Boolean(_interchangeDayData?.allTodayPeriodsEnded);
         if (!_interchangeDayData || !mySel.value) {
-            tgtSel.innerHTML = '<option value="">-- Select your period first --</option>';
-            if (noteEl) noteEl.classList.add('d-none');
+            tgtSel.innerHTML = allEnded
+                ? '<option value="">-- All periods for today have ended --</option>'
+                : '<option value="">-- Select your period first --</option>';
+            if (noteEl) {
+                if (allEnded) {
+                    noteEl.innerHTML = '<span class="text-warning"><i class="fa-solid fa-clock me-1"></i>All scheduled periods for today have already ended. Only ongoing/future periods or upcoming dates can be interchanged.</span>';
+                    noteEl.classList.remove('d-none');
+                } else if (endedCount > 0) {
+                    noteEl.innerHTML = `<span class="text-info"><i class="fa-solid fa-clock me-1"></i>${endedCount} completed period(s) today were hidden automatically.</span>`;
+                    noteEl.classList.remove('d-none');
+                } else {
+                    noteEl.classList.add('d-none');
+                }
+            }
             return;
         }
         const [secName, reqIdxStr] = mySel.value.split('||');
         const reqIdx = Number(reqIdxStr);
         const peers = (_interchangeDayData.peerSlotsBySection && _interchangeDayData.peerSlotsBySection[secName]) || [];
         if (!peers.length) {
-            tgtSel.innerHTML = '<option value="">-- No other faculty periods available on this day --</option>';
+            tgtSel.innerHTML = '<option value="">-- No active faculty periods available on this day --</option>';
             if (noteEl) {
-                noteEl.textContent = `No other faculty scheduled in ${secName} on ${_interchangeDayData.dayOfWeek || 'selected day'}.`;
+                noteEl.textContent = `No other active/upcoming faculty periods in ${secName} on ${_interchangeDayData.dayOfWeek || 'selected day'}.`;
                 noteEl.classList.remove('d-none');
             }
             return;
@@ -27483,7 +27592,8 @@ async function initSubstitutionModal() {
         if (noteEl) {
             const mySlot = (_interchangeDayData.mySlots || []).find(s => s.sectionName === secName && Number(s.periodIndex) === reqIdx);
             if (mySlot) {
-                noteEl.innerHTML = `Selected: <strong>${escapeHtml(secName)}</strong> &bull; <strong>Period ${mySlot.periodNumber}</strong> (${escapeHtml(mySlot.timing)}) &bull; ${escapeHtml(mySlot.subject || '-')}${mySlot.venue ? ' (' + escapeHtml(mySlot.venue) + ')' : ''}`;
+                const endedNote = endedCount > 0 ? ` <span class="text-warning ms-2">(${endedCount} completed period(s) hidden)</span>` : '';
+                noteEl.innerHTML = `Selected: <strong>${escapeHtml(secName)}</strong> &bull; <strong>Period ${mySlot.periodNumber}</strong> (${escapeHtml(mySlot.timing)}) &bull; ${escapeHtml(mySlot.subject || '-')}${mySlot.venue ? ' (' + escapeHtml(mySlot.venue) + ')' : ''}${endedNote}`;
                 noteEl.classList.remove('d-none');
             } else {
                 noteEl.classList.add('d-none');
@@ -27580,16 +27690,43 @@ async function initSubstitutionModal() {
         }
     }
 
-    window.refreshPeriodInterchangeTab = async function () {
+    function _isValidFutureOrTodayInterchangeIso(val) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
+        const yr = Number(val.slice(0, 4));
+        return Number.isFinite(yr) && yr >= 2020 && yr <= 2100;
+    }
+
+    async function _syncAfterInterchangeAction() {
+        if (typeof window.fetchPeriodNotificationsFromAPI === 'function') {
+            await window.fetchPeriodNotificationsFromAPI().catch(() => {});
+        }
+        window.updateAnnouncementTicker?.();
+        if (document.getElementById('adminAbsentNotifModal')?.classList.contains('show')
+                && typeof window.renderAdminLeaveNotifications === 'function') {
+            await window.renderAdminLeaveNotifications().catch(() => {});
+        }
+        if (document.getElementById('periodNotificationModal')
+                && !document.getElementById('periodNotificationModal').classList.contains('d-none')
+                && typeof window.renderPeriodNotifications === 'function') {
+            await window.renderPeriodNotifications().catch(() => {});
+        }
+    }
+
+    window.refreshPeriodInterchangeTab = async function (overrideDate) {
         if (currentUserRole !== 'FACULTY' && currentUserRole !== 'ADMIN') return;
         const dateEl = document.getElementById('interchangeDateInput');
         const mySel = document.getElementById('interchangeMyPeriodSelect');
         const tgtSel = document.getElementById('interchangeTargetSlotSelect');
         const today = todayDateStr();
-        let targetDate = (dateEl && dateEl.value) ? dateEl.value.trim() : today;
+        const isFocused = Boolean(dateEl && document.activeElement === dateEl);
+        let targetDate = overrideDate || ((dateEl && dateEl.value) ? dateEl.value.trim() : today);
+        if (!_isValidFutureOrTodayInterchangeIso(targetDate)) {
+            targetDate = today;
+            if (dateEl && !isFocused) dateEl.value = today;
+        }
         if (currentUserRole === 'FACULTY' && targetDate < today) {
             targetDate = today;
-            if (dateEl) dateEl.value = today;
+            if (dateEl && !isFocused) dateEl.value = today;
         }
         try {
             const [slotsRes, reqRes] = await Promise.all([
@@ -27602,7 +27739,10 @@ async function initSubstitutionModal() {
                 if (mySel) {
                     const prev = mySel.value;
                     if (!slots.length) {
-                        mySel.innerHTML = `<option value="">-- No assigned periods for you on ${escapeHtml(_interchangeDayData?.dayOfWeek || targetDate)} --</option>`;
+                        const emptyMsg = _interchangeDayData?.allTodayPeriodsEnded
+                            ? '-- All scheduled periods for today have ended --'
+                            : `-- No active assigned periods on ${_interchangeDayData?.dayOfWeek || targetDate} --`;
+                        mySel.innerHTML = `<option value="">${escapeHtml(emptyMsg)}</option>`;
                     } else {
                         mySel.innerHTML = ['<option value="">-- Select your scheduled period --</option>']
                             .concat(slots.map(s => {
@@ -27631,7 +27771,75 @@ async function initSubstitutionModal() {
     };
 
     window.onInterchangeDateChange = function () {
-        window.refreshPeriodInterchangeTab?.();
+        const dateEl = document.getElementById('interchangeDateInput');
+        const noteEl = document.getElementById('interchangeFormStatusNote');
+        if (!dateEl) return;
+        dateEl.removeAttribute('min');
+        const raw = String(dateEl.value || '').trim();
+        if (!_isValidFutureOrTodayInterchangeIso(raw)) return;
+        const today = todayDateStr();
+        const isFocused = document.activeElement === dateEl;
+        if (currentUserRole === 'FACULTY' && raw < today) {
+            if (isFocused) {
+                if (noteEl) {
+                    noteEl.innerHTML = '<span class="text-warning">Past dates are not allowed for Period Interchange — select today or a future date.</span>';
+                    noteEl.classList.remove('d-none');
+                }
+                return;
+            }
+            dateEl.value = today;
+            window.refreshPeriodInterchangeTab?.(today);
+            return;
+        }
+        if (_interchangeDateTimer) clearTimeout(_interchangeDateTimer);
+        if (isFocused) {
+            _interchangeDateTimer = setTimeout(() => {
+                const latest = String(document.getElementById('interchangeDateInput')?.value || '').trim();
+                if (_isValidFutureOrTodayInterchangeIso(latest) && (currentUserRole !== 'FACULTY' || latest >= todayDateStr())) {
+                    window.refreshPeriodInterchangeTab?.(latest);
+                }
+            }, 250);
+        } else {
+            window.refreshPeriodInterchangeTab?.(raw);
+        }
+    };
+
+    window.onInterchangeDateBlur = function () {
+        if (_interchangeDateTimer) {
+            clearTimeout(_interchangeDateTimer);
+            _interchangeDateTimer = null;
+        }
+        const dateEl = document.getElementById('interchangeDateInput');
+        if (!dateEl) return;
+        const today = todayDateStr();
+        let val = String(dateEl.value || '').trim();
+        if (!_isValidFutureOrTodayInterchangeIso(val)) {
+            dateEl.value = today;
+            window.refreshPeriodInterchangeTab?.(today);
+            return;
+        }
+        if (currentUserRole === 'FACULTY' && val < today) {
+            dateEl.value = today;
+            window.showToast?.('Invalid Date', 'Period interchange is allowed for today or future dates only.', 'warning');
+            val = today;
+        }
+        window.refreshPeriodInterchangeTab?.(val);
+    };
+
+    window.openInterchangeTabFromNotif = async function () {
+        const notifEl = document.getElementById('adminAbsentNotifModal');
+        if (notifEl && typeof bootstrap !== 'undefined') {
+            bootstrap.Modal.getOrCreateInstance(notifEl).hide();
+        }
+        const subModalEl = document.getElementById('substitutionModal');
+        if (subModalEl && typeof bootstrap !== 'undefined') {
+            bootstrap.Modal.getOrCreateInstance(subModalEl).show();
+        }
+        const tabBtn = document.getElementById('periodInterchangeTabBtn');
+        if (tabBtn && typeof bootstrap !== 'undefined') {
+            bootstrap.Tab.getOrCreateInstance(tabBtn).show();
+        }
+        await window.refreshPeriodInterchangeTab?.();
     };
 
     window.onInterchangeMyPeriodChange = function () {
@@ -27681,7 +27889,10 @@ async function initSubstitutionModal() {
             }
             if (reasonEl) reasonEl.value = '';
             showToast?.('Interchange Request Sent', `Sent to ${data.targetFacultyName || 'target faculty'} for ${sectionName} on ${dateVal}.`, 'success');
-            await window.refreshPeriodInterchangeTab?.();
+            await Promise.all([
+                window.refreshPeriodInterchangeTab?.(dateVal),
+                _syncAfterInterchangeAction()
+            ]);
         } catch (err) {
             alert('Failed to raise interchange request: ' + (err.message || err));
         }
@@ -27712,7 +27923,10 @@ async function initSubstitutionModal() {
             } else {
                 window.showToast?.('Interchange Declined', 'The period interchange request was declined.', 'info');
             }
-            await window.refreshPeriodInterchangeTab?.();
+            await Promise.all([
+                window.refreshPeriodInterchangeTab?.(),
+                _syncAfterInterchangeAction()
+            ]);
         } catch (err) {
             alert('Failed to process interchange response: ' + (err.message || err));
         }
@@ -27729,7 +27943,10 @@ async function initSubstitutionModal() {
                 return;
             }
             showToast?.('Request Cancelled', 'Your period interchange request was cancelled.', 'info');
-            await window.refreshPeriodInterchangeTab?.();
+            await Promise.all([
+                window.refreshPeriodInterchangeTab?.(),
+                _syncAfterInterchangeAction()
+            ]);
         } catch (err) {
             alert('Failed to cancel interchange request: ' + (err.message || err));
         }
