@@ -227,12 +227,12 @@ public class FacultyTimetableSyncService {
                     continue;
                 }
                 desiredByUser
-                        .computeIfAbsent(uname, k -> new LinkedHashMap<>())
-                        .computeIfAbsent(day, k -> new LinkedHashMap<>())
-                        .computeIfAbsent(pKey, k -> new LinkedHashSet<>())
+                        .computeIfAbsent(uname, _ -> new LinkedHashMap<>())
+                        .computeIfAbsent(day, _ -> new LinkedHashMap<>())
+                        .computeIfAbsent(pKey, _ -> new LinkedHashSet<>())
                         .add(cellValue);
                 if (entry.getSection() != null) {
-                    sectionsByUser.computeIfAbsent(uname, k -> new ArrayList<>()).add(entry.getSection());
+                    sectionsByUser.computeIfAbsent(uname, _ -> new ArrayList<>()).add(entry.getSection());
                 }
             }
         }
@@ -1092,7 +1092,8 @@ public class FacultyTimetableSyncService {
     }
 
     public static class FacultyConflictException extends RuntimeException {
-        private final List<Map<String, Object>> conflicts;
+        private static final long serialVersionUID = 1L;
+        private final transient List<Map<String, Object>> conflicts;
 
         public FacultyConflictException(List<Map<String, Object>> conflicts) {
             super(buildSummaryMessage(conflicts));
@@ -1565,7 +1566,7 @@ public class FacultyTimetableSyncService {
         List<TimetableEntry> noSection = new ArrayList<>();
         for (TimetableEntry e : allEntries) {
             if (e.getSection() != null && e.getSection().getId() != null) {
-                bySection.computeIfAbsent(e.getSection().getId(), k -> new ArrayList<>()).add(e);
+                bySection.computeIfAbsent(e.getSection().getId(), _ -> new ArrayList<>()).add(e);
             } else {
                 noSection.add(e);
             }

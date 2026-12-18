@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -91,7 +90,7 @@ public class StudentController {
                 .map(existing -> {
                     boolean isStudent = authentication != null && authentication.getAuthorities().stream()
                             .anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"));
-                    if (isStudent && (existing.getUser() == null || !existing.getUser().getUsername().equals(authentication.getName()))) {
+                    if (isStudent && authentication != null && (existing.getUser() == null || !existing.getUser().getUsername().equals(authentication.getName()))) {
                         return ResponseEntity.status(403).build();
                     }
                     try {

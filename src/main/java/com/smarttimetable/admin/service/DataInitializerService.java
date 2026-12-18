@@ -21,7 +21,6 @@ import com.smarttimetable.admin.repository.DepartmentRepository;
 import com.smarttimetable.faculty.repository.FacultyAvailabilityRepository;
 import com.smarttimetable.admin.repository.LaboratoryRepository;
 import com.smarttimetable.advisor.repository.SectionRepository;
-import com.smarttimetable.student.repository.StudentNotificationRepository;
 import com.smarttimetable.student.repository.StudentRepository;
 import com.smarttimetable.admin.repository.SubjectRepository;
 import com.smarttimetable.faculty.repository.TeacherRepository;
@@ -81,9 +80,6 @@ public class DataInitializerService implements CommandLineRunner {
     private TimetableRepository timetableRepository;
 
     @Autowired
-    private StudentNotificationRepository notificationRepository;
-
-    @Autowired
     private PasswordEncoder passwordEncoder;
 
     @Override
@@ -98,7 +94,7 @@ public class DataInitializerService implements CommandLineRunner {
             System.out.println(">>> INITIALIZING SRI ESHWAR COLLEGE OF ENGINEERING TIME TABLE GENERATOR DEMO DATA...");
 
             // 1. Create Users
-            User adminUser = userRepository.save(new User("shiva25012007", passwordEncoder.encode("password123"), "password123", Role.ROLE_ADMIN, "admin@sece.ac.in", true));
+            userRepository.save(new User("shiva25012007", passwordEncoder.encode("password123"), "password123", Role.ROLE_ADMIN, "admin@sece.ac.in", true));
             User facultyUser1 = userRepository.save(new User("fkeerj012345", passwordEncoder.encode("keerj012345"), "keerj012345", Role.ROLE_FACULTY, "faculty1@sece.ac.in", true));
             User facultyUser2 = userRepository.save(new User("fsarae012345", passwordEncoder.encode("sarae012345"), "sarae012345", Role.ROLE_FACULTY, "faculty2@sece.ac.in", true));
             User facultyUser3 = userRepository.save(new User("fmurun012345", passwordEncoder.encode("murun012345"), "murun012345", Role.ROLE_FACULTY, "murugavelli@sece.ac.in", true));
@@ -113,7 +109,7 @@ public class DataInitializerService implements CommandLineRunner {
         userRepository.save(new User("smithp012345", passwordEncoder.encode("mithp012345"), "mithp012345", Role.ROLE_STUDENT, "student@sece.ac.in", true));
 
         // 2. Create Academic Year
-        AcademicYear acYear = academicYearRepository.save(new AcademicYear("2026-2027", true));
+        academicYearRepository.save(new AcademicYear("2026-2027", true));
 
         // 3. Create Departments: CSE, IT, AI & DS, AI & ML, ECE, EEE, MECH, CIVIL
         Department cseDept = departmentRepository.save(new Department("CSE", "Computer Science & Engineering"));
@@ -130,10 +126,10 @@ public class DataInitializerService implements CommandLineRunner {
         Course itCourse = courseRepository.save(new Course("BTECH-IT", "B.Tech. Information Technology", itDept));
         Course aidsCourse = courseRepository.save(new Course("BTECH-AIDS", "B.Tech. Artificial Intelligence & Data Science", aidsDept));
         Course aimlCourse = courseRepository.save(new Course("BE-AIML", "B.E. CSE (Artificial Intelligence & Machine Learning)", aimlDept));
-        Course eceCourse = courseRepository.save(new Course("BE-ECE", "B.E. Electronics and Communication Engineering", eceDept));
-        Course eeeCourse = courseRepository.save(new Course("BE-EEE", "B.E. Electrical and Electronics Engineering", eeeDept));
-        Course mechCourse = courseRepository.save(new Course("BE-MECH", "B.E. Mechanical Engineering", mechDept));
-        Course civilCourse = courseRepository.save(new Course("BE-CIVIL", "B.E. Civil Engineering", civilDept));
+        courseRepository.save(new Course("BE-ECE", "B.E. Electronics and Communication Engineering", eceDept));
+        courseRepository.save(new Course("BE-EEE", "B.E. Electrical and Electronics Engineering", eeeDept));
+        courseRepository.save(new Course("BE-MECH", "B.E. Mechanical Engineering", mechDept));
+        courseRepository.save(new Course("BE-CIVIL", "B.E. Civil Engineering", civilDept));
         Course meCseCourse = courseRepository.save(new Course("ME-CSE", "M.E. Computer Science and Engineering", cseDept));
 
         // 5. Create Teachers
@@ -175,46 +171,46 @@ public class DataInitializerService implements CommandLineRunner {
         tPlacement.setDisplayName("Placement Team");
 
         // 6. Create Venues / Classrooms & Labs
-        Classroom sf04 = classroomRepository.save(new Classroom("SF 04", "Main Academic Block", 61, "THEORY"));
-        Classroom sf05 = classroomRepository.save(new Classroom("SF 05", "Main Academic Block", 60, "THEORY"));
+        classroomRepository.save(new Classroom("SF 04", "Main Academic Block", 61, "THEORY"));
+        classroomRepository.save(new Classroom("SF 05", "Main Academic Block", 60, "THEORY"));
 
-        Laboratory labFullStack = laboratoryRepository.save(new Laboratory("Full Stack Lab", "CS Block 2nd Floor", 65, "COMPUTER_LAB"));
-        Laboratory labIntelAI = laboratoryRepository.save(new Laboratory("Intel AI Lab", "CS Block 3rd Floor", 65, "COMPUTER_LAB"));
-        Laboratory labCloudDevOps = laboratoryRepository.save(new Laboratory("Cloud & DevOps Lab", "CS Block 2nd Floor", 65, "COMPUTER_LAB"));
+        laboratoryRepository.save(new Laboratory("Full Stack Lab", "CS Block 2nd Floor", 65, "COMPUTER_LAB"));
+        laboratoryRepository.save(new Laboratory("Intel AI Lab", "CS Block 3rd Floor", 65, "COMPUTER_LAB"));
+        laboratoryRepository.save(new Laboratory("Cloud & DevOps Lab", "CS Block 2nd Floor", 65, "COMPUTER_LAB"));
 
         // 7. Create Section II CSE C
-        Section sec2CseC = sectionRepository.save(new Section("II CSE C", cseCourse, 3, 61));
-        Section sec2CseA = sectionRepository.save(new Section("II CSE A", cseCourse, 3, 60));
-        Section sec2ItA = sectionRepository.save(new Section("II IT A", itCourse, 3, 60));
-        Section sec2AidsA = sectionRepository.save(new Section("II AI&DS A", aidsCourse, 3, 60));
-        Section sec2AimlA = sectionRepository.save(new Section("II AI&ML A", aimlCourse, 3, 60));
+        sectionRepository.save(new Section("II CSE C", cseCourse, 3, 61));
+        sectionRepository.save(new Section("II CSE A", cseCourse, 3, 60));
+        sectionRepository.save(new Section("II IT A", itCourse, 3, 60));
+        sectionRepository.save(new Section("II AI&DS A", aidsCourse, 3, 60));
+        sectionRepository.save(new Section("II AI&ML A", aimlCourse, 3, 60));
         Section secMeCse = sectionRepository.save(new Section("II M.E. CSE", meCseCourse, 3, 30));
 
         // 8. No default students — roster starts empty; Admin/Faculty can add students from the UI.
 
         // 9. Create Subjects
-        Subject subDM = subjectRepository.save(new Subject("U23MA204", "Discrete Mathematics (DM)", cseDept, t3, 3, 4, 4, SubjectType.THEORY));
-        Subject subDAA = subjectRepository.save(new Subject("U23CS403", "Design and Analysis of Algorithms (DAA)", cseDept, t1, 3, 3, 4, SubjectType.THEORY));
-        Subject subDBMS = subjectRepository.save(new Subject("U23CS404", "Database Management Systems (DBMS)", cseDept, t2, 3, 3, 3, SubjectType.THEORY));
-        Subject subSE = subjectRepository.save(new Subject("U23IT481", "Software Engineering (SE)", cseDept, t4, 3, 3, 5, SubjectType.THEORY));
-        Subject subJAVA = subjectRepository.save(new Subject("U23CS491", "Java Programming (JAVA)", cseDept, t5, 3, 4, 5, SubjectType.THEORY));
-        Subject subAIML = subjectRepository.save(new Subject("U23AM495", "AI & Machine Learning (AIML)", cseDept, t6, 3, 4, 6, SubjectType.THEORY));
+        subjectRepository.save(new Subject("U23MA204", "Discrete Mathematics (DM)", cseDept, t3, 3, 4, 4, SubjectType.THEORY));
+        subjectRepository.save(new Subject("U23CS403", "Design and Analysis of Algorithms (DAA)", cseDept, t1, 3, 3, 4, SubjectType.THEORY));
+        subjectRepository.save(new Subject("U23CS404", "Database Management Systems (DBMS)", cseDept, t2, 3, 3, 3, SubjectType.THEORY));
+        subjectRepository.save(new Subject("U23IT481", "Software Engineering (SE)", cseDept, t4, 3, 3, 5, SubjectType.THEORY));
+        subjectRepository.save(new Subject("U23CS491", "Java Programming (JAVA)", cseDept, t5, 3, 4, 5, SubjectType.THEORY));
+        subjectRepository.save(new Subject("U23AM495", "AI & Machine Learning (AIML)", cseDept, t6, 3, 4, 6, SubjectType.THEORY));
 
-        Subject subDAALab = subjectRepository.save(new Subject("U23CS453", "DAA Laboratory", cseDept, t1, 3, 2, 4, SubjectType.LAB));
-        Subject subDBMSLab = subjectRepository.save(new Subject("U23CS454", "DBMS Laboratory", cseDept, t2, 3, 1, 2, SubjectType.LAB));
-        Subject subSELab = subjectRepository.save(new Subject("U23IT481-LAB", "SE Laboratory", cseDept, t4, 3, 1, 2, SubjectType.LAB));
-        Subject subJAVALab = subjectRepository.save(new Subject("U23CS491-LAB", "Java Laboratory", cseDept, t5, 3, 1, 2, SubjectType.LAB));
-        Subject subAIMLLab = subjectRepository.save(new Subject("U23AM495-LAB", "AIML Laboratory", cseDept, t6, 3, 1, 2, SubjectType.LAB));
+        subjectRepository.save(new Subject("U23CS453", "DAA Laboratory", cseDept, t1, 3, 2, 4, SubjectType.LAB));
+        subjectRepository.save(new Subject("U23CS454", "DBMS Laboratory", cseDept, t2, 3, 1, 2, SubjectType.LAB));
+        subjectRepository.save(new Subject("U23IT481-LAB", "SE Laboratory", cseDept, t4, 3, 1, 2, SubjectType.LAB));
+        subjectRepository.save(new Subject("U23CS491-LAB", "Java Laboratory", cseDept, t5, 3, 1, 2, SubjectType.LAB));
+        subjectRepository.save(new Subject("U23AM495-LAB", "AIML Laboratory", cseDept, t6, 3, 1, 2, SubjectType.LAB));
 
-        Subject subALT = subjectRepository.save(new Subject("U23EM753", "Advanced Logical Thinking (ALT) - Placement Team", cseDept, tPlacement, 3, 1, 2, SubjectType.THEORY));
-        Subject subSS = subjectRepository.save(new Subject("SS01", "Soft Skills (SS)", cseDept, t1, 3, 1, 1, SubjectType.THEORY));
-        Subject subUHV = subjectRepository.save(new Subject("UHV01", "Universal Human Values (UHV)", cseDept, t2, 3, 1, 1, SubjectType.THEORY));
-        Subject subLIB = subjectRepository.save(new Subject("LIB01", "Library Hour", cseDept, t1, 3, 0, 1, SubjectType.THEORY));
-        Subject subCOE = subjectRepository.save(new Subject("COE01", "Center of Excellence (COE)", cseDept, t1, 3, 0, 2, SubjectType.PROJECT));
-        Subject subTWM = subjectRepository.save(new Subject("TWM01", "Teamwork & Management (TWM)", cseDept, t2, 3, 0, 1, SubjectType.THEORY));
-        Subject subJavaProj = subjectRepository.save(new Subject("JAVA-PROJ", "Java Project", cseDept, t5, 3, 1, 2, SubjectType.PROJECT));
-        Subject subAimlProj = subjectRepository.save(new Subject("AIML-PROJ", "AIML Project", cseDept, t6, 3, 1, 2, SubjectType.PROJECT));
-        Subject subMEProject = subjectRepository.save(new Subject("P23CS602", "Project Work - Phase I (PW)", cseDept, t7, 3, 1, 14, SubjectType.PROJECT));
+        subjectRepository.save(new Subject("U23EM753", "Advanced Logical Thinking (ALT) - Placement Team", cseDept, tPlacement, 3, 1, 2, SubjectType.THEORY));
+        subjectRepository.save(new Subject("SS01", "Soft Skills (SS)", cseDept, t1, 3, 1, 1, SubjectType.THEORY));
+        subjectRepository.save(new Subject("UHV01", "Universal Human Values (UHV)", cseDept, t2, 3, 1, 1, SubjectType.THEORY));
+        subjectRepository.save(new Subject("LIB01", "Library Hour", cseDept, t1, 3, 0, 1, SubjectType.THEORY));
+        subjectRepository.save(new Subject("COE01", "Center of Excellence (COE)", cseDept, t1, 3, 0, 2, SubjectType.PROJECT));
+        subjectRepository.save(new Subject("TWM01", "Teamwork & Management (TWM)", cseDept, t2, 3, 0, 1, SubjectType.THEORY));
+        subjectRepository.save(new Subject("JAVA-PROJ", "Java Project", cseDept, t5, 3, 1, 2, SubjectType.PROJECT));
+        subjectRepository.save(new Subject("AIML-PROJ", "AIML Project", cseDept, t6, 3, 1, 2, SubjectType.PROJECT));
+        subjectRepository.save(new Subject("P23CS602", "Project Work - Phase I (PW)", cseDept, t7, 3, 1, 14, SubjectType.PROJECT));
 
         // 10. Create Exact Time Slots (08:40 AM to 04:10 PM)
         TimeSlot slot1 = timeSlotRepository.save(new TimeSlot(1, "08:40 AM", "09:40 AM"));

@@ -25,9 +25,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.stream.Collectors;
 
-import java.util.List;
-import java.util.stream.Collectors;
-
 @Service
 public class QuizService {
     @Autowired
@@ -355,9 +352,6 @@ public class QuizService {
     public List<QuizSubmission> getStudentQuizHistory(Long studentId) {
         return submissionRepository.findByStudentId(studentId);
     }
-
-    @Autowired
-    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @Transactional
     public void deleteQuiz(Long quizId) {

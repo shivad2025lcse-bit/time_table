@@ -46,9 +46,6 @@ public class AiQuizGeneratorService {
             String explanation,
             String difficulty
     ) {
-        QuestionTemplate(String stem, String[] options, int correctIndex, String concept, String explanation) {
-            this(stem, options, correctIndex, concept, explanation, null);
-        }
     }
 
     static final class ExclusionIndex {
@@ -924,7 +921,7 @@ public class AiQuizGeneratorService {
     private void recordRecentStems(String topic, String difficulty, List<QuizQuestion> generated) {
         if (generated == null || generated.isEmpty()) return;
         String key = bucketKey(topic, difficulty);
-        Deque<String> queue = recentStemsByBucket.computeIfAbsent(key, k -> new ArrayDeque<>());
+        Deque<String> queue = recentStemsByBucket.computeIfAbsent(key, _ -> new ArrayDeque<>());
         synchronized (queue) {
             for (QuizQuestion q : generated) {
                 String stem = normalizeStem(q.getQuestionText());

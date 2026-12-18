@@ -98,7 +98,6 @@ public class AiTimetableParserService {
         return TIMETABLE_SIGNAL_PATTERN.matcher(rawText).find();
     }
 
-    @SuppressWarnings("unchecked")
     private static int countValidGridEntries(Object gridObj) {
         if (!(gridObj instanceof Map<?, ?> gridMap)) {
             return 0;
@@ -347,7 +346,6 @@ public class AiTimetableParserService {
             this.y1 = Math.min(y1, y2);
             this.y2 = Math.max(y1, y2);
         }
-        float length() { return y2 - y1; }
     }
 
     private static class GridGeometryExtractor extends PDFGraphicsStreamEngine {

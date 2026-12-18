@@ -4,7 +4,6 @@ import com.smarttimetable.faculty.entity.CoverageRequest;
 import com.smarttimetable.admin.entity.CustomSubject;
 import com.smarttimetable.admin.entity.CustomVenue;
 import com.smarttimetable.faculty.entity.FacultyLeave;
-import com.smarttimetable.faculty.entity.FacultyTimetable;
 import com.smarttimetable.faculty.entity.PeriodInterchangeRequest;
 import com.smarttimetable.advisor.entity.PeriodNotification;
 import com.smarttimetable.common.entity.Role;

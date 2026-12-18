@@ -33,7 +33,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -44,6 +43,7 @@ import java.util.*;
 public class TemporaryTimetableService {
 
     public static class ConflictException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
         public ConflictException(String message) { super(message); }
     }
 

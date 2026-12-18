@@ -3,7 +3,6 @@ package com.smarttimetable.common.util;
 import com.smarttimetable.admin.entity.Course;
 import com.smarttimetable.admin.entity.Department;
 import com.smarttimetable.admin.repository.CourseRepository;
-import com.smarttimetable.admin.repository.DepartmentRepository;
 import com.smarttimetable.advisor.entity.Section;
 import com.smarttimetable.advisor.repository.SectionRepository;
 import com.smarttimetable.student.entity.Student;

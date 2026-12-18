@@ -357,7 +357,6 @@ public class AcademicCalendarService {
         }
     }
 
-    @SuppressWarnings("unchecked")
     private List<Map<String, Object>> parseHolidaysObject(Object raw) {
         if (raw == null) return new ArrayList<>();
         if (raw instanceof List<?> list) {
@@ -517,7 +516,11 @@ public class AcademicCalendarService {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("x-goog-api-key", geminiApiKey.trim());
-            ResponseEntity<Map> resp = rt.postForEntity(url, new HttpEntity<>(body, headers), Map.class);
+            ResponseEntity<Map<String, Object>> resp = rt.exchange(
+                    url,
+                    HttpMethod.POST,
+                    new HttpEntity<>(body, headers),
+                    new org.springframework.core.ParameterizedTypeReference<Map<String, Object>>() {});
             if (!resp.getStatusCode().is2xxSuccessful() || resp.getBody() == null) return fallback;
             List<Map<String, Object>> candidates = (List<Map<String, Object>>) resp.getBody().get("candidates");
             if (candidates == null || candidates.isEmpty()) return fallback;

@@ -321,7 +321,7 @@ public class StudentService {
                 .or(() -> courseRepository.findByName(cleanKey))
                 .orElseGet(() -> {
                     com.smarttimetable.admin.entity.Course c = new com.smarttimetable.admin.entity.Course();
-                    c.setName(course.getName() != null && !course.getName().isBlank() ? course.getName().trim() : cleanKey);
+                    c.setName(course != null && course.getName() != null && !course.getName().isBlank() ? course.getName().trim() : cleanKey);
                     c.setCode(cleanKey);
                     c.setDepartment(dept);
                     return courseRepository.save(c);
@@ -540,7 +540,7 @@ public class StudentService {
 
         if (resolvedSec != null && resolvedSec.getId() != null) {
             boolean secChanged = false;
-            if (resolvedSec.getBatchStartYear() == null && finalBatch != null) {
+            if (resolvedSec.getBatchStartYear() == null) {
                 resolvedSec.setBatchStartYear(finalBatch);
                 resolvedSec.setBatchEndYear(finalBatch + 4);
                 secChanged = true;

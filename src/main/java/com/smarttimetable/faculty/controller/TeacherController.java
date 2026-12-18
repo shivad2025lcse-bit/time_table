@@ -17,7 +17,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,6 +44,9 @@ public class TeacherController {
     @GetMapping("/me")
     @PreAuthorize("hasAuthority('ROLE_FACULTY')")
     public ResponseEntity<Map<String, Object>> getMyTeacherProfile(Authentication authentication) {
+        if (authentication == null) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.UNAUTHORIZED).build();
+        }
         User user = userRepository.findByUsernameIgnoreCase(authentication.getName()).orElse(null);
         if (user == null) {
             return ResponseEntity.notFound().build();
@@ -289,7 +291,7 @@ public class TeacherController {
                             .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
                     boolean isFaculty = !isAdmin && authentication != null && authentication.getAuthorities().stream()
                             .anyMatch(a -> a.getAuthority().equals("ROLE_FACULTY"));
-                    if (isFaculty && (existing.getUser() == null
+                    if (isFaculty && authentication != null && (existing.getUser() == null
                             || !existing.getUser().getUsername().equalsIgnoreCase(authentication.getName()))) {
                         return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN)
                                 .<Object>body(Map.of("error", "Faculty can only update their own profile."));

@@ -103,6 +103,9 @@ public class EmailSubscriptionController {
     }
 
     private User requireUser(Authentication authentication) {
+        if (authentication == null || authentication.getName() == null) {
+            throw new IllegalStateException("Authenticated user not found.");
+        }
         return userRepository.findByUsername(authentication.getName())
                 .orElseThrow(() -> new IllegalStateException("Authenticated user not found."));
     }

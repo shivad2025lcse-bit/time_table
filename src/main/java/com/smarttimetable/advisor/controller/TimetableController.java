@@ -357,7 +357,7 @@ public class TimetableController {
         String studentAy = null;
         final boolean isStudentRole = authentication != null && authentication.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"));
-        if (isStudentRole) {
+        if (isStudentRole && authentication != null) {
             String username = authentication.getName();
             User user = userRepository.findByUsername(username).orElse(null);
             if (user != null) {

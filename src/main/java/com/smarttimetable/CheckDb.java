@@ -18,7 +18,7 @@ public class CheckDb {
     }
     @Bean
     public CommandLineRunner run(UserRepository userRepo, StudentRepository studentRepo) {
-        return args -> {
+        return _ -> {
             for (User u : userRepo.findAll()) {
                 System.out.println("USER: " + u.getUsername() + " ID=" + u.getId());
             }

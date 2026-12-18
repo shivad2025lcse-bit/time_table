@@ -350,13 +350,12 @@ class AiQuizGeneratorAgentTests {
                 .andExpect(status().isForbidden());
 
         // Student sends retest request
-        String reqResp = mockMvc.perform(post("/api/quizzes/" + quiz.getId() + "/retest-request")
+        mockMvc.perform(post("/api/quizzes/" + quiz.getId() + "/retest-request")
                         .header("Authorization", "Bearer " + stuJwt)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"Need retest after revision\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("PENDING"))
-                .andReturn().getResponse().getContentAsString();
+                .andExpect(jsonPath("$.status").value("PENDING"));
 
         // Non-assigning faculty B sees empty queue and is forbidden from responding
         mockMvc.perform(get("/api/quizzes/retest-requests/faculty")

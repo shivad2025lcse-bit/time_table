@@ -1,3 +1,21 @@
 {
-    "java.compile.nullAnalysis.mode": "automatic"
+    "java.compile.nullAnalysis.mode": "disabled",
+    "files.exclude": {
+        "**/node_modules": true,
+        "**/target": true,
+        "**/_archive": true,
+        "**/time_table": true
+    },
+    "search.exclude": {
+        "**/node_modules": true,
+        "**/target": true,
+        "**/_archive": true,
+        "**/time_table": true
+    },
+    "java.import.exclusions": [
+        "**/node_modules/**",
+        "**/target/**",
+        "**/_archive/**",
+        "**/time_table/**"
+    ]
 }

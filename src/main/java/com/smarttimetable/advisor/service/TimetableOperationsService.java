@@ -510,7 +510,7 @@ public class TimetableOperationsService {
         if (!ExcelImportService.isValidVenueName(clean))
             return;
         String key = clean.replaceAll("(?i)\\band\\b", "&").replaceAll("[^A-Za-z0-9&]", "").toUpperCase(Locale.ROOT);
-        Map<String, Object> item = venues.computeIfAbsent(key, k -> {
+        Map<String, Object> item = venues.computeIfAbsent(key, _ -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("label", clean);
             m.put("building", building != null ? building.trim() : "");
@@ -580,7 +580,7 @@ public class TimetableOperationsService {
             String deptCode = cs.getDepartmentCode() != null ? cs.getDepartmentCode().trim().toUpperCase(Locale.ROOT) : "";
             Integer sem = cs.getSemester();
             String sk = label.toUpperCase() + "|" + deptCode + "|" + (sem != null ? sem : "");
-            Map<String, Object> m = subjectMap.computeIfAbsent(sk, k -> new LinkedHashMap<>());
+            Map<String, Object> m = subjectMap.computeIfAbsent(sk, _ -> new LinkedHashMap<>());
             m.put("label", label);
             m.put("code", cs.getSubjectCode() != null ? cs.getSubjectCode().trim() : label);
             m.put("title", cs.getTitle() != null ? cs.getTitle().trim() : "");
@@ -610,7 +610,7 @@ public class TimetableOperationsService {
                                 + (t.getLastName() != null ? t.getLastName() : "")).trim();
             }
             String sk = rawLabel.toUpperCase() + "|" + deptCode + "|" + (sem != null ? sem : "");
-            Map<String, Object> m = subjectMap.computeIfAbsent(sk, k -> new LinkedHashMap<>());
+            Map<String, Object> m = subjectMap.computeIfAbsent(sk, _ -> new LinkedHashMap<>());
             m.putIfAbsent("label", rawLabel);
             String curCode = String.valueOf(m.getOrDefault("code", "")).trim();
             String sCode = s.getSubjectCode() != null ? s.getSubjectCode().trim() : "";
@@ -707,7 +707,7 @@ public class TimetableOperationsService {
                     }
                     String segKey = canonicalSuggestionStaffKey(cleanSeg);
                     if (segKey.isEmpty()) continue;
-                    staffMap.computeIfAbsent(segKey, k -> {
+                    staffMap.computeIfAbsent(segKey, _ -> {
                         Map<String, Object> m = new LinkedHashMap<>();
                         m.put("label", cleanSeg);
                         m.put("employeeId", "");
@@ -735,7 +735,7 @@ public class TimetableOperationsService {
                     Integer secSem = entry.getSemester() != null ? entry.getSemester()
                             : (entry.getSection() != null ? entry.getSection().getSemester() : null);
                     String sk = subLabel.toUpperCase() + "|" + secDept + "|" + (secSem != null ? secSem : "");
-                    Map<String, Object> sm = subjectMap.computeIfAbsent(sk, k -> {
+                    Map<String, Object> sm = subjectMap.computeIfAbsent(sk, _ -> {
                         Map<String, Object> m = new LinkedHashMap<>();
                         m.put("label", subLabel);
                         m.put("code", entry.getSubject().getSubjectCode() != null ? entry.getSubject().getSubjectCode().trim() : subLabel);
@@ -759,7 +759,7 @@ public class TimetableOperationsService {
             String code = d.getCode() != null ? d.getCode().trim().toUpperCase() : "";
             if (code.isEmpty())
                 continue;
-            Map<String, Object> m = deptMap.computeIfAbsent(code, k -> new LinkedHashMap<>());
+            Map<String, Object> m = deptMap.computeIfAbsent(code, _ -> new LinkedHashMap<>());
             m.put("code", code);
             m.put("name", d.getName() != null ? d.getName().trim() : code);
         }
@@ -783,7 +783,7 @@ public class TimetableOperationsService {
                     : (tokens.length >= 3 ? String.join(" ", Arrays.copyOfRange(tokens, 2, tokens.length)).toUpperCase()
                             : secName);
 
-            deptMap.computeIfAbsent(dept, k -> {
+            deptMap.computeIfAbsent(dept, _ -> {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("code", dept);
                 m.put("name", dept);

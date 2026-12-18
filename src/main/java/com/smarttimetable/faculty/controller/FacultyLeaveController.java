@@ -134,7 +134,7 @@ public class FacultyLeaveController {
             return ResponseEntity.badRequest().body(Map.of("error", "Faculty profile not found."));
         }
 
-        User actor = userRepository.findByUsernameIgnoreCase(authentication.getName()).orElse(null);
+        User actor = authentication != null ? userRepository.findByUsernameIgnoreCase(authentication.getName()).orElse(null) : null;
         if (actor == null) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Authenticated user not found."));
         }
@@ -174,7 +174,7 @@ public class FacultyLeaveController {
             return ResponseEntity.badRequest().body(Map.of("error", "Faculty profile not found."));
         }
 
-        User actor = userRepository.findByUsernameIgnoreCase(authentication.getName()).orElse(null);
+        User actor = authentication != null ? userRepository.findByUsernameIgnoreCase(authentication.getName()).orElse(null) : null;
         if (actor == null) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Authenticated user not found."));
         }
@@ -355,7 +355,7 @@ public class FacultyLeaveController {
             FacultyLeave saved = leaveRepository.save(lv);
             updatedLeaves.add(toResponse(saved));
             if (saved.getTeacher() != null && saved.getDate() != null) {
-                datesByTeacher.computeIfAbsent(saved.getTeacher(), k -> new java.util.ArrayList<>()).add(saved.getDate());
+                datesByTeacher.computeIfAbsent(saved.getTeacher(), _ -> new java.util.ArrayList<>()).add(saved.getDate());
             }
         }
 
@@ -555,7 +555,7 @@ public class FacultyLeaveController {
         if (leave == null) {
             return ResponseEntity.notFound().build();
         }
-        User actor = userRepository.findByUsernameIgnoreCase(authentication.getName()).orElse(null);
+        User actor = authentication != null ? userRepository.findByUsernameIgnoreCase(authentication.getName()).orElse(null) : null;
         if (actor == null) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Authenticated user not found."));
         }

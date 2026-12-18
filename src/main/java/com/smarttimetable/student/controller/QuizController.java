@@ -12,7 +12,6 @@ import com.smarttimetable.common.entity.User;
 import com.smarttimetable.common.repository.UserRepository;
 import com.smarttimetable.faculty.entity.Teacher;
 import com.smarttimetable.faculty.repository.TeacherRepository;
-import com.smarttimetable.student.repository.QuizQuestionRepository;
 import com.smarttimetable.student.service.QuizService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -35,9 +34,6 @@ public class QuizController {
 
     @Autowired
     private QuizService quizService;
-
-    @Autowired
-    private QuizQuestionRepository questionRepository;
 
     @Autowired
     private AiQuizGeneratorService aiQuizGeneratorService;

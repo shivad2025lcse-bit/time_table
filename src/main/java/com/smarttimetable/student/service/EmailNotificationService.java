@@ -1,15 +1,11 @@
 package com.smarttimetable.student.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.smarttimetable.admin.entity.Classroom;
-import com.smarttimetable.admin.entity.Department;
 import com.smarttimetable.student.entity.EmailNotificationLog;
 import com.smarttimetable.admin.entity.EmailProviderConfig;
 import com.smarttimetable.student.entity.EmailSubscription;
 import com.smarttimetable.advisor.entity.Section;
 import com.smarttimetable.student.entity.Student;
-import com.smarttimetable.admin.entity.Subject;
-import com.smarttimetable.faculty.entity.Substitution;
 import com.smarttimetable.faculty.entity.Teacher;
 import com.smarttimetable.faculty.entity.TemporaryTimetableChange;
 import com.smarttimetable.common.entity.User;

@@ -2,7 +2,6 @@ package com.smarttimetable.advisor.controller;
 
 import com.smarttimetable.common.entity.Role;
 import com.smarttimetable.student.entity.Student;
-import com.smarttimetable.faculty.entity.Substitution;
 import com.smarttimetable.faculty.entity.Teacher;
 import com.smarttimetable.faculty.entity.TemporaryChangeStatus;
 import com.smarttimetable.faculty.entity.TemporaryChangeType;
