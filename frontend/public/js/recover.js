@@ -1,4 +1,4 @@
-﻿window.editPersistentStudent = function(id) {
+window.editPersistentStudent = function(id) {
     let student = studentsRoster.find(s => String(s.id) === String(id) || s.roll === id || s.registerNumber === id);
     if (!student) {
         alert("Student not found!");
@@ -74,8 +74,9 @@ window.submitEditStudentForm = async function(e) {
     const firstName = nameParts[0] || fName.trim();
     const lastName = lName.trim() || nameParts.slice(1).join(' ') || '';
 
-    const deptCourseMap = { 'CSE': 'BTECH-CSE', 'IT': 'BTECH-IT', 'AI&DS': 'BTECH-AIDS', 'AI&ML': 'BTECH-AIML', 'ECE': 'BTECH-ECE' };
-    const actualCourseId = deptCourseMap[deptId] || 'BTECH-' + deptId;
+    const actualCourseId = typeof window.resolveIndianDegreeCourse === 'function'
+        ? window.resolveIndianDegreeCourse(deptId)
+        : ((['IT', 'AIDS', 'AI&DS', 'CSBS'].includes(String(deptId || '').toUpperCase()) ? 'BTECH-' : 'BE-') + String(deptId || 'CSE').toUpperCase().replace(/[^A-Z0-9]/g, ''));
     const fullSectionName = courseId + ' ' + deptId + ' ' + secId;
 
     const payload = {

@@ -41,6 +41,68 @@ function normalizeNamePart(name) {
     return String(name || '').toLowerCase().replace(/[^a-z]/g, '');
 }
 
+const INDIAN_BTECH_BRANCH_TOKENS = new Set([
+    'IT', 'AIDS', 'CSBS', 'BT', 'BIOTECH', 'FT', 'FOODTECH',
+    'CHEMICAL', 'CHEM', 'TEXTILE', 'AGRI', 'AGRICULTURAL'
+]);
+
+const INDIAN_CANONICAL_COURSES = [
+    { code: 'BE-CSE', name: 'B.E. Computer Science and Engineering', dept: 'CSE' },
+    { code: 'BTECH-IT', name: 'B.Tech. Information Technology', dept: 'IT' },
+    { code: 'BTECH-AIDS', name: 'B.Tech. Artificial Intelligence & Data Science', dept: 'AI&DS' },
+    { code: 'BE-AIML', name: 'B.E. CSE (Artificial Intelligence & Machine Learning)', dept: 'AI&ML' },
+    { code: 'BE-ECE', name: 'B.E. Electronics and Communication Engineering', dept: 'ECE' },
+    { code: 'BE-EEE', name: 'B.E. Electrical and Electronics Engineering', dept: 'EEE' },
+    { code: 'BE-MECH', name: 'B.E. Mechanical Engineering', dept: 'MECH' },
+    { code: 'BE-CIVIL', name: 'B.E. Civil Engineering', dept: 'CIVIL' },
+    { code: 'BE-CCE', name: 'B.E. Computer and Communication Engineering', dept: 'CCE' },
+    { code: 'BTECH-CSBS', name: 'B.Tech. Computer Science & Business Systems', dept: 'CSBS' },
+    { code: 'BE-CYBER', name: 'B.E. CSE (Cyber Security)', dept: 'CYBER' }
+];
+
+function _canonicalIndianBranchToken(rawDept) {
+    const clean = String(rawDept || '').trim().toUpperCase().replace(/&/g, ' AND ').replace(/[^A-Z0-9]/g, '');
+    if (!clean) return 'CSE';
+    if (clean === 'AIANDDS' || clean === 'AIDS' || clean.includes('ARTIFICIALINTELLIGENCEANDDATASCIENCE')) return 'AIDS';
+    if (clean === 'AIANDML' || clean === 'AIML' || clean.includes('MACHINELEARNING')) return 'AIML';
+    if (clean.includes('MECHANICAL') || clean === 'MECH') return 'MECH';
+    if (clean.includes('CIVIL')) return 'CIVIL';
+    if (clean.includes('ELECTRICALANDELECTRONICS') || clean === 'EEE') return 'EEE';
+    if (clean.includes('ELECTRONICSANDCOMMUNICATION') || clean === 'ECE') return 'ECE';
+    if (clean.includes('INFORMATIONTECHNOLOGY') || clean === 'IT') return 'IT';
+    if (clean.includes('COMPUTERSCIENCEANDBUSINESS') || clean === 'CSBS') return 'CSBS';
+    if (clean.includes('CYBERSECURITY') || clean === 'CYBER') return 'CYBER';
+    if (clean.includes('COMPUTERANDCOMMUNICATION') || clean === 'CCE') return 'CCE';
+    if (clean.includes('COMPUTERSCIENCEANDENGINEERING') || clean === 'CSE') return 'CSE';
+    if (clean.includes('BIOTECH')) return 'BIOTECH';
+    return clean;
+}
+
+function resolveIndianDegreeCourse(deptCodeOrName) {
+    const token = _canonicalIndianBranchToken(deptCodeOrName);
+    return (INDIAN_BTECH_BRANCH_TOKENS.has(token) ? 'BTECH-' : 'BE-') + token;
+}
+
+function normalizeIndianCourseCode(rawCourseCode, fallbackDept) {
+    const clean = String(rawCourseCode || '').trim().toUpperCase();
+    if (!clean) return fallbackDept ? resolveIndianDegreeCourse(fallbackDept) : '';
+    const compact = clean.replace(/[\s._]+/g, '-').replace(/-+/g, '-');
+    if (compact.startsWith('ME-') || compact.startsWith('M-E-') || compact.startsWith('MTECH')) {
+        return compact;
+    }
+    if (compact.startsWith('BTECH-') || compact.startsWith('B-TECH-')) {
+        return resolveIndianDegreeCourse(compact.replace(/^B-?TECH-/, ''));
+    }
+    if (compact.startsWith('BE-') || compact.startsWith('B-E-')) {
+        return resolveIndianDegreeCourse(compact.replace(/^B-?E-/, ''));
+    }
+    if (fallbackDept) return resolveIndianDegreeCourse(fallbackDept);
+    return resolveIndianDegreeCourse(compact);
+}
+
+window.resolveIndianDegreeCourse = resolveIndianDegreeCourse;
+window.normalizeIndianCourseCode = normalizeIndianCourseCode;
+
 function buildGeneratedUsername(role, fullName) {
     if (role === 'STUDENT') return ''; // Students now use Register Number
     const clean = normalizeNamePart(fullName);
@@ -6909,14 +6971,7 @@ async function initSubstitutionModal() {
             const lastName = '';
             const rollNumber = rollNoInput.trim();
 
-            const deptCourseMap = {
-                'CSE': 'BTECH-CSE',
-                'IT': 'BTECH-IT',
-                'AI&DS': 'BTECH-AIDS',
-                'AI&ML': 'BTECH-AIML',
-                'ECE': 'BTECH-ECE'
-            };
-            const actualCourseId = deptCourseMap[deptId] || 'BTECH-' + deptId;
+            const actualCourseId = resolveIndianDegreeCourse(deptId);
             const cohortMeta = _resolveEnrollmentFormCohort('rs', 'submit');
             const fullSectionName = buildCanonicalStudentSection(courseId, deptId, secId, cohortMeta.semester || semester);
 
@@ -7180,7 +7235,7 @@ async function initSubstitutionModal() {
                             mergedRows.push({
                                 id: idx + 1000,
                                 sectionName: nm,
-                                course: { code: 'BTECH-' + (a.dept || 'CSE'), department: { code: a.dept || '-' } },
+                                course: { code: resolveIndianDegreeCourse(a.dept || 'CSE'), department: { code: a.dept || '-' } },
                                 classroom: a.classroom || '-',
                                 year: '',
                                 semester: ''
@@ -7194,7 +7249,7 @@ async function initSubstitutionModal() {
                         secBody.innerHTML = mergedRows.map((s, idx) => {
                             const secName = s.sectionName || s.name || '-';
                             const deptCode = s.course?.department?.code || s.course?.department?.name || (secName.split(/\s+/)[1] || '-');
-                            const classCode = s.course?.code || s.course?.name || ('BTECH-' + deptCode);
+                            const classCode = normalizeIndianCourseCode(s.course?.code || s.course?.name || '', deptCode);
                             const localMatch = (Array.isArray(activeSections) ? activeSections : []).find(a => String(a.name || '').toLowerCase() === secName.toLowerCase());
                             let venue = s.classroom || (localMatch ? localMatch.classroom : '') || '';
                             if (!venue && Array.isArray(ttEntries)) {
@@ -7650,7 +7705,7 @@ async function initSubstitutionModal() {
                         </div>
                         <div class="col-md-3">
                             <label class="form-label small mb-1">Class <span class="text-danger">*</span></label>
-                            <input type="text" id="caStdCourse" list="courseDatalist" class="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. BTECH-CSE" autocomplete="off" />
+                            <input type="text" id="caStdCourse" list="courseDatalist" class="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. BE-CSE" autocomplete="off" />
                         </div>
                         <div class="col-md-3">
                             <label class="form-label small mb-1">Section <span class="text-danger">*</span></label>
@@ -12420,8 +12475,25 @@ async function initSubstitutionModal() {
                         const res = await apiFetch('/api/departments');
                         if (res.ok) {
                             const depts = await res.json();
-                            deptDatalist.innerHTML = depts
-                                .map(d => `<option value="${d.code || d.name}">${d.name}</option>`)
+                            const baseDepts = [
+                                { code: 'CSE', name: 'Computer Science & Engineering' },
+                                { code: 'IT', name: 'Information Technology' },
+                                { code: 'AI&DS', name: 'Artificial Intelligence & Data Science' },
+                                { code: 'AI&ML', name: 'Artificial Intelligence & Machine Learning' },
+                                { code: 'ECE', name: 'Electronics & Communication Engineering' },
+                                { code: 'EEE', name: 'Electrical & Electronics Engineering' },
+                                { code: 'MECH', name: 'Mechanical Engineering' },
+                                { code: 'CIVIL', name: 'Civil Engineering' },
+                                { code: 'CCE', name: 'Computer & Communication Engineering' },
+                                { code: 'CSBS', name: 'Computer Science & Business Systems' }
+                            ];
+                            const deptMap = new Map(baseDepts.map(d => [d.code.toUpperCase(), d]));
+                            (Array.isArray(depts) ? depts : []).forEach(d => {
+                                const code = String(d.code || d.name || '').trim().toUpperCase();
+                                if (code) deptMap.set(code, { code: d.code || code, name: d.name || code });
+                            });
+                            deptDatalist.innerHTML = Array.from(deptMap.values())
+                                .map(d => `<option value="${d.code}">${d.name}</option>`)
                                 .join('');
                         }
                     }
@@ -12438,16 +12510,20 @@ async function initSubstitutionModal() {
                                 .map(s => `<option value="${s.sectionName}">${s.sectionName}</option>`)
                                 .join('');
 
-                            // Also populate courses from sections (unique course names)
+                            // Also populate courses from canonical Indian engineering degrees + DB sections
                             const courseDatalist = document.getElementById('courseDatalist');
                             if (courseDatalist) {
-                                const uniqueCourses = [...new Map(
-                                    sections
-                                        .filter(s => s.course)
-                                        .map(s => [s.course.code || s.course.name, s.course])
-                                ).values()];
-                                courseDatalist.innerHTML = uniqueCourses
-                                    .map(c => `<option value="${c.code || c.name}">${c.name}</option>`)
+                                const courseMap = new Map(INDIAN_CANONICAL_COURSES.map(c => [c.code, c]));
+                                sections
+                                    .filter(s => s.course)
+                                    .forEach(s => {
+                                        const cCode = normalizeIndianCourseCode(s.course.code || s.course.name || '', s.course.department?.code);
+                                        if (cCode && !courseMap.has(cCode)) {
+                                            courseMap.set(cCode, { code: cCode, name: s.course.name || cCode });
+                                        }
+                                    });
+                                courseDatalist.innerHTML = Array.from(courseMap.values())
+                                    .map(c => `<option value="${c.code}">${c.name}</option>`)
                                     .join('');
                             }
                         }
@@ -12483,14 +12559,7 @@ async function initSubstitutionModal() {
                 const lastName = '';
                 const rollNumber = rollNoInput.trim();
 
-                const deptCourseMap = {
-                    'CSE': 'BTECH-CSE',
-                    'IT': 'BTECH-IT',
-                    'AI&DS': 'BTECH-AIDS',
-                    'AI&ML': 'BTECH-AIML',
-                    'ECE': 'BTECH-ECE'
-                };
-                const actualCourseId = deptCourseMap[deptId] || 'BTECH-' + deptId;
+                const actualCourseId = resolveIndianDegreeCourse(deptId);
                 const cohortMeta = _resolveEnrollmentFormCohort('ms', 'submit');
                 const fullSectionName = buildCanonicalStudentSection(courseId, deptId, secId, cohortMeta.semester || semester);
 
@@ -12844,7 +12913,7 @@ async function initSubstitutionModal() {
                     ? _parseSectionToClassSelectors(secFull)
                     : { year: '', dept: '', sec: '' };
                 const dept = String((s.department && (s.department.code || s.department.name)) || (typeof s.department === 'string' ? s.department : '') || s.dept || parsed.dept || '').trim().toUpperCase();
-                const cls = String((s.course && (s.course.code || s.course.name)) || (typeof s.course === 'string' ? s.course : '') || s.courseCode || s.class || (dept ? `BTECH-${dept}` : '')).trim().toUpperCase();
+                const cls = normalizeIndianCourseCode((s.course && (s.course.code || s.course.name)) || (typeof s.course === 'string' ? s.course : '') || s.courseCode || s.class || '', dept).toUpperCase();
                 const year = String(typeof _romanYearFromVal === 'function'
                     ? _romanYearFromVal(s.year || (s.section && s.section.year), s.semester || s.sem || (s.section && s.section.semester), parsed.year || '')
                     : (parsed.year || '')).trim().toUpperCase();
@@ -12933,7 +13002,7 @@ async function initSubstitutionModal() {
                                     ? _parseSectionToClassSelectors(secName)
                                     : { year: '', dept: '', sec: '' };
                                 const dCode = String((sec.course && sec.course.department && (sec.course.department.code || sec.course.department.name)) || parsed.dept || '').trim().toUpperCase();
-                                const cCode = String((sec.course && (sec.course.code || sec.course.name)) || (dCode ? `BTECH-${dCode}` : '')).trim().toUpperCase();
+                                const cCode = normalizeIndianCourseCode((sec.course && (sec.course.code || sec.course.name)) || '', dCode).toUpperCase();
                                 const yrCode = String(typeof _romanYearFromVal === 'function'
                                     ? _romanYearFromVal(sec.year, sec.semester, parsed.year)
                                     : (parsed.year || '')).trim().toUpperCase();
@@ -13872,10 +13941,9 @@ async function initSubstitutionModal() {
                     return;
                 }
 
-                const deptCourseMap = { 'CSE': 'BTECH-CSE', 'IT': 'BTECH-IT', 'AI&DS': 'BTECH-AIDS', 'AI&ML': 'BTECH-AIML', 'ECE': 'BTECH-ECE' };
                 const actualCourseId = (courseId && !/^(I|II|III|IV|[1-4])$/i.test(courseId))
-                    ? courseId
-                    : (deptCourseMap[deptId.toUpperCase()] || deptCourseMap[deptId] || ('BTECH-' + deptId.toUpperCase()));
+                    ? normalizeIndianCourseCode(courseId, deptId)
+                    : resolveIndianDegreeCourse(deptId);
                 const fullSectionName = buildCanonicalStudentSection(courseId, deptId, secId, semester);
 
                 const payload = {
@@ -17469,7 +17537,7 @@ async function initSubstitutionModal() {
                         }
 
                         const dept = _pickCol(r, ['Department', 'Dept', 'Branch', 'department']) || 'CSE';
-                        const course = _pickCol(r, ['Course', 'Class', 'Program', 'Degree', 'course']) || ('BTECH-' + dept.toUpperCase());
+                        const course = normalizeIndianCourseCode(_pickCol(r, ['Course', 'Class', 'Program', 'Degree', 'course']) || '', dept) || resolveIndianDegreeCourse(dept);
                         const rawSec = _pickCol(r, ['Section', 'Sec', 'Class Section', 'section']) || 'A';
                         const semRaw = _pickCol(r, ['Semester', 'Sem', 'semester']);
                         const sem = parseInt(semRaw || '3', 10) || 3;
@@ -20667,7 +20735,7 @@ async function initSubstitutionModal() {
 
                 const dept = (secObj.course && secObj.course.department && secObj.course.department.code)
                     || (parts.length >= 2 ? parts[1].toUpperCase() : 'CSE');
-                const classCode = (secObj.course && (secObj.course.code || secObj.course.name)) || ('BTECH-' + dept);
+                const classCode = normalizeIndianCourseCode((secObj.course && (secObj.course.code || secObj.course.name)) || '', dept);
                 const secCode = secObj.sectionIdentifier
                     || (parts.length >= 3 ? parts.slice(2).join(' ').toUpperCase() : name);
 
@@ -20716,7 +20784,7 @@ async function initSubstitutionModal() {
 
                 const deptSel = document.getElementById('vstDeptSelect');
                 if (deptSel) {
-                    const depts = new Set(['CSE', 'IT', 'AI&DS', 'AI&ML', 'ECE']);
+                    const depts = new Set(['CSE', 'IT', 'AI&DS', 'AI&ML', 'ECE', 'EEE', 'MECH', 'CIVIL']);
                     normalized.forEach(s => { if (s.dept) depts.add(s.dept); });
                     const prev = deptSel.value;
                     deptSel.innerHTML = Array.from(depts).sort().map(d => `<option value="${d}">${d}</option>`).join('');
@@ -20739,7 +20807,7 @@ async function initSubstitutionModal() {
                 if (classSel) {
                     const prevClass = classSel.value;
                     const classes = new Set(byDeptYear.map(s => s.classCode).filter(Boolean));
-                    if (classes.size === 0) classes.add('BTECH-' + dept);
+                    if (classes.size === 0) classes.add(resolveIndianDegreeCourse(dept));
                     classSel.innerHTML = '<option value="">All Classes</option>' +
                         Array.from(classes).sort().map(c => `<option value="${c}">${c}</option>`).join('');
                     if (prevClass && classes.has(prevClass)) classSel.value = prevClass;
@@ -20753,7 +20821,7 @@ async function initSubstitutionModal() {
                     const secMap = new Map();
                     matching.forEach(s => secMap.set(s.secCode, s));
                     if (secMap.size === 0) {
-                        ['A', 'B', 'C'].forEach(l => secMap.set(l, { id: null, name: `${year} ${dept} ${l}`, year, dept, classCode: selectedClass || `BTECH-${dept}`, secCode: l }));
+                        ['A', 'B', 'C'].forEach(l => secMap.set(l, { id: null, name: `${year} ${dept} ${l}`, year, dept, classCode: selectedClass || resolveIndianDegreeCourse(dept), secCode: l }));
                     }
                     secSel.innerHTML = Array.from(secMap.entries())
                         .sort((a, b) => a[0].localeCompare(b[0]))
@@ -21197,7 +21265,7 @@ async function initSubstitutionModal() {
                     const finalDept = String(dept || parsed.dept || '').trim().toUpperCase();
                     const finalYear = _romanYearFromVal(year, null, parsed.year);
                     const finalSec = String(sec || parsed.sec || cleanSecName).trim().toUpperCase();
-                    const finalCls = String(cls || (finalDept ? `BTECH-${finalDept}` : '')).trim();
+                    const finalCls = normalizeIndianCourseCode(cls || '', finalDept);
                     records.push({ cls: finalCls, dept: finalDept, year: finalYear, sec: finalSec, sectionName: cleanSecName });
                 };
 
@@ -21223,7 +21291,7 @@ async function initSubstitutionModal() {
                             const parsed = _parseSectionToClassSelectors(secName);
                             const deptCode = s.course?.department?.code || s.course?.department?.name || parsed.dept;
                             const yr = _romanYearFromVal(s.year, s.semester, parsed.year);
-                            const cls = s.course?.code || s.course?.name || (deptCode ? `BTECH-${deptCode}` : '');
+                            const cls = normalizeIndianCourseCode(s.course?.code || s.course?.name || '', deptCode);
                             const secId = s.sectionIdentifier || parsed.sec;
                             addRecord(cls, deptCode, yr, secId, secName);
                         });
@@ -21234,7 +21302,7 @@ async function initSubstitutionModal() {
                         (Array.isArray(stList) ? stList : []).forEach(st => {
                             const secName = st.section?.sectionName || '';
                             const deptCode = st.department?.code || st.department?.name || '';
-                            const cls = st.course?.code || st.course?.name || (deptCode ? `BTECH-${deptCode}` : '');
+                            const cls = normalizeIndianCourseCode(st.course?.code || st.course?.name || '', deptCode);
                             const yr = _romanYearFromVal(null, st.semester, '');
                             addRecord(cls, deptCode, yr, '', secName);
                         });
@@ -24762,7 +24830,10 @@ async function initSubstitutionModal() {
             || parts?.[2]
             || '';
         const sectionLabel = sectionRecord?.sectionIdentifier || parts?.[3] || '';
-        const courseCode = sectionRecord?.course?.code || '';
+        const rawCourseCode = sectionRecord?.course?.code || '';
+        const courseCode = typeof normalizeIndianCourseCode === 'function'
+            ? normalizeIndianCourseCode(rawCourseCode, department)
+            : rawCourseCode;
         const className = yearLabel ? `Year ${yearLabel}${courseCode ? ` ${courseCode}` : ''}` : sectionText;
         const classSemLabel = semLabel ? `${className} (${semLabel})` : className;
         return {

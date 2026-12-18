@@ -946,4 +946,50 @@ class SemesterAcademicYearIsolationTests {
         assertThat(com.smarttimetable.admin.service.ExcelImportService.sanitizeCourseCodeAndTitle("EVS", "U23MCS03", "U23MCS03 U2IMCS03 Environmental Science |"))
                 .containsExactly("U23MCS03", "Environmental Science");
     }
+
+    @Test
+    void indianDegreeClassificationAndLegacyMigrationPreserveSections() {
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseCode("CSE")).isEqualTo("BE-CSE");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseCode("IT")).isEqualTo("BTECH-IT");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseCode("AI&DS")).isEqualTo("BTECH-AIDS");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseCode("AI&ML")).isEqualTo("BE-AIML");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseCode("ECE")).isEqualTo("BE-ECE");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseCode("EEE")).isEqualTo("BE-EEE");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseCode("MECH")).isEqualTo("BE-MECH");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseCode("Mechanical")).isEqualTo("BE-MECH");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseCode("CIVIL")).isEqualTo("BE-CIVIL");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseCode("CSBS")).isEqualTo("BTECH-CSBS");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseCode("CCE")).isEqualTo("BE-CCE");
+
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseName("CSE", "CSE"))
+                .isEqualTo("B.E. Computer Science and Engineering");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseName("IT", "IT"))
+                .isEqualTo("B.Tech. Information Technology");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseName("MECH", "Mechanical"))
+                .isEqualTo("B.E. Mechanical Engineering");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseName("CIVIL", "Civil"))
+                .isEqualTo("B.E. Civil Engineering");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.resolveCourseName("EEE", "EEE"))
+                .isEqualTo("B.E. Electrical and Electronics Engineering");
+
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.normalizeCourseCode("BTECH-CSE", "CSE"))
+                .isEqualTo("BE-CSE");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.normalizeCourseCode("BE-IT", "IT"))
+                .isEqualTo("BTECH-IT");
+        assertThat(com.smarttimetable.common.util.IndianDegreeUtils.normalizeCourseCode("ME-CSE", "CSE"))
+                .isEqualTo("ME-CSE");
+
+        // Legacy BTECH-CSE DB course migrates cleanly to BE-CSE while retaining its sections
+        com.smarttimetable.admin.entity.Department canonicalCse = departmentRepository.findByCode("CSE")
+                .orElseGet(() -> departmentRepository.save(new com.smarttimetable.admin.entity.Department("CSE", "Computer Science & Engineering")));
+        Course legacyCse = courseRepository.findByCode("BTECH-CSE")
+                .orElseGet(() -> courseRepository.save(new Course("BTECH-CSE", "B.Tech CSE", canonicalCse)));
+        Section migSec = sectionRepository.save(new Section("II CSE MIG", legacyCse, 3, 60));
+
+        com.smarttimetable.common.util.IndianDegreeUtils.migrateLegacyCourses(courseRepository, sectionRepository, studentRepository);
+
+        Section reloadedSec = sectionRepository.findById(migSec.getId()).orElseThrow();
+        assertThat(reloadedSec.getCourse().getCode()).isEqualTo("BE-CSE");
+        assertThat(reloadedSec.getCourse().getName()).isEqualTo("B.E. Computer Science and Engineering");
+    }
 }

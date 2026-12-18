@@ -307,18 +307,22 @@ public class StudentService {
     }
 
     private com.smarttimetable.admin.entity.Course resolveOrCreateCourse(com.smarttimetable.admin.entity.Course course, com.smarttimetable.admin.entity.Department dept) {
-        if (course == null) return null;
-        if (course.getId() != null) return course;
-        String key = (course.getCode() != null && !course.getCode().isBlank()) ? course.getCode().trim() : course.getName();
-        if (key == null || key.isBlank()) return null;
-        String cleanKey = key.trim();
+        if (course == null && dept == null) return null;
+        if (course != null && course.getId() != null) return course;
+        String key = course != null
+                ? ((course.getCode() != null && !course.getCode().isBlank()) ? course.getCode().trim() : course.getName())
+                : null;
+        if ((key == null || key.isBlank()) && dept == null) return null;
+        if (dept != null) {
+            return com.smarttimetable.common.util.IndianDegreeUtils.resolveOrCreateCourse(courseRepository, dept, key);
+        }
+        String cleanKey = com.smarttimetable.common.util.IndianDegreeUtils.normalizeCourseCode(key, null);
         return courseRepository.findByCode(cleanKey)
-                .or(() -> courseRepository.findByCode(cleanKey.toUpperCase()))
                 .or(() -> courseRepository.findByName(cleanKey))
                 .orElseGet(() -> {
                     com.smarttimetable.admin.entity.Course c = new com.smarttimetable.admin.entity.Course();
                     c.setName(course.getName() != null && !course.getName().isBlank() ? course.getName().trim() : cleanKey);
-                    c.setCode(cleanKey.toUpperCase());
+                    c.setCode(cleanKey);
                     c.setDepartment(dept);
                     return courseRepository.save(c);
                 });

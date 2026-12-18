@@ -82,7 +82,7 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     document.body.innerHTML = `
       <form id="addStudentForm">
         <input id="rsDept" value="CSE" />
-        <input id="rsCourse" value="BTECH-CSE" />
+        <input id="rsCourse" value="BE-CSE" />
         <input id="rsSection" value="II CSE C" />
         <input id="rsSemester" value="1" />
         <select id="rsEntryType">
@@ -385,5 +385,23 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     expect(rowB.normalCount).toBe(0);
     expect(rowB.absentLeaveCount).toBe(0);
     expect(model.detailRows.every((r) => r.isInterchange === true)).toBe(true);
+  });
+
+  it('maps Indian engineering departments to accurate B.E. vs B.Tech. course codes', () => {
+    loadFrontendWithMocks();
+    expect(window.resolveIndianDegreeCourse('CSE')).toBe('BE-CSE');
+    expect(window.resolveIndianDegreeCourse('IT')).toBe('BTECH-IT');
+    expect(window.resolveIndianDegreeCourse('AI&DS')).toBe('BTECH-AIDS');
+    expect(window.resolveIndianDegreeCourse('AI&ML')).toBe('BE-AIML');
+    expect(window.resolveIndianDegreeCourse('ECE')).toBe('BE-ECE');
+    expect(window.resolveIndianDegreeCourse('EEE')).toBe('BE-EEE');
+    expect(window.resolveIndianDegreeCourse('MECH')).toBe('BE-MECH');
+    expect(window.resolveIndianDegreeCourse('Mechanical Engineering')).toBe('BE-MECH');
+    expect(window.resolveIndianDegreeCourse('CIVIL')).toBe('BE-CIVIL');
+    expect(window.resolveIndianDegreeCourse('CSBS')).toBe('BTECH-CSBS');
+    expect(window.resolveIndianDegreeCourse('CCE')).toBe('BE-CCE');
+    expect(window.normalizeIndianCourseCode('BTECH-CSE', 'CSE')).toBe('BE-CSE');
+    expect(window.normalizeIndianCourseCode('BE-IT', 'IT')).toBe('BTECH-IT');
+    expect(window.normalizeIndianCourseCode('ME-CSE', 'CSE')).toBe('ME-CSE');
   });
 });

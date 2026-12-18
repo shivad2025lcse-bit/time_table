@@ -3779,7 +3779,12 @@ function _parseQuizVisMeta(secObj) {
     else year = 'II';
 
     const dept = (secObj.departmentCode || (parts.length >= 2 ? parts[1] : 'CSE')).toUpperCase();
-    const classCode = secObj.classCode || ('BTECH-' + dept);
+    const fallbackClass = typeof window.resolveIndianDegreeCourse === 'function'
+        ? window.resolveIndianDegreeCourse(dept)
+        : (['IT', 'AIDS', 'CSBS'].includes(dept) ? 'BTECH-' + dept : 'BE-' + dept);
+    const classCode = typeof window.normalizeIndianCourseCode === 'function'
+        ? window.normalizeIndianCourseCode(secObj.classCode || '', dept)
+        : (secObj.classCode || fallbackClass);
     const secCode = (secObj.sectionIdentifier || (parts.length >= 3 ? parts.slice(2).join(' ') : name)).toUpperCase();
 
     return {
@@ -3849,7 +3854,11 @@ function _updateQuizCascadeDependent(prefix, items) {
     if (classSel) {
         const prevClass = classSel.value;
         const classes = new Set(byDeptYear.map(s => s.classCode).filter(Boolean));
-        if (classes.size === 0) classes.add('BTECH-' + dept);
+        if (classes.size === 0) {
+            classes.add(typeof window.resolveIndianDegreeCourse === 'function'
+                ? window.resolveIndianDegreeCourse(dept)
+                : (['IT', 'AIDS', 'CSBS'].includes(dept) ? 'BTECH-' + dept : 'BE-' + dept));
+        }
         classSel.innerHTML = '<option value="">All Classes</option>' +
             Array.from(classes).sort().map(c => `<option value="${c}">${c}</option>`).join('');
         if (prevClass && classes.has(prevClass)) classSel.value = prevClass;

@@ -986,17 +986,8 @@ public class FacultyTimetableSyncService {
 
         Course course = null;
         if (courseRepository != null && dept != null) {
-            final Department resolvedDept = dept;
-            String courseCode = "BTECH-" + resolvedDept.getCode().replaceAll("[^A-Za-z0-9]", "");
-            course = courseRepository.findByCode(courseCode)
-                    .or(() -> courseRepository.findByName(courseCode))
-                    .orElseGet(() -> {
-                        Course c = new Course();
-                        c.setCode(courseCode);
-                        c.setName("B.Tech " + resolvedDept.getName());
-                        c.setDepartment(resolvedDept);
-                        return courseRepository.save(c);
-                    });
+            course = com.smarttimetable.common.util.IndianDegreeUtils
+                    .resolveOrCreateCourse(courseRepository, dept, null);
         }
         if (course == null) {
             return null;

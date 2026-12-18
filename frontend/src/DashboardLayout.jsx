@@ -1394,7 +1394,7 @@ export default function DashboardLayout() {
                                                                 </div>
                                                                 <div className="col-md-3">
                                                                     <label className="form-label small">Class <span className="text-danger">*</span></label>
-                                                                    <input type="text" id="rsCourse" list="courseDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. BTECH-CSE" autoComplete="off" />
+                                                                    <input type="text" id="rsCourse" list="courseDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. BE-CSE" autoComplete="off" />
                                                                 </div>
                                                                 <div className="col-md-3">
                                                                     <label className="form-label small">Section <span className="text-danger">*</span></label>
@@ -1480,6 +1480,8 @@ export default function DashboardLayout() {
                                                                         <option value="ECE">ECE - Electronics & Comm</option>
                                                                         <option value="EEE">EEE - Electrical & Electronics</option>
                                                                         <option value="MECH">MECH - Mechanical Engg</option>
+                                                                        <option value="CIVIL">CIVIL - Civil Engg</option>
+                                                                        <option value="AIML">AI&ML - CSE (AI & ML)</option>
                                                                     </datalist>
                                                                 </div>
                                                                 <div className="mb-2">
@@ -3002,7 +3004,7 @@ export default function DashboardLayout() {
                                                         </div>
                                                         <div className="col-md-3">
                                                             <label className="form-label small">Class <span className="text-danger">*</span></label>
-                                                            <input type="text" id="msCourse" list="courseDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. BTECH-CSE" autoComplete="off" />
+                                                            <input type="text" id="msCourse" list="courseDatalist" className="form-control form-control-sm bg-dark text-white border-secondary" required placeholder="e.g. BE-CSE" autoComplete="off" />
                                                             <datalist id="courseDatalist"></datalist>
                                                         </div>
                                                         <div className="col-md-3">
@@ -3734,6 +3736,7 @@ export default function DashboardLayout() {
                                                             <option value="MECH">MECH</option>
                                                             <option value="AIML">AIML</option>
                                                             <option value="AIDS">AIDS</option>
+                                                            <option value="CIVIL">CIVIL</option>
                                                             <option value="CSBS">CSBS</option>
                                                         </select>
                                                     </div>

@@ -28,6 +28,7 @@ import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.admin.repository.TimeSlotRepository;
 import com.smarttimetable.advisor.repository.TimetableRepository;
 import com.smarttimetable.common.repository.UserRepository;
+import com.smarttimetable.common.util.IndianDegreeUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -89,6 +90,7 @@ public class DataInitializerService implements CommandLineRunner {
     @Transactional
     public void run(String... args) throws Exception {
         if (userRepository.count() > 0) {
+            IndianDegreeUtils.migrateLegacyCourses(courseRepository, sectionRepository, studentRepository);
             return; // Data already initialized
         }
 
@@ -113,18 +115,25 @@ public class DataInitializerService implements CommandLineRunner {
         // 2. Create Academic Year
         AcademicYear acYear = academicYearRepository.save(new AcademicYear("2026-2027", true));
 
-        // 3. Create Departments: CSE, IT, AI & DS, AI & ML, ECE
+        // 3. Create Departments: CSE, IT, AI & DS, AI & ML, ECE, EEE, MECH, CIVIL
         Department cseDept = departmentRepository.save(new Department("CSE", "Computer Science & Engineering"));
         Department itDept = departmentRepository.save(new Department("IT", "Information Technology"));
         Department aidsDept = departmentRepository.save(new Department("AI & DS", "Artificial Intelligence & Data Science"));
         Department aimlDept = departmentRepository.save(new Department("AI & ML", "Artificial Intelligence & Machine Learning"));
         Department eceDept = departmentRepository.save(new Department("ECE", "Electronics & Communication Engineering"));
+        Department eeeDept = departmentRepository.save(new Department("EEE", "Electrical & Electronics Engineering"));
+        Department mechDept = departmentRepository.save(new Department("MECH", "Mechanical Engineering"));
+        Department civilDept = departmentRepository.save(new Department("CIVIL", "Civil Engineering"));
 
-        // 4. Create Courses
-        Course cseCourse = courseRepository.save(new Course("BTECH-CSE", "B.E. Computer Science and Engineering", cseDept));
-        Course itCourse = courseRepository.save(new Course("BTECH-IT", "B.Tech Information Technology", itDept));
-        Course aidsCourse = courseRepository.save(new Course("BTECH-AIDS", "B.Tech AI & Data Science", aidsDept));
-        Course aimlCourse = courseRepository.save(new Course("BTECH-AIML", "B.Tech AI & Machine Learning", aimlDept));
+        // 4. Create Courses (Indian B.E. vs B.Tech. classification)
+        Course cseCourse = courseRepository.save(new Course("BE-CSE", "B.E. Computer Science and Engineering", cseDept));
+        Course itCourse = courseRepository.save(new Course("BTECH-IT", "B.Tech. Information Technology", itDept));
+        Course aidsCourse = courseRepository.save(new Course("BTECH-AIDS", "B.Tech. Artificial Intelligence & Data Science", aidsDept));
+        Course aimlCourse = courseRepository.save(new Course("BE-AIML", "B.E. CSE (Artificial Intelligence & Machine Learning)", aimlDept));
+        Course eceCourse = courseRepository.save(new Course("BE-ECE", "B.E. Electronics and Communication Engineering", eceDept));
+        Course eeeCourse = courseRepository.save(new Course("BE-EEE", "B.E. Electrical and Electronics Engineering", eeeDept));
+        Course mechCourse = courseRepository.save(new Course("BE-MECH", "B.E. Mechanical Engineering", mechDept));
+        Course civilCourse = courseRepository.save(new Course("BE-CIVIL", "B.E. Civil Engineering", civilDept));
         Course meCseCourse = courseRepository.save(new Course("ME-CSE", "M.E. Computer Science and Engineering", cseDept));
 
         // 5. Create Teachers

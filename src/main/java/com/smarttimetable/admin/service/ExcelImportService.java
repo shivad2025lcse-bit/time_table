@@ -369,16 +369,8 @@ public class ExcelImportService {
                     return departmentRepository.save(d);
                 });
 
-        String courseCode = "BTECH-" + dept.getCode().replaceAll("[^A-Za-z0-9]", "");
-        Course course = courseRepository.findByCode(courseCode)
-                .or(() -> courseRepository.findByName(courseCode))
-                .orElseGet(() -> {
-                    Course c = new Course();
-                    c.setCode(courseCode);
-                    c.setName("B.Tech " + dept.getName());
-                    c.setDepartment(dept);
-                    return courseRepository.save(c);
-                });
+        Course course = com.smarttimetable.common.util.IndianDegreeUtils
+                .resolveOrCreateCourse(courseRepository, dept, null);
 
         Section created = new Section();
         created.setSectionName(sectionName.trim());
@@ -795,17 +787,9 @@ public class ExcelImportService {
                     return departmentRepository.save(d);
                 });
 
-        // 2. Resolve or create Course
-        String courseCode = "BTECH-" + dept.getCode().replaceAll("[^A-Za-z0-9]", "");
-        Course course = courseRepository.findByCode(courseCode)
-                .or(() -> courseRepository.findByName(courseCode))
-                .orElseGet(() -> {
-                    Course c = new Course();
-                    c.setCode(courseCode);
-                    c.setName("B.Tech " + dept.getName());
-                    c.setDepartment(dept);
-                    return courseRepository.save(c);
-                });
+        // 2. Resolve or create Course using Indian B.E. / B.Tech. convention
+        Course course = com.smarttimetable.common.util.IndianDegreeUtils
+                .resolveOrCreateCourse(courseRepository, dept, null);
 
         // 3. Resolve or create Section
         Section section = sectionRepository.findBySectionName(targetSectionName).orElseGet(() -> {
