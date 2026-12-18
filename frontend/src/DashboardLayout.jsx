@@ -2186,6 +2186,7 @@ export default function DashboardLayout() {
                                                                             id="interchangeDateInput"
                                                                             min={(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()}
                                                                             className="form-control form-control-sm bg-dark text-white border-secondary"
+                                                                            onKeyDown={() => window.onInterchangeDateKeyDown?.()}
                                                                             onInput={() => window.onInterchangeDateInput?.()}
                                                                             onChange={() => window.onInterchangeDateChange?.()}
                                                                             onBlur={() => window.onInterchangeDateBlur?.()}

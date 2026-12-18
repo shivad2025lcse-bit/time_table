@@ -405,29 +405,42 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     expect(window.normalizeIndianCourseCode('ME-CSE', 'CSE')).toBe('ME-CSE');
   });
 
-  it('blocks past dates in interchangeDateInput while preserving valid future keyboard dates', () => {
+  it('preserves multi-digit keyboard future dates while rejecting past dates on blur/idle', () => {
     document.body.innerHTML = `
-      <input type="date" id="interchangeDateInput" value="2099-12-20" />
+      <input type="date" id="interchangeDateInput" min="2026-12-18" value="2026-12-18" />
       <select id="interchangeMyPeriodSelect"></select>
       <select id="interchangeTargetSlotSelect"></select>
+      <button type="submit" id="submitPeriodInterchangeBtn"></button>
       <div id="interchangeFormStatusNote" class="d-none"></div>
     `;
     loadFrontendWithMocks();
 
     const today = window.todayDateStr();
     const input = document.getElementById('interchangeDateInput');
-    input.value = '2020-01-01';
-    input.focus();
-    window.onInterchangeDateInput();
-    // Typed past date must immediately be rejected and reset to today
-    expect(input.value).toBe(today);
-    expect(input.getAttribute('min')).toBe(today);
+    const submitBtn = document.getElementById('submitPeriodInterchangeBtn');
+    input.setAttribute('min', today);
 
-    // Valid future date typed while focused is preserved without premature reset
+    // Simulate typing first digit '2' on the way to '25' -> browser transiently sets day 02
     input.focus();
+    input.value = '2026-12-02';
+    window.onInterchangeDateKeyDown();
+    window.onInterchangeDateInput();
+    expect(input.value).toBe('2026-12-02');
+    expect(submitBtn.disabled).toBe(true);
+
+    // Completing second digit '5' (future date 2099-12-25) keeps typed value & re-enables submit
     input.value = '2099-12-25';
+    window.onInterchangeDateKeyDown();
     window.onInterchangeDateChange();
     expect(input.value).toBe('2099-12-25');
+    expect(submitBtn.disabled).toBe(false);
+
+    // Leaving a typed past date resets to today on blur
+    input.value = '2020-01-01';
+    input.blur();
+    window.onInterchangeDateBlur();
+    expect(input.value).toBe(today);
+    expect(input.getAttribute('min')).toBe(today);
   });
 
   it('shows exact notification count on the header bell badge per role (Faculty, Student, Admin)', () => {

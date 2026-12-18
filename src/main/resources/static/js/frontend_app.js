@@ -27527,6 +27527,7 @@ async function initSubstitutionModal() {
     // =========================================================================
     let _interchangeDayData = null;
     let _interchangeDateTimer = null;
+    let _interchangePastSnapTimer = null;
 
     function _populateInterchangeTargetSelect() {
         const mySel = document.getElementById('interchangeMyPeriodSelect');
@@ -27715,8 +27716,7 @@ async function initSubstitutionModal() {
         const origTargetDate = targetDate;
         if (!_isValidFutureOrTodayInterchangeIso(origTargetDate) || origTargetDate < today) {
             targetDate = today;
-            const curElVal = dateEl ? String(dateEl.value || '').trim() : '';
-            if (dateEl && (!isFocused || (curElVal && curElVal < today))) {
+            if (dateEl && !isFocused) {
                 dateEl.value = today;
             }
         }
@@ -27762,9 +27762,17 @@ async function initSubstitutionModal() {
         }
     };
 
+    window.onInterchangeDateKeyDown = function () {
+        if (_interchangePastSnapTimer) {
+            clearTimeout(_interchangePastSnapTimer);
+            _interchangePastSnapTimer = null;
+        }
+    };
+
     window.onInterchangeDateChange = function () {
         const dateEl = document.getElementById('interchangeDateInput');
         const noteEl = document.getElementById('interchangeFormStatusNote');
+        const submitBtn = document.getElementById('submitPeriodInterchangeBtn');
         if (!dateEl) return;
         const today = todayDateStr();
         const isFocused = document.activeElement === dateEl;
@@ -27772,14 +27780,55 @@ async function initSubstitutionModal() {
             dateEl.setAttribute('min', today);
         }
         const raw = String(dateEl.value || '').trim();
-        if (!_isValidFutureOrTodayInterchangeIso(raw)) return;
+        if (!_isValidFutureOrTodayInterchangeIso(raw)) {
+            if (_interchangeDateTimer) {
+                clearTimeout(_interchangeDateTimer);
+                _interchangeDateTimer = null;
+            }
+            if (submitBtn) submitBtn.disabled = false;
+            return;
+        }
         if (raw < today) {
             if (_interchangeDateTimer) {
                 clearTimeout(_interchangeDateTimer);
                 _interchangeDateTimer = null;
             }
+            if (_interchangePastSnapTimer) {
+                clearTimeout(_interchangePastSnapTimer);
+                _interchangePastSnapTimer = null;
+            }
+            if (submitBtn) submitBtn.disabled = true;
+            if (isFocused) {
+                // Allow multi-digit keyboard entry (e.g. typing "2" then "5" for 25, or "05-01-2027")
+                // without resetting .value mid-typing; reset only after user stops typing or blurs.
+                if (noteEl) {
+                    noteEl.innerHTML = `<span class="text-danger fw-semibold"><i class="fa-solid fa-ban me-1"></i>Past dates cannot be selected. Continue typing a future date or select ${escapeHtml(today)} or later.</span>`;
+                    noteEl.classList.remove('d-none');
+                }
+                _interchangePastSnapTimer = setTimeout(() => {
+                    _interchangePastSnapTimer = null;
+                    const elNow = document.getElementById('interchangeDateInput');
+                    const btnNow = document.getElementById('submitPeriodInterchangeBtn');
+                    const noteNow = document.getElementById('interchangeFormStatusNote');
+                    const curToday = todayDateStr();
+                    const curVal = String(elNow?.value || '').trim();
+                    if (elNow && curVal && _isValidFutureOrTodayInterchangeIso(curVal) && curVal < curToday) {
+                        elNow.value = curToday;
+                        elNow.setAttribute('min', curToday);
+                        if (btnNow) btnNow.disabled = false;
+                        if (noteNow) {
+                            noteNow.innerHTML = '<span class="text-warning fw-semibold"><i class="fa-solid fa-ban me-1"></i>Past date blocked — reset to today. Only present or future dates are allowed.</span>';
+                            noteNow.classList.remove('d-none');
+                        }
+                        window.showToast?.('Invalid Date', 'Past dates cannot be selected. Only present or future dates are allowed.', 'warning');
+                        window.refreshPeriodInterchangeTab?.(curToday);
+                    }
+                }, 1200);
+                return;
+            }
             dateEl.value = today;
             dateEl.setAttribute('min', today);
+            if (submitBtn) submitBtn.disabled = false;
             if (noteEl) {
                 noteEl.innerHTML = '<span class="text-danger fw-semibold"><i class="fa-solid fa-ban me-1"></i>Past dates cannot be selected. Only present or future dates are allowed for Period Interchange.</span>';
                 noteEl.classList.remove('d-none');
@@ -27788,19 +27837,23 @@ async function initSubstitutionModal() {
             window.refreshPeriodInterchangeTab?.(today);
             return;
         }
+        if (_interchangePastSnapTimer) {
+            clearTimeout(_interchangePastSnapTimer);
+            _interchangePastSnapTimer = null;
+        }
+        if (submitBtn) submitBtn.disabled = false;
+        if (noteEl && /Past date/i.test(noteEl.textContent || '')) {
+            noteEl.innerHTML = '';
+            noteEl.classList.add('d-none');
+        }
         if (_interchangeDateTimer) clearTimeout(_interchangeDateTimer);
         if (isFocused) {
             _interchangeDateTimer = setTimeout(() => {
                 const elNow = document.getElementById('interchangeDateInput');
                 const latest = String(elNow?.value || '').trim();
                 const curToday = todayDateStr();
-                if (_isValidFutureOrTodayInterchangeIso(latest)) {
-                    if (latest < curToday) {
-                        if (elNow) elNow.value = curToday;
-                        window.refreshPeriodInterchangeTab?.(curToday);
-                    } else {
-                        window.refreshPeriodInterchangeTab?.(latest);
-                    }
+                if (_isValidFutureOrTodayInterchangeIso(latest) && latest >= curToday) {
+                    window.refreshPeriodInterchangeTab?.(latest);
                 }
             }, 250);
         } else {
@@ -27815,12 +27868,18 @@ async function initSubstitutionModal() {
             clearTimeout(_interchangeDateTimer);
             _interchangeDateTimer = null;
         }
+        if (_interchangePastSnapTimer) {
+            clearTimeout(_interchangePastSnapTimer);
+            _interchangePastSnapTimer = null;
+        }
         const dateEl = document.getElementById('interchangeDateInput');
+        const submitBtn = document.getElementById('submitPeriodInterchangeBtn');
         if (!dateEl) return;
         const today = todayDateStr();
         if (dateEl.getAttribute('min') !== today) {
             dateEl.setAttribute('min', today);
         }
+        if (submitBtn) submitBtn.disabled = false;
         let val = String(dateEl.value || '').trim();
         if (!_isValidFutureOrTodayInterchangeIso(val)) {
             dateEl.value = today;
