@@ -37,11 +37,25 @@ public class AcademicCalendarService {
 
     private static final Pattern YEAR_PAIR_PATTERN = Pattern.compile("\\b(20\\d{2})\\s*[-–/]\\s*(20\\d{2})\\b");
     private static final Pattern DMY_RANGE_PATTERN = Pattern.compile(
-            "(\\d{1,2}[./-]\\d{1,2}[./-]20\\d{2})\\s+(?:to|[-–])\\s+(\\d{1,2}[./-]\\d{1,2}[./-]20\\d{2})",
+            "(\\d{1,2}[./-]\\d{1,2}[./-]20\\d{2}|\\d{1,2}[./-]\\d{1,2}[./-]\\d{2}|\\d{1,2}(?:st|nd|rd|th)?\\s+[A-Za-z]{3,9}\\.?\\s+20\\d{2}|[A-Za-z]{3,9}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+20\\d{2})\\s*(?:to|till|thru|through|[-–—]|&)\\s*(\\d{1,2}[./-]\\d{1,2}[./-]20\\d{2}|\\d{1,2}[./-]\\d{1,2}[./-]\\d{2}|\\d{1,2}(?:st|nd|rd|th)?\\s+[A-Za-z]{3,9}\\.?\\s+20\\d{2}|[A-Za-z]{3,9}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+20\\d{2})",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern MONTH_YEAR_PATTERN = Pattern.compile(
             "\\b(January|February|March|April|May|June|July|August|September|October|November|December)\\s+(20\\d{2})\\b",
             Pattern.CASE_INSENSITIVE);
+    private static final Map<String, Integer> MONTH_NAME_MAP = Map.ofEntries(
+            Map.entry("jan", 1), Map.entry("january", 1),
+            Map.entry("feb", 2), Map.entry("february", 2),
+            Map.entry("mar", 3), Map.entry("march", 3),
+            Map.entry("apr", 4), Map.entry("april", 4),
+            Map.entry("may", 5),
+            Map.entry("jun", 6), Map.entry("june", 6),
+            Map.entry("jul", 7), Map.entry("july", 7),
+            Map.entry("aug", 8), Map.entry("august", 8),
+            Map.entry("sep", 9), Map.entry("sept", 9), Map.entry("september", 9),
+            Map.entry("oct", 10), Map.entry("october", 10),
+            Map.entry("nov", 11), Map.entry("november", 11),
+            Map.entry("dec", 12), Map.entry("december", 12)
+    );
 
     public Optional<AcademicCalendar> getActiveCalendar() {
         return calendarRepository.findFirstByActiveTrueOrderByUpdatedAtDesc();
@@ -67,6 +81,26 @@ public class AcademicCalendarService {
             boolean allSaturdaysHoliday,
             boolean sundayHoliday,
             String holidaysJson,
+            String uploadedBy) throws Exception {
+        return createOrUploadCalendar(
+                file, title, academicYear, semesterType,
+                startDate, endDate, firstThirdSatHoliday, allSaturdaysHoliday, sundayHoliday,
+                holidaysJson, null, uploadedBy);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public AcademicCalendar createOrUploadCalendar(
+            MultipartFile file,
+            String title,
+            String academicYear,
+            String semesterType,
+            LocalDate startDate,
+            LocalDate endDate,
+            boolean firstThirdSatHoliday,
+            boolean allSaturdaysHoliday,
+            boolean sundayHoliday,
+            String holidaysJson,
+            String clientExtractedText,
             String uploadedBy) throws Exception {
 
         byte[] fileBytes = null;
@@ -96,18 +130,25 @@ public class AcademicCalendarService {
         }
 
         AcademicCalendar cal = new AcademicCalendar();
-        String extractedText = "";
+        StringBuilder combinedText = new StringBuilder();
         if (fileBytes != null && "application/pdf".equals(contentType)) {
-            extractedText = extractPdfTextSafely(fileBytes);
+            String pdfText = extractPdfTextSafely(fileBytes);
+            if (!pdfText.isBlank()) combinedText.append(pdfText).append('\n');
         }
+        if (clientExtractedText != null && !clientExtractedText.isBlank()) {
+            combinedText.append(clientExtractedText.trim()).append('\n');
+        }
+        String extractedText = combinedText.toString().trim();
 
         List<Map<String, Object>> parsedEntries = parseHolidaysList(holidaysJson);
         Map<String, Object> extractedMeta = extractMetadataFromText(extractedText);
 
-        if (parsedEntries.isEmpty() && !extractedText.isBlank()) {
+        if (!extractedText.isBlank()) {
             @SuppressWarnings("unchecked")
-            List<Map<String, Object>> fromPdf = (List<Map<String, Object>>) extractedMeta.get("holidays");
-            if (fromPdf != null) parsedEntries.addAll(fromPdf);
+            List<Map<String, Object>> fromText = (List<Map<String, Object>>) extractedMeta.get("holidays");
+            if (fromText != null && !fromText.isEmpty()) {
+                parsedEntries.addAll(fromText);
+            }
         }
         if (parsedEntries.isEmpty() && fileBytes != null && geminiApiKey != null && !geminiApiKey.isBlank()) {
             Map<String, Object> aiMeta = extractMetadataViaGemini(fileBytes, contentType);
@@ -259,6 +300,179 @@ public class AcademicCalendarService {
         return true;
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public AcademicCalendar applyPlanChange(Map<String, Object> body, String actorUsername) throws Exception {
+        if (body == null) {
+            throw new IllegalArgumentException("Plan change payload is required.");
+        }
+        String action = String.valueOf(body.getOrDefault("action", "CANCEL_HOLIDAY")).trim().toUpperCase(Locale.ENGLISH);
+        LocalDate fromDate = parseFlexibleIsoDate(body.get("fromDate") != null ? String.valueOf(body.get("fromDate")) : null);
+        LocalDate toDate = parseFlexibleIsoDate(body.get("toDate") != null ? String.valueOf(body.get("toDate")) : null);
+        if (fromDate == null) {
+            throw new IllegalArgumentException("A valid From Date is required.");
+        }
+        if (toDate == null || toDate.isBefore(fromDate)) {
+            toDate = fromDate;
+        }
+        List<Integer> targetYears = normalizeYearsList(body.get("years"));
+        String reason = body.get("reason") != null ? String.valueOf(body.get("reason")).trim() : "";
+
+        AcademicCalendar cal = getActiveCalendar().orElse(null);
+        if (cal == null) {
+            cal = createOrUploadCalendar(
+                    null,
+                    "Academic Calendar " + fromDate.getYear() + "-" + (fromDate.getYear() + 1),
+                    fromDate.getYear() + "-" + (fromDate.getYear() + 1),
+                    fromDate.getMonthValue() <= 5 ? "EVEN" : "ODD",
+                    null, null, true, false, true, "[]", null, actorUsername);
+        }
+
+        List<Map<String, Object>> currentList = parseHolidaysList(cal.getHolidaysJson());
+        List<Map<String, Object>> updatedList = new ArrayList<>();
+
+        if ("CANCEL_HOLIDAY".equals(action) || "WORKING".equals(action)) {
+            String workLabel = !reason.isBlank() ? reason : "Leave Cancelled — Working Day";
+            for (Map<String, Object> entry : currentList) {
+                if (entry == null) continue;
+                String eType = String.valueOf(entry.getOrDefault("type", "HOLIDAY")).trim().toUpperCase(Locale.ENGLISH);
+                LocalDate eStart = parseFlexibleIsoDate(entry.get("date") != null ? String.valueOf(entry.get("date")) : null);
+                LocalDate eEnd = parseFlexibleIsoDate(entry.get("endDate") != null ? String.valueOf(entry.get("endDate")) : null);
+                if (eEnd == null || (eStart != null && eEnd.isBefore(eStart))) eEnd = eStart;
+                List<Integer> eYears = normalizeYearsList(entry.get("years"));
+                boolean exactSameRangeAndYears = !"WORKING".equals(eType)
+                        && Objects.equals(eStart, fromDate)
+                        && Objects.equals(eEnd, toDate)
+                        && Objects.equals(eYears, targetYears);
+                if (exactSameRangeAndYears) {
+                    continue;
+                }
+                updatedList.add(entry);
+            }
+            Map<String, Object> workOverride = new LinkedHashMap<>();
+            workOverride.put("date", fromDate.toString());
+            workOverride.put("endDate", toDate.toString());
+            workOverride.put("label", workLabel);
+            workOverride.put("type", "WORKING");
+            if (!targetYears.isEmpty()) {
+                workOverride.put("years", targetYears);
+            }
+            updatedList.add(workOverride);
+        } else if ("EXTEND_HOLIDAY".equals(action) || "HOLIDAY".equals(action) || "ADD_HOLIDAY".equals(action)) {
+            String holLabel = !reason.isBlank() ? reason : "Extended / Declared Holiday";
+            boolean mergedIntoExisting = false;
+            for (Map<String, Object> entry : currentList) {
+                if (entry == null) continue;
+                String eType = String.valueOf(entry.getOrDefault("type", "HOLIDAY")).trim().toUpperCase(Locale.ENGLISH);
+                LocalDate eStart = parseFlexibleIsoDate(entry.get("date") != null ? String.valueOf(entry.get("date")) : null);
+                LocalDate eEnd = parseFlexibleIsoDate(entry.get("endDate") != null ? String.valueOf(entry.get("endDate")) : null);
+                if (eStart == null) continue;
+                if (eEnd == null || eEnd.isBefore(eStart)) eEnd = eStart;
+                List<Integer> eYears = normalizeYearsList(entry.get("years"));
+
+                // Drop conflicting WORKING override for identical/contained dates if Admin explicitly extends/declares HOLIDAY here
+                if ("WORKING".equals(eType) && Objects.equals(eYears, targetYears)
+                        && !eEnd.isBefore(fromDate) && !eStart.isAfter(toDate)) {
+                    continue;
+                }
+
+                if (!"WORKING".equals(eType) && Objects.equals(eYears, targetYears)
+                        && !toDate.isBefore(eStart) && !fromDate.isAfter(eEnd.plusDays(1))) {
+                    LocalDate mergedStart = eStart.isBefore(fromDate) ? eStart : fromDate;
+                    LocalDate mergedEnd = eEnd.isAfter(toDate) ? eEnd : toDate;
+                    Map<String, Object> merged = new LinkedHashMap<>(entry);
+                    merged.put("date", mergedStart.toString());
+                    merged.put("endDate", mergedEnd.toString());
+                    if (!reason.isBlank() && (merged.get("label") == null || String.valueOf(merged.get("label")).isBlank())) {
+                        merged.put("label", holLabel);
+                    }
+                    updatedList.add(merged);
+                    mergedIntoExisting = true;
+                    continue;
+                }
+                updatedList.add(entry);
+            }
+            if (!mergedIntoExisting) {
+                Map<String, Object> holEntry = new LinkedHashMap<>();
+                holEntry.put("date", fromDate.toString());
+                holEntry.put("endDate", toDate.toString());
+                holEntry.put("label", holLabel);
+                holEntry.put("type", "HOLIDAY");
+                if (!targetYears.isEmpty()) {
+                    holEntry.put("years", targetYears);
+                }
+                updatedList.add(holEntry);
+            }
+        } else {
+            throw new IllegalArgumentException("Unsupported Academic Calendar plan action: " + action);
+        }
+
+        cal.setHolidaysJson(objectMapper.writeValueAsString(normalizeHolidayEntries(updatedList)));
+        cal.setUpdatedAt(LocalDateTime.now());
+        return calendarRepository.save(cal);
+    }
+
+    public Integer extractStudyYearFromSection(String sectionName) {
+        if (sectionName == null || sectionName.isBlank()) return null;
+        String clean = sectionName.trim().toUpperCase(Locale.ENGLISH);
+        Matcher roman = Pattern.compile("^\\s*(IV|III|II|I)(?:\\b|\\s|-)").matcher(clean);
+        if (roman.find()) {
+            return switch (roman.group(1)) {
+                case "I" -> 1;
+                case "II" -> 2;
+                case "III" -> 3;
+                case "IV" -> 4;
+                default -> null;
+            };
+        }
+        Matcher numYr = Pattern.compile("\\b([1-4])(?:ST|ND|RD|TH)?\\s*(?:YEAR|YR)\\b").matcher(clean);
+        if (numYr.find()) {
+            return Integer.parseInt(numYr.group(1));
+        }
+        Matcher sem = Pattern.compile("\\bSEM(?:ESTER)?\\s*[-:]?\\s*([1-8])\\b").matcher(clean);
+        if (sem.find()) {
+            int s = Integer.parseInt(sem.group(1));
+            return ((s - 1) / 2) + 1;
+        }
+        return null;
+    }
+
+    private List<Integer> normalizeYearsList(Object rawYears) {
+        if (rawYears == null) return List.of();
+        TreeSet<Integer> yrs = new TreeSet<>();
+        if (rawYears instanceof Collection<?> col) {
+            for (Object item : col) {
+                parseYearTokenInto(String.valueOf(item), yrs);
+            }
+        } else {
+            String s = String.valueOf(rawYears).trim();
+            if (!s.isEmpty() && !"null".equalsIgnoreCase(s) && !"ALL".equalsIgnoreCase(s) && !"[]".equals(s)) {
+                for (String tok : s.replace("[", "").replace("]", "").split("[,;/\\s]+")) {
+                    parseYearTokenInto(tok, yrs);
+                }
+            }
+        }
+        return new ArrayList<>(yrs);
+    }
+
+    private void parseYearTokenInto(String token, Set<Integer> out) {
+        if (token == null) return;
+        String u = token.trim().toUpperCase(Locale.ENGLISH);
+        switch (u) {
+            case "1", "I", "1ST", "FIRST" -> out.add(1);
+            case "2", "II", "2ND", "SECOND" -> out.add(2);
+            case "3", "III", "3RD", "THIRD" -> out.add(3);
+            case "4", "IV", "4TH", "FOURTH", "FINAL" -> out.add(4);
+            default -> {}
+        }
+    }
+
+    private boolean entryAppliesToYear(Map<String, Object> entry, Integer targetYear) {
+        List<Integer> yrs = normalizeYearsList(entry != null ? entry.get("years") : null);
+        if (yrs.isEmpty()) return true;
+        if (targetYear == null) return false;
+        return yrs.contains(targetYear);
+    }
+
     public boolean isHolidayDate(LocalDate date) {
         if (date == null) return false;
         Optional<AcademicCalendar> active = getActiveCalendar();
@@ -268,8 +482,50 @@ public class AcademicCalendarService {
         return !Boolean.TRUE.equals(evaluateWorkingDay(active.get(), date).get("workingDay"));
     }
 
+    public boolean isHolidayDateForSection(LocalDate date, String sectionName) {
+        if (date == null) return false;
+        Optional<AcademicCalendar> active = getActiveCalendar();
+        if (active.isEmpty()) {
+            return date.getDayOfWeek() == java.time.DayOfWeek.SUNDAY;
+        }
+        return !Boolean.TRUE.equals(evaluateWorkingDayForSection(active.get(), date, sectionName).get("workingDay"));
+    }
+
     public Map<String, Object> evaluateWorkingDay(AcademicCalendar cal, LocalDate date) {
-        if (cal == null || date == null) {
+        return evaluateWorkingDay(cal, date, null);
+    }
+
+    public Map<String, Object> evaluateWorkingDayForSection(AcademicCalendar cal, LocalDate date, String sectionName) {
+        return evaluateWorkingDay(cal, date, extractStudyYearFromSection(sectionName));
+    }
+
+    public Map<String, Object> evaluateWorkingDayForTeacherYears(AcademicCalendar cal, LocalDate date, Collection<Integer> teacherYears) {
+        if (date == null) return Map.of("workingDay", true, "reason", "Working Day");
+        if (cal != null && teacherYears != null && !teacherYears.isEmpty()) {
+            String lastHolidayReason = null;
+            for (Integer yr : teacherYears) {
+                if (yr == null) continue;
+                Map<String, Object> yrEval = evaluateWorkingDay(cal, date, yr);
+                if (Boolean.TRUE.equals(yrEval.get("workingDay"))) {
+                    return Map.of("workingDay", true, "reason", "Working Day");
+                }
+                lastHolidayReason = String.valueOf(yrEval.getOrDefault("reason", "Holiday"));
+            }
+            if (lastHolidayReason != null) {
+                return Map.of("workingDay", false, "reason", lastHolidayReason);
+            }
+        }
+        return evaluateWorkingDay(cal, date, null);
+    }
+
+    public Map<String, Object> evaluateWorkingDay(AcademicCalendar cal, LocalDate date, Integer targetYear) {
+        if (date == null) {
+            return Map.of("workingDay", true, "reason", "Working Day");
+        }
+        if (cal == null) {
+            if (date.getDayOfWeek() == DayOfWeek.SUNDAY) {
+                return Map.of("workingDay", false, "reason", "Sunday Holiday");
+            }
             return Map.of("workingDay", true, "reason", "Working Day");
         }
         if (cal.getStartDate() != null && date.isBefore(cal.getStartDate())) {
@@ -282,6 +538,7 @@ public class AcademicCalendarService {
         List<Map<String, Object>> entries = parseHolidaysList(cal.getHolidaysJson());
         for (Map<String, Object> entry : entries) {
             if (!"WORKING".equalsIgnoreCase(String.valueOf(entry.get("type")))) continue;
+            if (!entryAppliesToYear(entry, targetYear)) continue;
             if (matchesHolidayDateRange(date, entry)) {
                 String lbl = String.valueOf(entry.getOrDefault("label", "Compensated Working Day"));
                 return Map.of("workingDay", true, "reason", lbl.isBlank() ? "Compensated Working Day" : lbl);
@@ -289,9 +546,13 @@ public class AcademicCalendarService {
         }
         for (Map<String, Object> entry : entries) {
             if ("WORKING".equalsIgnoreCase(String.valueOf(entry.get("type")))) continue;
+            if (!entryAppliesToYear(entry, targetYear)) continue;
             if (matchesHolidayDateRange(date, entry)) {
                 String lbl = String.valueOf(entry.getOrDefault("label", "Declared Holiday"));
-                return Map.of("workingDay", false, "reason", lbl.isBlank() ? "Declared Holiday" : lbl);
+                List<Integer> yrs = normalizeYearsList(entry.get("years"));
+                String yrTag = formatYearsTag(yrs);
+                String fullLbl = (lbl.isBlank() ? "Declared Holiday" : lbl) + (yrTag.isEmpty() || lbl.toUpperCase(Locale.ENGLISH).contains("YEAR") ? "" : " (" + yrTag + ")");
+                return Map.of("workingDay", false, "reason", fullLbl);
             }
         }
 
@@ -311,6 +572,21 @@ public class AcademicCalendarService {
             }
         }
         return Map.of("workingDay", true, "reason", "Working Day");
+    }
+
+    private String formatYearsTag(List<Integer> years) {
+        if (years == null || years.isEmpty()) return "";
+        List<String> labels = new ArrayList<>();
+        for (Integer y : years) {
+            labels.add(switch (y) {
+                case 1 -> "I Year";
+                case 2 -> "II Year";
+                case 3 -> "III Year";
+                case 4 -> "IV Year";
+                default -> y + " Year";
+            });
+        }
+        return String.join(", ", labels);
     }
 
     public boolean isWorkingDay(AcademicCalendar cal, LocalDate date) {
@@ -387,12 +663,17 @@ public class AcademicCalendarService {
             String type = raw.get("type") != null ? String.valueOf(raw.get("type")).trim().toUpperCase(Locale.ENGLISH) : "HOLIDAY";
             if (!"WORKING".equals(type)) type = "HOLIDAY";
 
+            List<Integer> years = normalizeYearsList(raw.get("years"));
+
             Map<String, Object> clean = new LinkedHashMap<>();
             clean.put("date", start.toString());
             clean.put("endDate", end.toString());
             clean.put("label", label);
             clean.put("type", type);
-            dedup.put(start + "__" + end + "__" + type, clean);
+            if (!years.isEmpty()) {
+                clean.put("years", years);
+            }
+            dedup.put(start + "__" + end + "__" + type + "__" + years, clean);
         }
         List<Map<String, Object>> out = new ArrayList<>(dedup.values());
         out.sort(Comparator.comparing(m -> String.valueOf(m.get("date"))));
@@ -444,44 +725,70 @@ public class AcademicCalendarService {
             out.put("endDate", lastMonth.withDayOfMonth(lastMonth.lengthOfMonth()));
         }
 
-        // Extract explicit vacation/holiday ranges such as "Winter Vacation ... from 25.12.2026 to 03.01.2027"
+        // Extract explicit vacation/holiday ranges such as "Winter Vacation for II Year from 25.12.2026 to 03.01.2027"
         Matcher rm = DMY_RANGE_PATTERN.matcher(text);
         while (rm.find()) {
-            LocalDate d1 = parseDmyDate(rm.group(1));
-            LocalDate d2 = parseDmyDate(rm.group(2));
+            LocalDate d1 = parseFlexibleIsoDate(rm.group(1));
+            LocalDate d2 = parseFlexibleIsoDate(rm.group(2));
             if (d1 != null && d2 != null && !d2.isBefore(d1)) {
-                int ctxStart = Math.max(0, rm.start() - 60);
-                String ctx = text.substring(ctxStart, rm.end()).toLowerCase(Locale.ENGLISH);
-                if (ctx.contains("vacation") || ctx.contains("holiday")) {
+                int ctxStart = Math.max(0, rm.start() - 140);
+                int ctxEnd = Math.min(text.length(), rm.end() + 140);
+                String ctxRaw = text.substring(ctxStart, ctxEnd);
+                String ctx = ctxRaw.toLowerCase(Locale.ENGLISH);
+                boolean isHolCtx = ctx.contains("vacation") || ctx.contains("holiday") || ctx.contains("leave")
+                        || ctx.contains("winter") || ctx.contains("summer") || ctx.contains("christmas")
+                        || ctx.contains("pongal") || ctx.contains("pooja") || ctx.contains("break")
+                        || ctx.contains("reopen") || ctx.contains("closed") || ctx.contains("working");
+                if (isHolCtx) {
+                    boolean isWorkOverride = ctx.contains("leave cancel") || ctx.contains("holiday cancel")
+                            || ctx.contains("compensated working") || ctx.contains("working saturday")
+                            || ctx.contains("declared working");
                     Map<String, Object> entry = new LinkedHashMap<>();
                     entry.put("date", d1.toString());
                     entry.put("endDate", d2.toString());
-                    entry.put("label", ctx.contains("winter") ? "Winter Vacation" : (ctx.contains("summer") ? "Summer Vacation" : "Vacation / Holiday"));
-                    entry.put("type", "HOLIDAY");
+                    String label = ctx.contains("winter")
+                            ? "Winter Holidays"
+                            : (ctx.contains("summer")
+                                ? "Summer Vacation"
+                                : (ctx.contains("pooja") ? "Pooja Holidays"
+                                    : (ctx.contains("pongal") ? "Pongal Holidays"
+                                        : (isWorkOverride ? "Compensated Working Day" : "Declared Holiday / Leave"))));
+                    List<Integer> yrs = extractYearsFromContext(ctxRaw);
+                    entry.put("label", label);
+                    entry.put("type", isWorkOverride ? "WORKING" : "HOLIDAY");
+                    if (!yrs.isEmpty()) entry.put("years", yrs);
                     holidays.add(entry);
                 }
             }
         }
 
-        // Extract explicit single-date festival / pooja / vacation holidays (e.g. "25.12.2026 - Christmas Holiday")
-        Pattern singleDmyPat = Pattern.compile("\\b(\\d{1,2}[./-]\\d{1,2}[./-]20\\d{2})\\b");
+        // Extract explicit single-date festival / pooja / vacation / working override lines
+        Pattern singleDatePat = Pattern.compile(
+                "\\b(\\d{1,2}[./-]\\d{1,2}[./-]20\\d{2}|\\d{1,2}[./-]\\d{1,2}[./-]\\d{2}|\\d{1,2}(?:st|nd|rd|th)?\\s+[A-Za-z]{3,9}\\.?\\s+20\\d{2}|[A-Za-z]{3,9}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+20\\d{2})\\b",
+                Pattern.CASE_INSENSITIVE);
         Pattern holidayKeywords = Pattern.compile(
-                "(?i)\\b(holiday|christmas|pongal|bhogi|thiruvalluvar|uzhavar|thai\\s*poosam|republic\\s*day|good\\s*friday|ramzan|bakrid|muharram|may\\s*day|pooja|ayudha|diwali|deepavali|independence\\s*day|gandhi|new\\s*year|tamil\\s*new\\s*year|mahaveer)\\b");
+                "(?i)\\b(holiday|holidays|vacation|leave|christmas|pongal|bhogi|thiruvalluvar|uzhavar|thai\\s*poosam|republic\\s*day|good\\s*friday|ramzan|bakrid|muharram|may\\s*day|pooja|ayudha|saraswathi|vijayadashami|diwali|deepavali|independence\\s*day|gandhi|new\\s*year|tamil\\s*new\\s*year|mahaveer|easter|onam|working\\s*saturday|compensated\\s*working|leave\\s*cancel\\w*)\\b");
         for (String line : text.split("\\r?\\n")) {
             String trimmedLine = line.trim();
             if (trimmedLine.isEmpty()) continue;
             if (holidayKeywords.matcher(trimmedLine).find()) {
-                Matcher sm = singleDmyPat.matcher(trimmedLine);
-                String baseLabel = trimmedLine.replaceAll(singleDmyPat.pattern(), "").replaceAll("^[-–:\\s]+|[-–:\\s]+$", "").trim();
+                if (DMY_RANGE_PATTERN.matcher(trimmedLine).find()) continue;
+                Matcher sm = singleDatePat.matcher(trimmedLine);
+                String baseLabel = trimmedLine.replaceAll(singleDatePat.pattern(), "").replaceAll("^[-–:\\s]+|[-–:\\s]+$", "").trim();
                 if (baseLabel.isEmpty()) baseLabel = "Declared Holiday";
+                String lowLine = trimmedLine.toLowerCase(Locale.ENGLISH);
+                boolean isWorkLine = lowLine.contains("leave cancel") || lowLine.contains("holiday cancel")
+                        || lowLine.contains("compensated working") || lowLine.contains("working saturday");
+                List<Integer> yrs = extractYearsFromContext(trimmedLine);
                 while (sm.find()) {
-                    LocalDate d = parseDmyDate(sm.group(1));
+                    LocalDate d = parseFlexibleIsoDate(sm.group(1));
                     if (d != null) {
                         Map<String, Object> entry = new LinkedHashMap<>();
                         entry.put("date", d.toString());
                         entry.put("endDate", d.toString());
                         entry.put("label", baseLabel);
-                        entry.put("type", "HOLIDAY");
+                        entry.put("type", isWorkLine ? "WORKING" : "HOLIDAY");
+                        if (!yrs.isEmpty()) entry.put("years", yrs);
                         holidays.add(entry);
                     }
                 }
@@ -501,7 +808,8 @@ public class AcademicCalendarService {
             String prompt = "Extract this college Academic Calendar JSON ONLY (no markdown). Fields: "
                     + "academicYear (e.g. '2026-2027'), semesterType ('EVEN' or 'ODD'), "
                     + "startDate ('YYYY-MM-DD'), endDate ('YYYY-MM-DD'), "
-                    + "holidays (array of {date:'YYYY-MM-DD', endDate:'YYYY-MM-DD', label:string, type:'HOLIDAY'|'WORKING'}). "
+                    + "holidays (array of {date:'YYYY-MM-DD', endDate:'YYYY-MM-DD', label:string, type:'HOLIDAY'|'WORKING', years:number[]}). "
+                    + "If a holiday/leave applies to specific year(s) like II Year / 2nd Year, set years:[2] (empty [] for all years). "
                     + "Include all festival holidays, pooja holidays, Christmas, Pongal, Republic Day, Good Friday, Tamil New Year, Bakrid, Muharram, May Day, vacations, and any Saturday Holiday or Compensated Working Saturday.";
             Map<String, Object> inlineData = Map.of(
                     "mime_type", contentType,
@@ -539,13 +847,38 @@ public class AcademicCalendarService {
         }
     }
 
+    private List<Integer> extractYearsFromContext(String context) {
+        if (context == null || context.isBlank()) return List.of();
+        String low = context.toLowerCase(Locale.ENGLISH);
+        if (low.contains("all year") || low.contains("all ug")) return List.of();
+        TreeSet<Integer> yrs = new TreeSet<>();
+        if (Pattern.compile("\\b(?:i|1st|first)\\s*(?:&|and|to|,)?\\s*(?:ii|2nd|second)?\\s*(?:year|yr)\\b").matcher(low).find()) {
+            if (Pattern.compile("\\b(?:i|1st|first)\\b").matcher(low).find()) yrs.add(1);
+        }
+        if (Pattern.compile("\\b(?:ii|2nd|second)\\s*(?:year|yr|semester\\s*(?:iii|iv|3|4))\\b|\\bfor\\s+(?:ii|2nd|second)\\s*(?:year|yr)?\\b").matcher(low).find()) {
+            yrs.add(2);
+        }
+        if (Pattern.compile("\\b(?:iii|3rd|third)\\s*(?:year|yr|semester\\s*(?:v|vi|5|6))\\b").matcher(low).find()) {
+            yrs.add(3);
+        }
+        if (Pattern.compile("\\b(?:iv|4th|fourth|final)\\s*(?:year|yr|semester\\s*(?:vii|viii|7|8))\\b").matcher(low).find()) {
+            yrs.add(4);
+        }
+        if (yrs.isEmpty() && Pattern.compile("\\bsem(?:ester)?\\s*(?:iii|iv|3|4)\\b").matcher(low).find()) {
+            yrs.add(2);
+        }
+        return new ArrayList<>(yrs);
+    }
+
     private LocalDate parseFlexibleIsoDate(String raw) {
         if (raw == null || raw.isBlank() || "null".equalsIgnoreCase(raw.trim())) return null;
         String clean = raw.trim();
         try {
             return LocalDate.parse(clean);
         } catch (DateTimeParseException ignored) {
-            return parseDmyDate(clean);
+            LocalDate dmy = parseDmyDate(clean);
+            if (dmy != null) return dmy;
+            return parseMonthNameDate(clean);
         }
     }
 
@@ -554,10 +887,36 @@ public class AcademicCalendarService {
         String normalized = raw.trim().replace('/', '.').replace('-', '.');
         for (DateTimeFormatter f : List.of(
                 DateTimeFormatter.ofPattern("d.M.yyyy"),
-                DateTimeFormatter.ofPattern("dd.MM.yyyy"))) {
+                DateTimeFormatter.ofPattern("dd.MM.yyyy"),
+                DateTimeFormatter.ofPattern("d.M.yy"),
+                DateTimeFormatter.ofPattern("dd.MM.yy"))) {
             try {
                 return LocalDate.parse(normalized, f);
             } catch (DateTimeParseException ignored) {}
+        }
+        return null;
+    }
+
+    private LocalDate parseMonthNameDate(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String clean = raw.trim().replaceAll("(\\d)(st|nd|rd|th)\\b", "$1").replace(".", "").replace(",", " ").replaceAll("\\s+", " ");
+        Matcher dmy = Pattern.compile("^(\\d{1,2})\\s+([A-Za-z]+)\\s+(20\\d{2})$").matcher(clean);
+        if (dmy.find()) {
+            Integer m = MONTH_NAME_MAP.get(dmy.group(2).toLowerCase(Locale.ENGLISH));
+            if (m != null) {
+                try {
+                    return LocalDate.of(Integer.parseInt(dmy.group(3)), m, Integer.parseInt(dmy.group(1)));
+                } catch (Exception ignored) {}
+            }
+        }
+        Matcher mdy = Pattern.compile("^([A-Za-z]+)\\s+(\\d{1,2})\\s+(20\\d{2})$").matcher(clean);
+        if (mdy.find()) {
+            Integer m = MONTH_NAME_MAP.get(mdy.group(1).toLowerCase(Locale.ENGLISH));
+            if (m != null) {
+                try {
+                    return LocalDate.of(Integer.parseInt(mdy.group(3)), m, Integer.parseInt(mdy.group(2)));
+                } catch (Exception ignored) {}
+            }
         }
         return null;
     }

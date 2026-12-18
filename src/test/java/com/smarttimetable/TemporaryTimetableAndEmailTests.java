@@ -3236,7 +3236,7 @@ class TemporaryTimetableAndEmailTests {
                     .andExpect(jsonPath("$[?(@.source=='interchange_request')]").isEmpty());
 
             // 5. Academic Calendar holiday blocks Period Interchange day-slots and request creation
-            LocalDate winterHoliday = todayTue.plusDays(5);
+            LocalDate winterHoliday = todayTue.plusDays(7);
             String winterHolJson = "[{\"date\":\"" + winterHoliday + "\",\"label\":\"Winter Vacation\",\"type\":\"HOLIDAY\"}]";
             com.smarttimetable.admin.entity.AcademicCalendar savedHolCal = academicCalendarService.createOrUploadCalendar(
                     null, "Holiday Interchange Block Test", "2026-2027", "EVEN",
@@ -3261,8 +3261,74 @@ class TemporaryTimetableAndEmailTests {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(holidayReqJson))
                         .andExpect(status().isBadRequest());
+
+                // 6. Non-admin cannot call Admin Plan Change endpoint; Admin can cancel holiday leave & extend leave
+                String adminJwt = jwtFor(adminUser);
+                String cancelPayload = String.format(
+                        "{\"action\":\"CANCEL_HOLIDAY\",\"fromDate\":\"%s\",\"toDate\":\"%s\",\"years\":[2],\"reason\":\"Leave Cancelled on Holiday\"}",
+                        winterHoliday, winterHoliday);
+                mockMvc.perform(post("/api/academic-calendar/plan-change")
+                                .header("Authorization", "Bearer " + fac1Jwt)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(cancelPayload))
+                        .andExpect(status().isForbidden());
+
+                mockMvc.perform(post("/api/academic-calendar/plan-change")
+                                .header("Authorization", "Bearer " + adminJwt)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(cancelPayload))
+                        .andExpect(status().isOk());
+
+                // Once Admin cancels leave, faculty can immediately access day-slots for II ZZC A
+                mockMvc.perform(get("/api/operations/interchange/day-slots")
+                                .param("date", winterHoliday.toString())
+                                .header("Authorization", "Bearer " + fac1Jwt))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.isHoliday").value(false))
+                        .andExpect(jsonPath("$.mySlots").isNotEmpty());
+
+                // Admin extends holiday -> blocks newly extended date again
+                LocalDate extendedDay = todayTue.plusDays(14);
+                String extendPayload = String.format(
+                        "{\"action\":\"EXTEND_HOLIDAY\",\"fromDate\":\"%s\",\"toDate\":\"%s\",\"years\":[2],\"reason\":\"Extended Winter Vacation\"}",
+                        winterHoliday, extendedDay);
+                mockMvc.perform(post("/api/academic-calendar/plan-change")
+                                .header("Authorization", "Bearer " + adminJwt)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(extendPayload))
+                        .andExpect(status().isOk());
+
+                mockMvc.perform(get("/api/operations/interchange/day-slots")
+                                .param("date", extendedDay.toString())
+                                .header("Authorization", "Bearer " + fac1Jwt))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.isHoliday").value(true));
             } finally {
                 academicCalendarService.deleteCalendar(savedHolCal.getId());
+            }
+
+            // 7. Image OCR extractedText parsing recognizes II Year date ranges (e.g. "Winter Holidays for II Year from 25.12.2026 to 03.01.2027")
+            org.springframework.mock.web.MockMultipartFile sampleImg = new org.springframework.mock.web.MockMultipartFile(
+                    "file",
+                    "cal.png",
+                    "image/png",
+                    new byte[]{1, 2, 3, 4});
+            String ocrCalResp = mockMvc.perform(multipart("/api/academic-calendar")
+                            .file(sampleImg)
+                            .param("title", "OCR Year Holiday Extraction")
+                            .param("academicYear", "2026-2027")
+                            .param("semesterType", "EVEN")
+                            .param("extractedText", "Academic Calendar 2026-2027\nWinter Holidays for II Year from 25.12.2026 to 03.01.2027")
+                            .header("Authorization", "Bearer " + jwtFor(adminUser)))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            Long ocrCalId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(ocrCalResp).get("id").asLong();
+            try {
+                com.smarttimetable.admin.entity.AcademicCalendar ocrCal = academicCalendarService.getCalendarById(ocrCalId).orElseThrow();
+                assertThat(academicCalendarService.evaluateWorkingDayForSection(ocrCal, LocalDate.of(2026, 12, 25), "II CSE C").get("workingDay")).isEqualTo(false);
+                assertThat(academicCalendarService.evaluateWorkingDayForSection(ocrCal, LocalDate.of(2026, 12, 25), "III CSE A").get("workingDay")).isEqualTo(true);
+            } finally {
+                academicCalendarService.deleteCalendar(ocrCalId);
             }
         } finally {
             timetableOperationsService.setCollegeClock(null);

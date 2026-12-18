@@ -1025,12 +1025,18 @@ public class TimetableOperationsService {
                 .toList();
     }
 
-    private String resolveInterchangeHolidayReason(LocalDate date) {
+    public String resolveInterchangeHolidayReason(LocalDate date) {
+        return resolveInterchangeHolidayReason(date, null);
+    }
+
+    public String resolveInterchangeHolidayReason(LocalDate date, String sectionName) {
         if (date == null) return null;
         if (academicCalendarService != null) {
             Optional<com.smarttimetable.admin.entity.AcademicCalendar> activeCal = academicCalendarService.getActiveCalendar();
             if (activeCal.isPresent()) {
-                Map<String, Object> eval = academicCalendarService.evaluateWorkingDay(activeCal.get(), date);
+                Map<String, Object> eval = (sectionName != null && !sectionName.isBlank())
+                        ? academicCalendarService.evaluateWorkingDayForSection(activeCal.get(), date, sectionName)
+                        : academicCalendarService.evaluateWorkingDay(activeCal.get(), date);
                 if (!Boolean.TRUE.equals(eval.get("workingDay"))) {
                     String reason = String.valueOf(eval.getOrDefault("reason", "Holiday"));
                     return reason.isBlank() ? "Academic Calendar Holiday" : reason;
@@ -1063,27 +1069,8 @@ public class TimetableOperationsService {
             pastOut.put("peerSlotsBySection", Map.of());
             return pastOut;
         }
-        String holidayReason = resolveInterchangeHolidayReason(date);
-        if (holidayReason != null) {
-            Map<String, Object> holOut = new LinkedHashMap<>();
-            holOut.put("date", date.toString());
-            holOut.put("dayOfWeek", dayName);
-            holOut.put("isToday", date.equals(today));
-            holOut.put("isHoliday", true);
-            holOut.put("holidayReason", holidayReason);
-            holOut.put("currentTime", collegeNowTime().withSecond(0).withNano(0).toString());
-            holOut.put("endedSlotsSkippedCount", 0);
-            holOut.put("allTodayPeriodsEnded", false);
-            holOut.put("facultyId", actor != null ? actor.getId() : null);
-            holOut.put("facultyName", actor != null ? resolveTeacherName(actor) : "");
-            holOut.put("mySlots", List.of());
-            holOut.put("peerSlotsBySection", Map.of());
-            return holOut;
-        }
         List<Teacher> allTeachers = teacherRepo.findAll();
-        List<TimetableEntry> dayEntries = "Sunday".equalsIgnoreCase(dayName)
-                ? List.of()
-                : getActiveEntriesForDay(dayName);
+        List<TimetableEntry> dayEntries = getActiveEntriesForDay(dayName);
 
         List<PeriodInterchangeRequest> pendingOnDate = interchangeRepo != null
                 ? interchangeRepo.findByDateOrderByCreatedAtDescIdDesc(date).stream()
@@ -1097,6 +1084,8 @@ public class TimetableOperationsService {
         List<Map<String, Object>> mySlots = new ArrayList<>();
         Map<String, List<Map<String, Object>>> peerSlotsBySection = new LinkedHashMap<>();
         int[] endedMySlotsCount = {0};
+        int[] holidaySkippedCount = {0};
+        String[] lastSectionHolidayReason = {null};
 
         if (actor != null) {
             dayEntries.stream()
@@ -1108,11 +1097,17 @@ public class TimetableOperationsService {
                         int slotNum = myEntry.getTimeSlot().getSlotNumber();
                         int pIdx = slotNum - 1;
                         Section secObj = myEntry.getSection();
+                        String secName = secObj.getSectionName();
+                        String secHolReason = resolveInterchangeHolidayReason(date, secName);
+                        if (secHolReason != null) {
+                            holidaySkippedCount[0]++;
+                            lastSectionHolidayReason[0] = secHolReason;
+                            return;
+                        }
                         if (hasPeriodEnded(date, secObj, myEntry.getTimeSlot(), slotNum)) {
                             endedMySlotsCount[0]++;
                             return;
                         }
-                        String secName = secObj.getSectionName();
                         String slotTiming = resolveSectionSlotTimingLabel(secObj, myEntry.getTimeSlot(), slotNum);
                         Map<String, Object> slotMap = new LinkedHashMap<>();
                         slotMap.put("sectionId", secObj.getId());
@@ -1182,13 +1177,22 @@ public class TimetableOperationsService {
                     });
         }
 
+        String globalHolidayReason = (mySlots.isEmpty() && holidaySkippedCount[0] == 0)
+                ? resolveInterchangeHolidayReason(date)
+                : null;
+        boolean allSlotsHoliday = (mySlots.isEmpty() && holidaySkippedCount[0] > 0)
+                || (mySlots.isEmpty() && globalHolidayReason != null);
+        String finalHolidayReason = holidaySkippedCount[0] > 0 ? lastSectionHolidayReason[0] : globalHolidayReason;
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("date", date.toString());
         out.put("dayOfWeek", dayName);
         out.put("isToday", date.equals(collegeToday()));
+        out.put("isHoliday", allSlotsHoliday);
+        out.put("holidayReason", finalHolidayReason);
+        out.put("holidaySkippedSlotsCount", holidaySkippedCount[0]);
         out.put("currentTime", collegeNowTime().withSecond(0).withNano(0).toString());
         out.put("endedSlotsSkippedCount", endedMySlotsCount[0]);
-        out.put("allTodayPeriodsEnded", date.equals(collegeToday()) && endedMySlotsCount[0] > 0 && mySlots.isEmpty());
+        out.put("allTodayPeriodsEnded", !allSlotsHoliday && date.equals(collegeToday()) && endedMySlotsCount[0] > 0 && mySlots.isEmpty());
         out.put("facultyId", actor != null ? actor.getId() : null);
         out.put("facultyName", actor != null ? resolveTeacherName(actor) : "");
         out.put("mySlots", mySlots);
@@ -1224,10 +1228,7 @@ public class TimetableOperationsService {
             throw new IllegalArgumentException("Period interchange requests can only be raised for today or a future date.");
         }
         String dayName = toInterchangeDayName(date);
-        if ("Sunday".equalsIgnoreCase(dayName)) {
-            throw new IllegalArgumentException("Period interchange cannot be raised for Sunday.");
-        }
-        String holidayReason = resolveInterchangeHolidayReason(date);
+        String holidayReason = resolveInterchangeHolidayReason(date, sectionName);
         if (holidayReason != null) {
             throw new IllegalArgumentException("Period interchange is disabled on Academic Calendar holidays (" + holidayReason + ").");
         }

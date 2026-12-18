@@ -76,13 +76,14 @@ public class AcademicCalendarController {
             @RequestParam(value = "allSaturdaysHoliday", required = false, defaultValue = "false") boolean allSaturdaysHoliday,
             @RequestParam(value = "sundayHoliday", required = false, defaultValue = "true") boolean sundayHoliday,
             @RequestParam(value = "holidaysJson", required = false) String holidaysJson,
+            @RequestParam(value = "extractedText", required = false) String extractedText,
             Authentication authentication) {
         try {
             String uploadedBy = authentication != null ? authentication.getName() : "admin";
             AcademicCalendar saved = calendarService.createOrUploadCalendar(
                     file, title, academicYear, semesterType,
                     startDate, endDate, firstThirdSatHoliday, allSaturdaysHoliday, sundayHoliday,
-                    holidaysJson, uploadedBy);
+                    holidaysJson, extractedText, uploadedBy);
             return ResponseEntity.ok(calendarService.toDto(saved));
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
@@ -100,6 +101,20 @@ public class AcademicCalendarController {
                     .orElseGet(() -> ResponseEntity.notFound().build());
         } catch (Exception ex) {
             return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Failed to update academic calendar."));
+        }
+    }
+
+    @PostMapping("/plan-change")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<?> applyPlanChange(@RequestBody Map<String, Object> body, Authentication authentication) {
+        try {
+            String adminUsername = authentication != null ? authentication.getName() : "admin";
+            AcademicCalendar saved = calendarService.applyPlanChange(body, adminUsername);
+            return ResponseEntity.ok(calendarService.toDto(saved));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+        } catch (Exception ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Failed to apply Academic Calendar plan change."));
         }
     }
 

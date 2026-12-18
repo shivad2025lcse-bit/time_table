@@ -164,6 +164,11 @@ public class TimetableOperationsController {
                                 || sub.getDay() == null || sub.getDay().isBlank() || sub.getPeriodIndex() == null) {
                         return ResponseEntity.badRequest().body(Map.of("error", "Date, day, sectionName, and periodIndex are required."));
                 }
+                String holidayReason = service.resolveInterchangeHolidayReason(sub.getDate(), sub.getSectionName());
+                if (holidayReason != null) {
+                        return ResponseEntity.badRequest().body(Map.of("error",
+                                        "Substitution is disabled on Academic Calendar holidays (" + holidayReason + ")."));
+                }
                 if (isFacultyRoleOnly(authentication)) {
                         Teacher self = resolveFacultyActor(authentication);
                         String targetOrig = sub.getOriginalFaculty();

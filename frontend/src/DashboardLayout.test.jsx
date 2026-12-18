@@ -376,6 +376,10 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(adminView.container.querySelector('#academicCalendarModal')).not.toBeNull();
     expect(adminView.container.querySelector('#adminAcademicCalendarUploadPanel')).not.toBeNull();
     expect(adminView.container.querySelector('#acadCalFileInput')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminCalendarPlanChangePanel')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminPlanCancelLeaveBtn')).not.toBeNull();
+    expect(adminView.container.querySelector('#adminPlanExtendLeaveBtn')).not.toBeNull();
+    expect(adminView.container.querySelector('#acadCalHolidayYearsSelect')).not.toBeNull();
     expect(adminView.container.querySelector('#academicCalendarUploadStatus')).not.toBeNull();
     expect(adminView.container.querySelector('#acadCalDefaultRuleBanner')).not.toBeNull();
     expect(adminView.container.querySelector('#acadCalFirstThirdSatCheck')).toBeNull();
@@ -391,6 +395,7 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(facultyCalendarLinks[0].querySelector('i').classList.contains('text-warning')).toBe(false);
     expect(facultyView.container.querySelector('#academicCalendarModal')).not.toBeNull();
     expect(facultyView.container.querySelector('#adminAcademicCalendarUploadPanel')).toBeNull();
+    expect(facultyView.container.querySelector('#adminCalendarPlanChangePanel')).toBeNull();
     expect(facultyView.container.querySelector('#acadCalFileInput')).toBeNull();
     cleanup();
 
@@ -398,6 +403,7 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(studentView.container.querySelector('#studentAcademicCalendarNavBtn')).not.toBeNull();
     expect(studentView.container.querySelector('#academicCalendarModal')).not.toBeNull();
     expect(studentView.container.querySelector('#adminAcademicCalendarUploadPanel')).toBeNull();
+    expect(studentView.container.querySelector('#adminCalendarPlanChangePanel')).toBeNull();
     expect(studentView.container.querySelector('#acadCalFileInput')).toBeNull();
   });
 

@@ -150,7 +150,7 @@ public class FacultyLeaveController {
                     .body(Map.of("error", "Past finished dates cannot be selected for leave. Faculty can only apply for leave on today or future working dates."));
         }
 
-        String holidayReason = getAcademicHolidayReason(date);
+        String holidayReason = getAcademicHolidayReason(date, teacher);
         if (holidayReason != null) {
             return ResponseEntity.badRequest()
                     .body(Map.of("error", "Leave / Mark Unavailable is disabled on " + holidayReason + " (" + date + ") per active Academic Calendar."));
@@ -196,7 +196,7 @@ public class FacultyLeaveController {
                         return ResponseEntity.badRequest()
                                 .body(Map.of("error", "Past finished dates cannot be selected for leave. Faculty can only apply for leave on today or future working dates."));
                     }
-                    String holReason = getAcademicHolidayReason(parsed);
+                    String holReason = getAcademicHolidayReason(parsed, teacher);
                     if (holReason != null) {
                         skippedHolidayReasons.add(parsed + ": " + holReason);
                     } else {
@@ -228,7 +228,7 @@ public class FacultyLeaveController {
                 return ResponseEntity.badRequest().body(Map.of("error", "Leave range cannot exceed 60 days at once."));
             }
             for (LocalDate d = fromDate; !d.isAfter(toDate); d = d.plusDays(1)) {
-                String holReason = getAcademicHolidayReason(d);
+                String holReason = getAcademicHolidayReason(d, teacher);
                 if (holReason != null) {
                     skippedHolidayReasons.add(d + ": " + holReason);
                 } else {
@@ -252,12 +252,48 @@ public class FacultyLeaveController {
         return ResponseEntity.ok(Map.of("count", saved.size(), "leaves", saved));
     }
 
-    private String getAcademicHolidayReason(LocalDate date) {
+    private java.util.Set<Integer> resolveTeacherTaughtYears(Teacher teacher, LocalDate date) {
+        java.util.Set<Integer> years = new java.util.LinkedHashSet<>();
+        if (teacher == null || academicCalendarService == null || timetableRepository == null) {
+            return years;
+        }
+        String dayName = date != null
+                ? date.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                : "";
+        List<TimetableEntry> allEntries = timetableRepository.findAll();
+        for (TimetableEntry e : allEntries) {
+            if (e == null || e.getSection() == null || e.getSection().getSectionName() == null) continue;
+            boolean matchesTeacher = (e.getTeacher() != null && Objects.equals(e.getTeacher().getId(), teacher.getId()))
+                    || (e.getAssignedFaculty() != null && teacher.getDisplayName() != null
+                            && e.getAssignedFaculty().trim().equalsIgnoreCase(teacher.getDisplayName().trim()))
+                    || (e.getAssignedFaculty() != null && teacher.getFirstName() != null
+                            && e.getAssignedFaculty().trim().equalsIgnoreCase(teacher.getFirstName().trim()));
+            if (!matchesTeacher) continue;
+            if (!dayName.isEmpty() && e.getDay() != null && !dayName.equalsIgnoreCase(e.getDay().trim())) continue;
+            Integer yr = academicCalendarService.extractStudyYearFromSection(e.getSection().getSectionName());
+            if (yr != null) years.add(yr);
+        }
+        if (years.isEmpty() && !dayName.isEmpty()) {
+            for (TimetableEntry e : allEntries) {
+                if (e == null || e.getSection() == null || e.getSection().getSectionName() == null) continue;
+                boolean matchesTeacher = (e.getTeacher() != null && Objects.equals(e.getTeacher().getId(), teacher.getId()))
+                        || (e.getAssignedFaculty() != null && teacher.getDisplayName() != null
+                                && e.getAssignedFaculty().trim().equalsIgnoreCase(teacher.getDisplayName().trim()));
+                if (!matchesTeacher) continue;
+                Integer yr = academicCalendarService.extractStudyYearFromSection(e.getSection().getSectionName());
+                if (yr != null) years.add(yr);
+            }
+        }
+        return years;
+    }
+
+    private String getAcademicHolidayReason(LocalDate date, Teacher teacher) {
         if (date == null) return null;
         if (academicCalendarService != null) {
             var activeCal = academicCalendarService.getActiveCalendar().orElse(null);
             if (activeCal != null) {
-                Map<String, Object> eval = academicCalendarService.evaluateWorkingDay(activeCal, date);
+                java.util.Set<Integer> taughtYears = resolveTeacherTaughtYears(teacher, date);
+                Map<String, Object> eval = academicCalendarService.evaluateWorkingDayForTeacherYears(activeCal, date, taughtYears);
                 if (!Boolean.TRUE.equals(eval.get("workingDay"))) {
                     return String.valueOf(eval.getOrDefault("reason", "Holiday"));
                 }

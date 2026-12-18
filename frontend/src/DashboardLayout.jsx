@@ -2186,7 +2186,6 @@ export default function DashboardLayout() {
                                                                             id="interchangeDateInput"
                                                                             min={(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()}
                                                                             className="form-control form-control-sm bg-dark text-white border-secondary"
-                                                                            onKeyDown={() => window.onInterchangeDateKeyDown?.()}
                                                                             onInput={() => window.onInterchangeDateInput?.()}
                                                                             onChange={() => window.onInterchangeDateChange?.()}
                                                                             onBlur={() => window.onInterchangeDateBlur?.()}
@@ -2644,20 +2643,30 @@ export default function DashboardLayout() {
                                                                         <label className="form-label small text-muted mb-1">To Date</label>
                                                                         <input id="acadCalHolidayToInput" type="date" className="form-control form-control-sm bg-dark text-white border-secondary" />
                                                                     </div>
-                                                                    <div className="col-md-4">
+                                                                    <div className="col-md-3">
                                                                         <label className="form-label small text-muted mb-1">Holiday / Event Name</label>
-                                                                        <input id="acadCalHolidayLabelInput" type="text" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Pooja Holiday / Pongal / Republic Day" />
+                                                                        <input id="acadCalHolidayLabelInput" type="text" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Pooja / Winter / II Year" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">Applicable Year</label>
+                                                                        <select id="acadCalHolidayYearsSelect" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="ALL">
+                                                                            <option value="ALL">All Years</option>
+                                                                            <option value="1">I Year Only</option>
+                                                                            <option value="2">II Year Only</option>
+                                                                            <option value="3">III Year Only</option>
+                                                                            <option value="4">IV Year Only</option>
+                                                                        </select>
                                                                     </div>
                                                                     <div className="col-md-2">
                                                                         <label className="form-label small text-muted mb-1">Day Type</label>
                                                                         <select id="acadCalHolidayTypeSelect" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="HOLIDAY">
                                                                             <option value="HOLIDAY">Holiday (Exclude)</option>
-                                                                            <option value="WORKING">Compensated Working Day (Include)</option>
+                                                                            <option value="WORKING">Compensated Working (Include)</option>
                                                                         </select>
                                                                     </div>
-                                                                    <div className="col-md-2">
+                                                                    <div className="col-md-1">
                                                                         <button type="button" id="acadCalAddHolidayBtn" className="btn btn-sm btn-outline-warning w-100 fw-semibold" onClick={() => window.addAcademicCalendarHolidayEntry?.()}>
-                                                                            <i className="fa-solid fa-plus me-1"></i> Add Entry
+                                                                            <i className="fa-solid fa-plus"></i>
                                                                         </button>
                                                                     </div>
                                                                 </div>
@@ -2665,6 +2674,47 @@ export default function DashboardLayout() {
                                                                 <div id="acadCalUpdateExistingRow" className="mt-2 text-end d-none">
                                                                     <button type="button" id="acadCalSaveChangesBtn" className="btn btn-sm btn-success fw-semibold" onClick={() => window.saveActiveAcademicCalendarChanges?.()}>
                                                                         <i className="fa-solid fa-floppy-disk me-1"></i> Save Rules &amp; Holidays to Active Calendar
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+
+                                                            <div id="adminCalendarPlanChangePanel" className="mt-3 p-3 rounded border border-warning bg-black bg-opacity-25">
+                                                                <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                                                                    <span className="small fw-bold text-warning">
+                                                                        <i className="fa-solid fa-calendar-pen me-1"></i> Admin Plan Change: Cancel Leave (Saturday / Pooja Holiday) or Extend Leave
+                                                                    </span>
+                                                                    <span className="badge bg-warning text-dark">Updates Leave, Interchange &amp; Coverage History</span>
+                                                                </div>
+                                                                <div className="row g-2 align-items-end">
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">From Date</label>
+                                                                        <input id="adminPlanFromDate" type="date" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">To Date</label>
+                                                                        <input id="adminPlanToDate" type="date" className="form-control form-control-sm bg-dark text-white border-secondary" />
+                                                                    </div>
+                                                                    <div className="col-md-2">
+                                                                        <label className="form-label small text-muted mb-1">Year Scope</label>
+                                                                        <select id="adminPlanYearScope" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="ALL">
+                                                                            <option value="ALL">All Years</option>
+                                                                            <option value="1">I Year Only</option>
+                                                                            <option value="2">II Year Only</option>
+                                                                            <option value="3">III Year Only</option>
+                                                                            <option value="4">IV Year Only</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    <div className="col-md-6">
+                                                                        <label className="form-label small text-muted mb-1">Reason / Calendar Revision Note</label>
+                                                                        <input id="adminPlanReasonInput" type="text" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Saturday Leave Cancelled / Pooja Holiday Working / Extended Winter Leave" />
+                                                                    </div>
+                                                                </div>
+                                                                <div className="d-flex flex-wrap gap-2 mt-2 justify-content-end">
+                                                                    <button type="button" id="adminPlanCancelLeaveBtn" className="btn btn-sm btn-success fw-semibold" onClick={() => window.submitAdminCalendarPlanChange?.('CANCEL_HOLIDAY')}>
+                                                                        <i className="fa-solid fa-calendar-check me-1"></i> Cancel Leave (Enable Working Day)
+                                                                    </button>
+                                                                    <button type="button" id="adminPlanExtendLeaveBtn" className="btn btn-sm btn-danger fw-semibold" onClick={() => window.submitAdminCalendarPlanChange?.('EXTEND_HOLIDAY')}>
+                                                                        <i className="fa-solid fa-calendar-plus me-1"></i> Extend / Declare Leave Holiday
                                                                     </button>
                                                                 </div>
                                                             </div>

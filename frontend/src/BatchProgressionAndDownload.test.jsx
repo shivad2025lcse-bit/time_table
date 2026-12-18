@@ -479,6 +479,33 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     expect(reasonInput.disabled).toBe(true);
     expect(submitBtn.disabled).toBe(true);
     expect(noteEl.textContent).toContain('Christmas Holiday');
+
+    // Year-specific holiday (II Year only) blocks II CSE C but keeps III CSE A working;
+    // Admin cancelling leave re-enables both Interchange & Coverage counting
+    const yearScopedCal = {
+      id: 2,
+      title: 'Year Scoped Calendar',
+      sundayHoliday: true,
+      firstThirdSatHoliday: true,
+      allSaturdaysHoliday: false,
+      holidays: [
+        { date: '2026-12-25', endDate: '2027-01-03', label: 'Winter Holidays', type: 'HOLIDAY', years: [2] }
+      ]
+    };
+    expect(window._evaluateDateAgainstAcademicCalendar('2026-12-25', yearScopedCal, 'II CSE C').workingDay).toBe(false);
+    expect(window._evaluateDateAgainstAcademicCalendar('2026-12-25', yearScopedCal, 'III CSE A').workingDay).toBe(true);
+
+    // Admin cancels leave for 2026-12-25..2026-12-26 -> becomes Working Day for II CSE C too
+    const updatedCal = {
+      ...yearScopedCal,
+      holidays: [
+        ...yearScopedCal.holidays,
+        { date: '2026-12-25', endDate: '2026-12-26', label: 'Leave Cancelled — Working Day', type: 'WORKING', years: [2] }
+      ]
+    };
+    expect(window._evaluateDateAgainstAcademicCalendar('2026-12-25', updatedCal, 'II CSE C').workingDay).toBe(true);
+    expect(window._evaluateDateAgainstAcademicCalendar('2026-12-26', updatedCal, 'II CSE C').workingDay).toBe(true);
+    expect(window._evaluateDateAgainstAcademicCalendar('2026-12-28', updatedCal, 'II CSE C').workingDay).toBe(false);
   });
 
   it('shows exact notification count on the header bell badge per role (Faculty, Student, Admin)', () => {
