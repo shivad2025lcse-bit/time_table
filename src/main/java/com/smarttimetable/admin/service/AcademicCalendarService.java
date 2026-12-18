@@ -8,6 +8,8 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -67,6 +69,33 @@ public class AcademicCalendarService {
 
     public Optional<AcademicCalendar> getCalendarById(Long id) {
         return calendarRepository.findById(id);
+    }
+
+    public byte[] renderPreviewPng(byte[] fileBytes, String contentType) {
+        return ScannedCalendarMatrixExtractor.renderFirstPageAsPng(fileBytes, contentType);
+    }
+
+    public byte[] renderPreviewPngById(Long id) {
+        AcademicCalendar cal = calendarRepository.findById(id).orElse(null);
+        if (cal == null || cal.getFileData() == null || cal.getFileData().length == 0) {
+            return null;
+        }
+        return ScannedCalendarMatrixExtractor.renderFirstPageAsPng(cal.getFileData(), cal.getContentType());
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    @Transactional(rollbackFor = Exception.class)
+    public void backfillEmptyMatrixCalendars() {
+        try {
+            for (AcademicCalendar cal : calendarRepository.findAll()) {
+                if (cal.getFileData() == null || cal.getFileData().length == 0) continue;
+                List<Map<String, Object>> existing = parseHolidaysList(cal.getHolidaysJson());
+                if (!existing.isEmpty()) continue;
+                reextractFromStoredFile(cal.getId(), null);
+            }
+        } catch (Exception ignored) {
+            // Never block application startup on optional background backfill
+        }
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -148,6 +177,17 @@ public class AcademicCalendarService {
             List<Map<String, Object>> fromText = (List<Map<String, Object>>) extractedMeta.get("holidays");
             if (fromText != null && !fromText.isEmpty()) {
                 parsedEntries.addAll(fromText);
+            }
+        }
+        if (fileBytes != null) {
+            List<Map<String, Object>> fromMatrix = ScannedCalendarMatrixExtractor.extractHolidays(
+                    fileBytes,
+                    contentType,
+                    startDate != null ? startDate : (LocalDate) extractedMeta.get("startDate"),
+                    academicYear != null ? academicYear : String.valueOf(extractedMeta.getOrDefault("academicYear", "")),
+                    semesterType != null ? semesterType : String.valueOf(extractedMeta.getOrDefault("semesterType", "")));
+            if (!fromMatrix.isEmpty()) {
+                parsedEntries.addAll(fromMatrix);
             }
         }
         if (parsedEntries.isEmpty() && fileBytes != null && geminiApiKey != null && !geminiApiKey.isBlank()) {
@@ -673,11 +713,54 @@ public class AcademicCalendarService {
             if (!years.isEmpty()) {
                 clean.put("years", years);
             }
-            dedup.put(start + "__" + end + "__" + type + "__" + years, clean);
+            String key = start + "__" + end + "__" + type + "__" + years;
+            Map<String, Object> prev = dedup.get(key);
+            if (prev != null && isGenericHolidayLabel(label) && !isGenericHolidayLabel(String.valueOf(prev.get("label")))) {
+                continue;
+            }
+            dedup.put(key, clean);
         }
-        List<Map<String, Object>> out = new ArrayList<>(dedup.values());
+        List<Map<String, Object>> merged = new ArrayList<>(dedup.values());
+        // Drop single-day generic matrix entries already covered by a specific or multi-day same-type holiday entry
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> item : merged) {
+            String itemType = String.valueOf(item.get("type"));
+            String itemLabel = String.valueOf(item.get("label"));
+            String itemDateStr = String.valueOf(item.get("date"));
+            String itemEndStr = String.valueOf(item.get("endDate"));
+            boolean singleDayGeneric = "HOLIDAY".equals(itemType)
+                    && itemDateStr.equals(itemEndStr)
+                    && !item.containsKey("years")
+                    && isGenericHolidayLabel(itemLabel);
+            if (singleDayGeneric) {
+                LocalDate dt = LocalDate.parse(itemDateStr);
+                boolean covered = false;
+                for (Map<String, Object> other : merged) {
+                    if (other == item || !"HOLIDAY".equals(other.get("type")) || other.containsKey("years")) continue;
+                    LocalDate os = LocalDate.parse(String.valueOf(other.get("date")));
+                    LocalDate oe = LocalDate.parse(String.valueOf(other.get("endDate")));
+                    boolean otherRangeOrSpecific = !os.equals(oe) || !isGenericHolidayLabel(String.valueOf(other.get("label")));
+                    if (otherRangeOrSpecific && !dt.isBefore(os) && !dt.isAfter(oe)) {
+                        covered = true;
+                        break;
+                    }
+                }
+                if (covered) continue;
+            }
+            out.add(item);
+        }
         out.sort(Comparator.comparing(m -> String.valueOf(m.get("date"))));
         return out;
+    }
+
+    private static boolean isGenericHolidayLabel(String label) {
+        if (label == null || label.isBlank()) return true;
+        String low = label.trim().toLowerCase(Locale.ENGLISH);
+        return "holiday".equals(low)
+                || "declared holiday".equals(low)
+                || "declared holiday / leave".equals(low)
+                || "academic calendar holiday".equals(low)
+                || "vacation / declared holiday".equals(low);
     }
 
     private String extractPdfTextSafely(byte[] pdfBytes) {
@@ -762,6 +845,15 @@ public class AcademicCalendarService {
         List<Map<String, Object>> extracted = (List<Map<String, Object>>) meta.get("holidays");
         List<Map<String, Object>> merged = new ArrayList<>(parseHolidaysList(cal.getHolidaysJson()));
         if (extracted != null) merged.addAll(extracted);
+        if (cal.getFileData() != null && cal.getFileData().length > 0) {
+            List<Map<String, Object>> matrixHolidays = ScannedCalendarMatrixExtractor.extractHolidays(
+                    cal.getFileData(),
+                    cal.getContentType(),
+                    cal.getStartDate() != null ? cal.getStartDate() : (LocalDate) meta.get("startDate"),
+                    cal.getAcademicYear(),
+                    cal.getSemesterType());
+            if (!matrixHolidays.isEmpty()) merged.addAll(matrixHolidays);
+        }
         cal.setHolidaysJson(objectMapper.writeValueAsString(normalizeHolidayEntries(merged)));
         if (cal.getStartDate() == null && meta.get("startDate") instanceof LocalDate sd) cal.setStartDate(sd);
         if (cal.getEndDate() == null && meta.get("endDate") instanceof LocalDate ed) cal.setEndDate(ed);

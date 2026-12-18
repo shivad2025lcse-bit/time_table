@@ -27533,6 +27533,43 @@ async function initSubstitutionModal() {
         await _renderAcademicCalendarModalContent();
     };
 
+    async function _extractCalendarImageOcrWithRotation(imageSource) {
+        if (!imageSource || typeof Tesseract === 'undefined') return '';
+        let objectUrl = '';
+        try {
+            const imgUrl = imageSource instanceof Blob ? (objectUrl = URL.createObjectURL(imageSource)) : String(imageSource);
+            const parts = [];
+            try {
+                const upright = await Tesseract.recognize(imgUrl, 'eng');
+                const txt0 = String(upright?.data?.text || '').trim();
+                if (txt0) parts.push(txt0);
+            } catch (e) { console.warn('Calendar upright OCR skipped:', e); }
+            try {
+                const imgEl = await new Promise((resolve, reject) => {
+                    const el = new Image();
+                    el.onload = () => resolve(el);
+                    el.onerror = reject;
+                    el.src = imgUrl;
+                });
+                const canvas = document.createElement('canvas');
+                canvas.width = imgEl.naturalHeight || imgEl.height;
+                canvas.height = imgEl.naturalWidth || imgEl.width;
+                const ctx = canvas.getContext('2d');
+                if (ctx && canvas.width > 0 && canvas.height > 0) {
+                    ctx.translate(canvas.width / 2, canvas.height / 2);
+                    ctx.rotate(Math.PI / 2);
+                    ctx.drawImage(imgEl, -(imgEl.naturalWidth || imgEl.width) / 2, -(imgEl.naturalHeight || imgEl.height) / 2);
+                    const rotRes = await Tesseract.recognize(canvas.toDataURL('image/png'), 'eng');
+                    const txt90 = String(rotRes?.data?.text || '').trim();
+                    if (txt90) parts.push(txt90);
+                }
+            } catch (e) { console.warn('Calendar rotated OCR skipped:', e); }
+            return parts.join('\n').trim();
+        } finally {
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        }
+    }
+
     window.handleAcademicCalendarUpload = async function (e) {
         if (e) e.preventDefault();
         if (currentUserRole !== 'ADMIN') return;
@@ -27563,13 +27600,30 @@ async function initSubstitutionModal() {
                 alert('Please choose a PDF or Image file (or enter a Calendar Title) to save.');
                 return;
             }
-            if (selectedFile && String(selectedFile.type || '').startsWith('image/') && typeof Tesseract !== 'undefined') {
-                try {
+            if (selectedFile && typeof Tesseract !== 'undefined') {
+                const fType = String(selectedFile.type || '').toLowerCase();
+                const fName = String(selectedFile.name || '').toLowerCase();
+                const isImg = fType.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/.test(fName);
+                const isPdf = fType.includes('pdf') || fName.endsWith('.pdf');
+                if (isImg) {
                     if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Reading Image...';
-                    const ocrRes = await Tesseract.recognize(selectedFile, 'eng');
-                    const ocrTxt = String(ocrRes?.data?.text || '').trim();
+                    const ocrTxt = await _extractCalendarImageOcrWithRotation(selectedFile);
                     if (ocrTxt) fd.append('extractedText', ocrTxt);
-                } catch (_) { }
+                } else if (isPdf) {
+                    try {
+                        if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Scanning PDF...';
+                        const prevFd = new FormData();
+                        prevFd.append('file', selectedFile);
+                        const prevRes = await apiFetch('/api/academic-calendar/render-preview', { method: 'POST', body: prevFd });
+                        if (prevRes?.ok) {
+                            const prevData = await prevRes.json().catch(() => null);
+                            if (prevData?.imageDataUrl) {
+                                const ocrTxt = await _extractCalendarImageOcrWithRotation(prevData.imageDataUrl);
+                                if (ocrTxt) fd.append('extractedText', ocrTxt);
+                            }
+                        }
+                    } catch (pdfErr) { console.warn('PDF preview OCR skipped:', pdfErr); }
+                }
                 if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Uploading...';
             }
             if (titleVal) fd.append('title', titleVal);
@@ -27732,16 +27786,14 @@ async function initSubstitutionModal() {
                 btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Extracting...';
             }
             let extractedText = '';
-            const cType = String(_acadCalActiveRecord.contentType || '').toLowerCase();
-            if (_acadCalActiveRecord.hasFile && cType.startsWith('image/') && typeof Tesseract !== 'undefined') {
+            if (_acadCalActiveRecord.hasFile && typeof Tesseract !== 'undefined') {
                 try {
-                    const fRes = await apiFetch(`/api/academic-calendar/${encodeURIComponent(_acadCalActiveRecord.id)}/file`);
+                    const fRes = await apiFetch(`/api/academic-calendar/${encodeURIComponent(_acadCalActiveRecord.id)}/preview-image`);
                     if (fRes?.ok) {
                         const blob = await fRes.blob();
-                        const ocr = await Tesseract.recognize(blob, 'eng');
-                        extractedText = String(ocr?.data?.text || '').trim();
+                        extractedText = await _extractCalendarImageOcrWithRotation(blob);
                     }
-                } catch (_) { }
+                } catch (ocrErr) { console.warn('Stored calendar preview OCR skipped:', ocrErr); }
             }
             const res = await apiFetch(`/api/academic-calendar/${encodeURIComponent(_acadCalActiveRecord.id)}/reextract`, {
                 method: 'POST',

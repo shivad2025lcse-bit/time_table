@@ -3348,4 +3348,141 @@ class TemporaryTimetableAndEmailTests {
         }
     }
 
+    @Test
+    void testScannedMatrixCalendarExtractionAndBackfill() throws Exception {
+        // Render a pure scanned-image 1-page PDF (no embedded text) with Dec 2026, Jan 2027, Feb 2027 matrix columns
+        int w = 1600, h = 1500;
+        java.awt.image.BufferedImage sheet = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = sheet.createGraphics();
+        g.setColor(java.awt.Color.WHITE);
+        g.fillRect(0, 0, w, h);
+
+        int[] vx = {80, 140, 184, 560, 604, 980, 1024, 1400};
+        int yHdrTop = 90;
+        int yHdrBot = 125;
+        int rowH = 30;
+        int rows = 36;
+        int yBot = yHdrBot + rows * rowH;
+
+        // Shade Sundays (r % 7 == 6) gray across the full table width
+        g.setColor(new java.awt.Color(175, 175, 175));
+        for (int r = 0; r < rows; r++) {
+            if (r % 7 == 6) {
+                g.fillRect(vx[0], yHdrBot + r * rowH, vx[vx.length - 1] - vx[0], rowH);
+            }
+        }
+
+        // Shade specific green holidays: 2026-12-25, 2027-01-01, 2027-01-02, 2027-01-15, 2027-02-20
+        g.setColor(new java.awt.Color(92, 168, 92));
+        java.time.YearMonth[] yms = {
+                java.time.YearMonth.of(2026, 12),
+                java.time.YearMonth.of(2027, 1),
+                java.time.YearMonth.of(2027, 2)
+        };
+        int[][] mCols = {{140, 184, 560}, {560, 604, 980}, {980, 1024, 1400}};
+        java.util.Set<java.time.LocalDate> greenDates = java.util.Set.of(
+                java.time.LocalDate.of(2026, 12, 25),
+                java.time.LocalDate.of(2027, 1, 1),
+                java.time.LocalDate.of(2027, 1, 2),
+                java.time.LocalDate.of(2027, 1, 15),
+                java.time.LocalDate.of(2027, 2, 20)
+        );
+        for (int m = 0; m < yms.length; m++) {
+            java.time.YearMonth ym = yms[m];
+            int off = ym.atDay(1).getDayOfWeek().getValue() - 1;
+            for (int d = 1; d <= ym.lengthOfMonth(); d++) {
+                if (greenDates.contains(ym.atDay(d))) {
+                    int r = off + d - 1;
+                    g.fillRect(mCols[m][1] + 2, yHdrBot + r * rowH + 2, mCols[m][2] - mCols[m][1] - 4, rowH - 4);
+                }
+            }
+        }
+
+        // Draw black table grid borders and day-number ink blocks inside each month's narrow column
+        g.setColor(java.awt.Color.BLACK);
+        g.setStroke(new java.awt.BasicStroke(2f));
+        for (int x : vx) g.drawLine(x, yHdrTop, x, yBot);
+        g.drawLine(vx[0], yHdrTop, vx[vx.length - 1], yHdrTop);
+        g.drawLine(vx[0], yHdrBot, vx[vx.length - 1], yHdrBot);
+        for (int r = 1; r <= rows; r++) {
+            int y = yHdrBot + r * rowH;
+            g.drawLine(vx[0], y, vx[vx.length - 1], y);
+        }
+
+        // Draw rotated vertical white-out vacation box on Dec 26..Dec 31 (through bottom Sun)
+        int decOff = yms[0].atDay(1).getDayOfWeek().getValue() - 1;
+        int dec26Top = yHdrBot + (decOff + 25) * rowH + 2;
+        int decSunBot = yHdrBot + 35 * rowH - 2;
+        g.setColor(java.awt.Color.WHITE);
+        g.fillRect(mCols[0][1] + 22, dec26Top, 72, decSunBot - dec26Top);
+        g.setColor(java.awt.Color.BLACK);
+        g.drawRect(mCols[0][1] + 22, dec26Top, 72, decSunBot - dec26Top);
+
+        g.setFont(new java.awt.Font("SansSerif", java.awt.Font.BOLD, 16));
+        for (int m = 0; m < yms.length; m++) {
+            java.time.YearMonth ym = yms[m];
+            int off = ym.atDay(1).getDayOfWeek().getValue() - 1;
+            for (int d = 1; d <= ym.lengthOfMonth(); d++) {
+                int r = off + d - 1;
+                g.drawString(String.valueOf(d), mCols[m][0] + 10, yHdrBot + r * rowH + 20);
+            }
+        }
+        g.dispose();
+
+        // Package image inside a PDF (zero embedded text)
+        java.io.ByteArrayOutputStream imgBytes = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(sheet, "png", imgBytes);
+        java.io.ByteArrayOutputStream pdfOut = new java.io.ByteArrayOutputStream();
+        try (org.apache.pdfbox.pdmodel.PDDocument pdfDoc = new org.apache.pdfbox.pdmodel.PDDocument()) {
+            org.apache.pdfbox.pdmodel.PDPage page = new org.apache.pdfbox.pdmodel.PDPage(
+                    new org.apache.pdfbox.pdmodel.common.PDRectangle(800, 750));
+            pdfDoc.addPage(page);
+            org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject pdImg =
+                    org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject.createFromByteArray(pdfDoc, imgBytes.toByteArray(), "cal");
+            try (org.apache.pdfbox.pdmodel.PDPageContentStream cs =
+                         new org.apache.pdfbox.pdmodel.PDPageContentStream(pdfDoc, page)) {
+                cs.drawImage(pdImg, 0, 0, 800, 750);
+            }
+            pdfDoc.save(pdfOut);
+        }
+
+        org.springframework.mock.web.MockMultipartFile scannedPdf = new org.springframework.mock.web.MockMultipartFile(
+                "file",
+                "scanned-even-2026-2027.pdf",
+                "application/pdf",
+                pdfOut.toByteArray());
+        String uploadResp = mockMvc.perform(multipart("/api/academic-calendar")
+                        .file(scannedPdf)
+                        .param("title", "Scanned Matrix 2026-2027")
+                        .param("academicYear", "2026-2027")
+                        .param("semesterType", "EVEN")
+                        .header("Authorization", "Bearer " + jwtFor(adminUser)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        Long calId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(uploadResp).get("id").asLong();
+        try {
+            com.smarttimetable.admin.entity.AcademicCalendar cal = academicCalendarService.getCalendarById(calId).orElseThrow();
+            assertThat(academicCalendarService.evaluateWorkingDayForSection(cal, java.time.LocalDate.of(2026, 12, 25), "II CSE C").get("workingDay")).isEqualTo(false);
+            assertThat(academicCalendarService.evaluateWorkingDayForSection(cal, java.time.LocalDate.of(2026, 12, 28), "II CSE C").get("workingDay")).isEqualTo(false);
+            assertThat(academicCalendarService.evaluateWorkingDayForSection(cal, java.time.LocalDate.of(2027, 1, 15), "II CSE C").get("workingDay")).isEqualTo(false);
+            assertThat(academicCalendarService.evaluateWorkingDayForSection(cal, java.time.LocalDate.of(2027, 2, 20), "II CSE C").get("workingDay")).isEqualTo(false);
+            assertThat(academicCalendarService.evaluateWorkingDayForSection(cal, java.time.LocalDate.of(2027, 1, 6), "II CSE C").get("workingDay")).isEqualTo(true);
+
+            // Preview endpoint renders PNG cleanly for browser Tesseract OCR
+            mockMvc.perform(get("/api/academic-calendar/" + calId + "/preview-image")
+                            .header("Authorization", "Bearer " + jwtFor(adminUser)))
+                    .andExpect(status().isOk())
+                    .andExpect(content().contentType(MediaType.IMAGE_PNG));
+
+            // Simulate pre-existing DB calendar with empty holidaysJson=[] -> backfill populates it
+            academicCalendarService.updateCalendar(calId, Map.of("holidays", List.of()));
+            academicCalendarService.backfillEmptyMatrixCalendars();
+            com.smarttimetable.admin.entity.AcademicCalendar backfilled = academicCalendarService.getCalendarById(calId).orElseThrow();
+            assertThat(academicCalendarService.evaluateWorkingDayForSection(backfilled, java.time.LocalDate.of(2026, 12, 25), "II CSE C").get("workingDay")).isEqualTo(false);
+        } finally {
+            academicCalendarService.deleteCalendar(calId);
+        }
+    }
+
 }

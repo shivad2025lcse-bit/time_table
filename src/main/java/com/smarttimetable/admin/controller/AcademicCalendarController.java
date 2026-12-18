@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDate;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
@@ -61,6 +62,37 @@ public class AcademicCalendarController {
                 .filename(cal.getFileName() != null ? cal.getFileName() : ("academic-calendar-" + id))
                 .build());
         return ResponseEntity.ok().headers(headers).body(cal.getFileData());
+    }
+
+    @GetMapping("/{id}/preview-image")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<byte[]> previewCalendarImage(@PathVariable Long id) {
+        byte[] png = calendarService.renderPreviewPngById(id);
+        if (png == null || png.length == 0) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .body(png);
+    }
+
+    @PostMapping("/render-preview")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<?> renderUploadedCalendarPreview(@RequestParam("file") MultipartFile file) {
+        try {
+            if (file == null || file.isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Calendar file is required."));
+            }
+            byte[] png = calendarService.renderPreviewPng(file.getBytes(), file.getContentType());
+            if (png == null || png.length == 0) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Unable to render preview image from uploaded file."));
+            }
+            return ResponseEntity.ok(Map.of(
+                    "imageDataUrl", "data:image/png;base64," + Base64.getEncoder().encodeToString(png)
+            ));
+        } catch (Exception ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Preview render failed."));
+        }
     }
 
     @PostMapping
