@@ -66,10 +66,79 @@ function getClassAdvisorPassword(username) {
 
 function buildGeneratedPassword(role, username) {
     const clean = String(username || '').toLowerCase();
-    if (role === 'ADMIN') return ADMIN_INITIAL_PASSWORD;
     if (role === 'ADMIN' || role === 'FACULTY') return ADMIN_INITIAL_PASSWORD;
     if (role === 'STUDENT') return ''; // Handled by getStudentPassword
     return clean.startsWith(AUTH_CONFIG[role].prefix) ? clean.slice(1) : clean;
+}
+
+const SAVED_DEVICE_LOGINS_KEY = 'sece_saved_device_logins_v1';
+
+function _getSavedDeviceLogins() {
+    try {
+        const raw = localStorage.getItem(SAVED_DEVICE_LOGINS_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+        return [];
+    }
+}
+
+function _saveDeviceLogin(role, username, password) {
+    const cleanRole = String(role || '').replace(/^ROLE_/i, '').toUpperCase();
+    const cleanUser = String(username || '').trim();
+    if (!cleanRole || !cleanUser || !password) return;
+    try {
+        const list = _getSavedDeviceLogins().filter(
+            x => !(String(x.role || '').toUpperCase() === cleanRole && String(x.username || '').toLowerCase() === cleanUser.toLowerCase())
+        );
+        list.unshift({ role: cleanRole, username: cleanUser, password: String(password), savedAt: Date.now() });
+        localStorage.setItem(SAVED_DEVICE_LOGINS_KEY, JSON.stringify(list.slice(0, 15)));
+    } catch (_) { }
+}
+
+function _removeDeviceLogin(role, username) {
+    const cleanRole = String(role || '').replace(/^ROLE_/i, '').toUpperCase();
+    const cleanUser = String(username || '').trim().toLowerCase();
+    try {
+        const list = _getSavedDeviceLogins().filter(
+            x => !(String(x.role || '').toUpperCase() === cleanRole && String(x.username || '').toLowerCase() === cleanUser)
+        );
+        localStorage.setItem(SAVED_DEVICE_LOGINS_KEY, JSON.stringify(list));
+    } catch (_) { }
+}
+
+function _fillSavedLogin(role, username) {
+    const cleanRole = String(role || '').replace(/^ROLE_/i, '').toUpperCase();
+    const cleanUser = String(username || '').trim().toLowerCase();
+    const match = _getSavedDeviceLogins().find(
+        x => String(x.role || '').toUpperCase() === cleanRole && String(x.username || '').toLowerCase() === cleanUser
+    );
+    if (!match) return;
+    const uEl = document.getElementById('loginUsername');
+    const pEl = document.getElementById('loginPassword');
+    const remEl = document.getElementById('loginRememberMe');
+    if (uEl) uEl.value = match.username || '';
+    if (pEl) pEl.value = match.password || '';
+    if (remEl) remEl.checked = true;
+}
+
+function _renderSavedLoginsForRole(role) {
+    const cleanRole = String(role || '').replace(/^ROLE_/i, '').toUpperCase();
+    const wrap = document.getElementById('loginSavedAccountsWrap');
+    const listEl = document.getElementById('loginSavedAccountsList');
+    if (!wrap || !listEl) return;
+    const entries = _getSavedDeviceLogins().filter(x => String(x.role || '').toUpperCase() === cleanRole);
+    if (!entries.length) {
+        wrap.classList.add('d-none');
+        listEl.innerHTML = '';
+        return;
+    }
+    wrap.classList.remove('d-none');
+    listEl.innerHTML = entries.map(entry => {
+        const uEsc = escapeHtml(entry.username);
+        const rEsc = escapeHtml(cleanRole);
+        return `<button type="button" class="btn btn-sm btn-outline-info rounded-pill py-0 px-2" onclick="window.fillSavedLogin && window.fillSavedLogin('${rEsc}', '${uEsc}')"><i class="fa-solid fa-user-check me-1"></i>${uEsc}</button>`;
+    }).join('');
 }
 
 function getStudentPassword(student) {
@@ -167,6 +236,11 @@ function openLoginForm(role) {
     if (errBanner) { errBanner.classList.add('d-none'); errBanner.textContent = ''; }
     const form = document.getElementById('roleLoginForm');
     if (form) form.reset();
+    _renderSavedLoginsForRole(role);
+    const savedForRole = _getSavedDeviceLogins().filter(x => String(x.role || '').toUpperCase() === String(role || '').toUpperCase());
+    if (savedForRole.length > 0) {
+        _fillSavedLogin(role, savedForRole[0].username);
+    }
 
     document.getElementById('roleSelection').classList.add('login-hidden');
     document.getElementById('loginFormPanel').classList.remove('login-hidden');
@@ -254,6 +328,12 @@ async function handleRoleLogin(e) {
                 return;
             }
             // Backend login success - store token and user info
+            const rememberMe = document.getElementById('loginRememberMe');
+            if (!rememberMe || rememberMe.checked) {
+                _saveDeviceLogin(role, data.username || usernameInputRaw, password);
+            } else {
+                _removeDeviceLogin(role, data.username || usernameInputRaw);
+            }
             localStorage.setItem('jwt_token', data.token);
             localStorage.setItem('user_info', JSON.stringify(data));
             localStorage.setItem('sece_logged_in_user', (data.username || username).toLowerCase());
@@ -6882,7 +6962,12 @@ async function initSubstitutionModal() {
                     const dtInput = document.getElementById('rsEnrollmentDate');
                     if (dtInput) dtInput.value = new Date().toISOString().slice(0, 10);
                     toggleAddStudentForm();
-                    showToast('Student Enrolled & Saved!', `Added ${firstName} (Batch ${newStudent.batchStartYear || payload.batchStartYear}-${(newStudent.batchStartYear || payload.batchStartYear) + 4}, AY ${newStudent.academicYear || payload.academicYear}). Username: ${username}. Initial password: ${getStudentPassword(newStudent)}.`);
+                    const savedPassword = (savedStudent && savedStudent.user && savedStudent.user.rawPassword) ? savedStudent.user.rawPassword : getStudentPassword(newStudent);
+                    const finalUsername = (savedStudent && savedStudent.user && savedStudent.user.username) ? savedStudent.user.username : username;
+                    showToast('Student Enrolled & Saved!', `Added ${firstName} (Batch ${newStudent.batchStartYear || payload.batchStartYear}-${(newStudent.batchStartYear || payload.batchStartYear) + 4}, AY ${newStudent.academicYear || payload.academicYear}). Username: ${finalUsername}. Initial password: ${savedPassword}.`);
+                    if (typeof window.renderCredentialsList === 'function' && document.getElementById('viewCredentialsModal')?.classList.contains('show')) {
+                        window.renderCredentialsList();
+                    }
                 } else {
                     const errText = await res.text().catch(() => res.status);
                     alert("Failed to add student: " + errText);
@@ -8039,8 +8124,13 @@ async function initSubstitutionModal() {
             if (!s) {
                 body.innerHTML = '<div class="alert alert-warning">Your enrolled student record could not be found.</div>';
             } else {
-                const computedUsername = s.username || (s.roll ? String(s.roll).toLowerCase() : '-');
-                const password = s.rawPassword || getStoredPassword(computedUsername) || 'student123';
+                let ownCred = null;
+                try {
+                    const credRes = await apiFetch('/api/auth/me/credentials');
+                    if (credRes && credRes.ok) ownCred = await credRes.json();
+                } catch (_) { }
+                const computedUsername = (ownCred && ownCred.username) || s.username || (s.roll ? String(s.roll).toLowerCase() : '-');
+                const password = (ownCred && ownCred.rawPassword) || s.rawPassword || getStoredPassword(computedUsername) || 'Check with Admin';
                 body.innerHTML = `
             <div class="row g-2 small">
                 <div class="col-6"><strong>Name:</strong><br>${escapeHtml(s.name || '-')}</div>
@@ -10295,8 +10385,8 @@ async function initSubstitutionModal() {
             const newPassword = document.getElementById('fpNewPassword').value;
             const confirmPassword = document.getElementById('fpConfirmPassword').value;
 
-            if (!isLowercaseAlnum(newPassword) || !isLowercaseAlnum(confirmPassword) || newPassword.length < 4) {
-                alert('Password must contain at least 4 lowercase letters/numbers and no spaces or symbols.');
+            if (!newPassword || newPassword.trim().length < 4) {
+                alert('Password must contain at least 4 non-blank characters.');
                 return;
             }
             if (newPassword !== confirmPassword) {
@@ -10326,6 +10416,7 @@ async function initSubstitutionModal() {
                     body: params.toString()
                 });
                 const result = await readAuthResponse(response);
+                _saveDeviceLogin(userType === 'CLASS_ADVISOR' ? 'FACULTY' : userType, identifier, newPassword);
 
                 const modalEl = document.getElementById('forgotPasswordModal');
                 const modal = bootstrap.Modal.getInstance(modalEl);
@@ -11536,6 +11627,7 @@ async function initSubstitutionModal() {
             window.backToRoleSelection = backToRoleSelection;
             window.toggleLoginPassword = toggleLoginPassword;
             window.handleRoleLogin = handleRoleLogin;
+            window.fillSavedLogin = _fillSavedLogin;
             window.logoutUser = logoutUser;
             window.openAccountSettingsModal = openAccountSettingsModal;
             window.handleAccountSettingsSubmit = handleAccountSettingsSubmit;
@@ -11805,6 +11897,9 @@ async function initSubstitutionModal() {
                         creds = await credRes.json();
                         students = await studentRes.json();
                         teachers = await teacherRes.json();
+                    } else if (credRes.status === 401 || credRes.status === 403) {
+                        tbody.innerHTML = '<tr><td colSpan="7" class="text-center text-warning py-4"><i class="fa-solid fa-lock me-2"></i>Session expired or Admin login required to view stored User Credentials. Please log out and sign in as Admin.</td></tr>';
+                        return;
                     } else {
                         console.warn("Backend unavailable or failed. Using local storage data.");
                         studentsRoster.forEach(s => {
@@ -11833,12 +11928,18 @@ async function initSubstitutionModal() {
 
                     // Enhance credentials with extra info
                     window._credDataCache = creds.map(c => {
-                        const extra = { name: '-', sectionDept: '-' };
+                        const extra = { name: c.displayName || '-', sectionDept: c.departmentName || c.sectionName || '-' };
                         const normalizedRole = String(c.role || '').replace(/^ROLE_/i, '').toUpperCase();
+                        const credUserLower = String(c.username || '').trim().toLowerCase();
                         if (normalizedRole === 'STUDENT') {
-                            const s = students.find(x => (x.user && x.user.username === c.username) || x.username === c.username || x.registerNumber?.toLowerCase() === c.username || (x.roll && x.roll.toLowerCase() === c.username));
+                            const s = students.find(x =>
+                                (x.user && String(x.user.username || '').trim().toLowerCase() === credUserLower) ||
+                                (x.username && String(x.username).trim().toLowerCase() === credUserLower) ||
+                                (x.registerNumber && String(x.registerNumber).trim().toLowerCase() === credUserLower) ||
+                                (x.roll && String(x.roll).trim().toLowerCase() === credUserLower)
+                            );
                             if (s) {
-                                extra.name = s.name || s.studentName || s.firstName || '-';
+                                extra.name = _getStudentDisplayName(s);
                                 const baseSec = s.section ? s.section.sectionName : (s.department ? s.department.name : (s.sec || '-'));
                                 const bStart = s.batchStartYear || c.batch?.split('-')?.[0];
                                 const batchPart = bStart ? `Batch ${bStart}-${Number(bStart) + 4}` : (c.batch ? `Batch ${c.batch}` : '');
@@ -11847,15 +11948,22 @@ async function initSubstitutionModal() {
                                 const latPart = (s.entryType === 'LATERAL_ENTRY' || c.entryType === 'LATERAL_ENTRY') ? 'Lateral' : '';
                                 const metaBits = [batchPart, ayPart, datePart, latPart].filter(Boolean).join(' • ');
                                 extra.sectionDept = metaBits ? `${baseSec} (${metaBits})` : baseSec;
-                                extra.entityId = s.id || s.registerNumber || s.roll || `'${s.roll}'`;
+                                extra.entityId = s.id || s.registerNumber || s.roll || c.username;
                             }
                         } else if (normalizedRole === 'FACULTY') {
-                            const t = teachers.find(x => (x.user && x.user.username === c.username) || x.username === c.username || buildGeneratedUsername('FACULTY', x.name) === c.username);
+                            const t = teachers.find(x =>
+                                (x.user && String(x.user.username || '').trim().toLowerCase() === credUserLower) ||
+                                (x.username && String(x.username).trim().toLowerCase() === credUserLower) ||
+                                buildGeneratedUsername('FACULTY', _getFacultyDisplayName(x)) === credUserLower
+                            );
                             if (t) {
-                                extra.name = t.displayName || t.name || t.firstName || '-';
+                                extra.name = t.displayName || _getFacultyDisplayName(t);
                                 extra.sectionDept = t.department ? (t.department.name || t.department) : (t.dept || '-');
-                                extra.entityId = t.id || t.employeeId || `'${t.name}'`;
+                                extra.entityId = t.id || t.employeeId || c.username;
                             }
+                        } else if (normalizedRole === 'ADMIN') {
+                            extra.name = 'System Administrator';
+                            extra.sectionDept = c.email || 'Administration';
                         }
                         return { ...c, ...extra, normalizedRole };
                     });
@@ -11864,28 +11972,22 @@ async function initSubstitutionModal() {
                     window.switchCredTab(window._credCurrentRole || 'STUDENT');
 
                 } catch (e) {
-                    tbody.innerHTML = '<tr><td colSpan="6" class="text-center text-danger py-4">Error loading data.</td></tr>';
+                    tbody.innerHTML = '<tr><td colSpan="7" class="text-center text-danger py-4">Error loading data.</td></tr>';
                 }
             };
 
             window.switchCredTab = function (roleType) {
                 window._credCurrentRole = roleType;
-                document.getElementById('credTabStudents')?.classList.remove('active', 'text-white', 'text-dark');
-                document.getElementById('credTabFaculty')?.classList.remove('active', 'text-white', 'text-dark');
+                ['credTabStudents', 'credTabFaculty', 'credTabAdmin'].forEach(id => {
+                    const tab = document.getElementById(id);
+                    tab?.classList.remove('active', 'text-white', 'text-dark', 'fw-bold');
+                    tab?.classList.add('text-info');
+                });
 
-                // reset unselected to their normal colors
-                document.getElementById('credTabStudents')?.classList.add('text-info');
-                document.getElementById('credTabFaculty')?.classList.add('text-info');
-
-                if (roleType === 'STUDENT') {
-                    const el = document.getElementById('credTabStudents');
-                    el?.classList.remove('text-info');
-                    el?.classList.add('active', 'text-dark', 'fw-bold');
-                } else if (roleType === 'FACULTY') {
-                    const el = document.getElementById('credTabFaculty');
-                    el?.classList.remove('text-info');
-                    el?.classList.add('active', 'text-dark', 'fw-bold');
-                }
+                const activeTabId = roleType === 'FACULTY' ? 'credTabFaculty' : (roleType === 'ADMIN' ? 'credTabAdmin' : 'credTabStudents');
+                const activeEl = document.getElementById(activeTabId);
+                activeEl?.classList.remove('text-info');
+                activeEl?.classList.add('active', 'text-dark', 'fw-bold');
 
                 window.filterCredentials();
             };
@@ -11901,6 +12003,7 @@ async function initSubstitutionModal() {
                 let filtered = window._credDataCache.filter(c => {
                     if (window._credCurrentRole === 'STUDENT') return c.normalizedRole === 'STUDENT';
                     if (window._credCurrentRole === 'FACULTY') return c.normalizedRole === 'FACULTY';
+                    if (window._credCurrentRole === 'ADMIN') return c.normalizedRole === 'ADMIN';
                     return false;
                 });
 
@@ -11909,7 +12012,8 @@ async function initSubstitutionModal() {
                     filtered = filtered.filter(c =>
                         (c.username && c.username.toLowerCase().includes(query)) ||
                         (c.name && c.name.toLowerCase().includes(query)) ||
-                        (c.sectionDept && c.sectionDept.toLowerCase().includes(query))
+                        (c.sectionDept && c.sectionDept.toLowerCase().includes(query)) ||
+                        (c.email && c.email.toLowerCase().includes(query))
                     );
                 }
 
@@ -11918,32 +12022,33 @@ async function initSubstitutionModal() {
                     return;
                 }
 
+                const jsArg = (v) => typeof v === 'number' ? String(v) : JSON.stringify(String(v ?? ''));
                 tbody.innerHTML = filtered.map((c, idx) => `
         <tr>
             <td>${idx + 1}</td>
-            <td class="fw-bold text-info">${c.username}</td>
-            <td>${c.name}</td>
-            <td>${c.sectionDept}</td>
-            <td class="font-monospace text-warning">${c.rawPassword}</td>
-            <td>${c.active === 'true' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-danger">Inactive</span>'}</td>
+            <td class="fw-bold text-info">${escapeHtml(c.username)}</td>
+            <td>${escapeHtml(c.name)}</td>
+            <td>${escapeHtml(c.sectionDept)}</td>
+            <td class="font-monospace text-warning">${escapeHtml(c.rawPassword)}</td>
+            <td>${String(c.active) === 'true' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-danger">Inactive</span>'}</td>
             <td>
                 <div class="btn-group">
-                    <button class="btn btn-sm btn-outline-warning py-0 px-2" onclick="window.adminResetPassword('${c.username}')" title="Reset Password">
+                    <button class="btn btn-sm btn-outline-warning py-0 px-2" onclick='window.adminResetPassword(${jsArg(c.username)})' title="Reset Password">
                         <i class="fa-solid fa-key"></i> Reset
                     </button>
                     ${c.normalizedRole === 'STUDENT' ? `
-                    <button class="btn btn-sm btn-outline-info py-0 px-2" onclick="window.editPersistentStudent(${typeof c.entityId === 'string' ? `'${c.entityId}'` : (c.entityId || `'${c.username}'`)})" title="Edit Student">
+                    <button class="btn btn-sm btn-outline-info py-0 px-2" onclick='window.editPersistentStudent(${jsArg(c.entityId || c.username)})' title="Edit Student">
                         <i class="fa-solid fa-pen"></i> Edit
                     </button>
-                    <button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="window.deletePersistentStudent(${typeof c.entityId === 'string' ? `'${c.entityId}'` : (c.entityId || `'${c.username}'`)})" title="Delete Student">
+                    <button class="btn btn-sm btn-outline-danger py-0 px-2" onclick='window.deletePersistentStudent(${jsArg(c.entityId || c.username)})' title="Delete Student">
                         <i class="fa-solid fa-trash"></i> Delete
                     </button>
                     ` : ''}
                     ${c.normalizedRole === 'FACULTY' ? `
-                    <button class="btn btn-sm btn-outline-info py-0 px-2" onclick="window.editPersistentFaculty(${typeof c.entityId === 'string' ? `'${c.entityId}'` : (c.entityId || `'${c.username}'`)})" title="Edit Faculty">
+                    <button class="btn btn-sm btn-outline-info py-0 px-2" onclick='window.editPersistentFaculty(${jsArg(c.entityId || c.username)})' title="Edit Faculty">
                         <i class="fa-solid fa-pen"></i> Edit
                     </button>
-                    <button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="window.deletePersistentFaculty(${typeof c.entityId === 'string' ? `'${c.entityId}'` : (c.entityId || `'${c.username}'`)})" title="Delete Faculty">
+                    <button class="btn btn-sm btn-outline-danger py-0 px-2" onclick='window.deletePersistentFaculty(${jsArg(c.entityId || c.username)})' title="Delete Faculty">
                         <i class="fa-solid fa-trash"></i> Delete
                     </button>
                     ` : ''}
@@ -12403,10 +12508,14 @@ async function initSubstitutionModal() {
                         body: JSON.stringify(payload)
                     });
                     if (res.ok) {
+                        const savedStudent = await res.json().catch(() => null);
+                        const genUser = (savedStudent && savedStudent.user && savedStudent.user.username) ? savedStudent.user.username : regNo.toLowerCase();
+                        const genPass = (savedStudent && savedStudent.user && savedStudent.user.rawPassword) ? savedStudent.user.rawPassword : getStudentPassword(payload);
                         alertBox.classList.add('alert-success');
-                        alertBox.innerText = 'Student added successfully!';
+                        alertBox.innerHTML = `Student added successfully! Username: <strong>${escapeHtml(genUser)}</strong> &bull; Password: <strong>${escapeHtml(genPass)}</strong>`;
                         document.getElementById('manageStudentsForm').reset();
                         loadRecentStudents();
+                        if (window.renderCredentialsList) await window.renderCredentialsList();
                     } else {
                         const errText = await res.text();
                         alertBox.classList.add('alert-danger');
@@ -12961,20 +13070,18 @@ async function initSubstitutionModal() {
                             const roll = s.registerNumber || s.roll;
                             let username = roll ? String(roll).toLowerCase() : '-';
                             if (s.user && s.user.username) username = s.user.username;
-                            let password = 'student123';
-                            if (s.user && s.user.rawPassword) {
-                                password = s.user.rawPassword;
-                            } else if (s.phone && String(s.phone).length >= 4 && s.firstName) {
+                            let password = (s.user && s.user.rawPassword) ? s.user.rawPassword : getStudentPassword(s);
+                            if (!password && s.phone && String(s.phone).length >= 4 && s.firstName) {
                                 const phone = String(s.phone).replace(/\D/g, '');
                                 const last4 = phone.length >= 4 ? phone.slice(-4) : '0000';
                                 password = s.firstName.split(' ')[0].toUpperCase() + last4;
                             }
                             const secDisplay = s.section ? (s.section.sectionName || s.section.name || s.section.id || s.section) : (s.sec || '-');
                             return `<tr>
-                    <td><code class="text-warning">${username}</code></td>
-                    <td>${fullName}</td>
-                    <td><span class="badge bg-secondary">${secDisplay}</span></td>
-                    <td><code class="text-info">${password}</code></td>
+                    <td><code class="text-warning">${escapeHtml(username)}</code></td>
+                    <td>${escapeHtml(fullName)}</td>
+                    <td><span class="badge bg-secondary">${escapeHtml(secDisplay)}</span></td>
+                    <td><code class="text-info">${escapeHtml(password || 'Check with Admin')}</code></td>
                 </tr>`;
                         }).join('');
                     }
@@ -13002,14 +13109,13 @@ async function initSubstitutionModal() {
                             const fullName = getFacultyFullName(f);
                             let username = f.username || '-';
                             if (f.user && f.user.username) username = f.user.username;
-                            let password = 'faculty123';
-                            if (f.user && f.user.rawPassword) password = f.user.rawPassword;
+                            let password = (f.user && f.user.rawPassword) ? f.user.rawPassword : 'password123';
                             const deptDisplay = f.department ? (f.department.code || f.department.name) : '-';
                             return `<tr>
-                    <td>${fullName}</td>
-                    <td><span class="badge bg-primary">${deptDisplay}</span></td>
-                    <td><code class="text-warning">${username}</code></td>
-                    <td><code class="text-info">${password}</code></td>
+                    <td>${escapeHtml(fullName)}</td>
+                    <td><span class="badge bg-primary">${escapeHtml(deptDisplay)}</span></td>
+                    <td><code class="text-warning">${escapeHtml(username)}</code></td>
+                    <td><code class="text-info">${escapeHtml(password)}</code></td>
                 </tr>`;
                         }).join('');
                     }
@@ -16429,6 +16535,9 @@ async function initSubstitutionModal() {
                     const res = await apiFetch('/api/auth/change-password?' + params.toString(), { method: 'POST' });
                     const data = await res.json().catch(() => ({}));
                     if (res && res.ok) {
+                        const curRoleNow = typeof getEffectiveRole === 'function' ? getEffectiveRole() : (window.currentUserRole || currentUserRole);
+                        const curUserNow = localStorage.getItem('sece_logged_in_user') || '';
+                        if (curUserNow) _saveDeviceLogin(curRoleNow, curUserNow, newPassword.trim());
                         const modalEl = document.getElementById('changePasswordModal');
                         if (modalEl && typeof bootstrap !== 'undefined') {
                             bootstrap.Modal.getInstance(modalEl)?.hide();
@@ -16466,8 +16575,13 @@ async function initSubstitutionModal() {
                         const f = facultyList.find(st => st.user && String(st.user.username).toLowerCase() === String(username).toLowerCase());
 
                         if (f) {
-                            const computedUsername = f.user ? f.user.username : username;
-                            const password = getStoredPassword(computedUsername) || 'faculty123';
+                            let ownCred = null;
+                            try {
+                                const credRes = await fetchFn('/api/auth/me/credentials');
+                                if (credRes && credRes.ok) ownCred = await credRes.json();
+                            } catch (_) { }
+                            const computedUsername = (ownCred && ownCred.username) || (f.user ? f.user.username : username);
+                            const password = (ownCred && ownCred.rawPassword) || getStoredPassword(computedUsername) || 'password123';
                             const deptName = f.department ? f.department.name : '-';
                             const collegeEmail = f.collegeEmail || (f.user ? (f.user.email || '-') : '-');
 

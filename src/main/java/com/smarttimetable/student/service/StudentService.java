@@ -132,6 +132,15 @@ public class StudentService {
             String last4 = phone.length() >= 4 ? phone.substring(phone.length() - 4) : "0000";
             String password = firstName + last4;
             
+            String userEmail = (student.getEmail() != null && !student.getEmail().isBlank())
+                    ? student.getEmail().trim()
+                    : ((student.getCollegeEmail() != null && !student.getCollegeEmail().isBlank())
+                        ? student.getCollegeEmail().trim()
+                        : (username + "@sece.ac.in"));
+            if (student.getEmail() == null || student.getEmail().isBlank()) {
+                student.setEmail(userEmail);
+            }
+
             // Check for orphaned user record from previous deletion before cascade was added
             com.smarttimetable.common.entity.User user = userRepository.findByUsername(username).orElse(null);
             
@@ -141,7 +150,7 @@ public class StudentService {
                     passwordEncoder.encode(password),
                     password,
                     com.smarttimetable.common.entity.Role.ROLE_STUDENT,
-                    student.getEmail(),
+                    userEmail,
                     true
                 );
             } else {
@@ -154,7 +163,7 @@ public class StudentService {
                 // Reuse orphaned user and reset password/email
                 user.setPassword(passwordEncoder.encode(password));
                 user.setRawPassword(password);
-                user.setEmail(student.getEmail());
+                user.setEmail(userEmail);
                 user.setRole(com.smarttimetable.common.entity.Role.ROLE_STUDENT);
                 user.setActive(true);
             }

@@ -32,9 +32,9 @@ public class AuthService {
 
     @jakarta.annotation.PostConstruct
     public void restoreTestUsers() {
+        boolean hasSeededTeachers = teacherRepository != null && teacherRepository.count() > 0;
         String[] tests = {
-            "shiva25012007", "smithp012345", "studenta", "studentb", "studentc", "studentd", "25cs315", "25cs316",
-            "fkeerj012345", "fsh012345", "fmk012345", "fns012345", "frk012345", "fes012345", "fnm012345", "fms012345", "fbs012345", "fpa012345", "frr012345"
+            "shiva25012007", "studenta", "studentb", "studentc", "studentd", "25cs315", "25cs316"
         };
         for(String t : tests) {
             if(userRepository.findByUsername(t).isEmpty()
@@ -47,11 +47,22 @@ public class AuthService {
                 if (t.equals("shiva25012007")) {
                     u.setRole(com.smarttimetable.common.entity.Role.ROLE_ADMIN);
                 } else {
-                    u.setRole(t.startsWith("f") || t.startsWith("smith") ? com.smarttimetable.common.entity.Role.ROLE_FACULTY : com.smarttimetable.common.entity.Role.ROLE_STUDENT);
+                    u.setRole(com.smarttimetable.common.entity.Role.ROLE_STUDENT);
                 }
                 u.setActive(true);
                 userRepository.save(u);
             }
+        }
+        if (!hasSeededTeachers && userRepository.findByUsername("smithp012345").isEmpty()
+                && userRepository.findAllByUsernameIgnoreCase("smithp012345").isEmpty()) {
+            com.smarttimetable.common.entity.User u = new com.smarttimetable.common.entity.User();
+            u.setUsername("smithp012345");
+            u.setEmail("smithp012345@example.com");
+            u.setPassword(passwordEncoder.encode("password123"));
+            u.setRawPassword("password123");
+            u.setRole(com.smarttimetable.common.entity.Role.ROLE_FACULTY);
+            u.setActive(true);
+            userRepository.save(u);
         }
     }
 
@@ -200,9 +211,22 @@ public class AuthService {
         return passwordResetResponse(user);
     }
 
+    public Map<String, Object> getOwnCredentials(String username) {
+        User user = findUserByUsernameFlexible(username);
+        if (user == null) {
+            throw new IllegalArgumentException("User account not found.");
+        }
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("username", user.getUsername());
+        out.put("rawPassword", user.getRawPassword() != null ? user.getRawPassword() : "");
+        out.put("role", user.getRole() != null ? user.getRole().name() : "");
+        out.put("email", user.getEmail() != null ? user.getEmail() : "");
+        return out;
+    }
+
     private void validateRecoveryPassword(String newPassword) {
-        if (newPassword == null || !newPassword.matches("[a-z0-9]{4,}")) {
-            throw new IllegalArgumentException("Password must contain at least 4 lowercase letters or numbers.");
+        if (newPassword == null || newPassword.isBlank() || newPassword.trim().length() < 4) {
+            throw new IllegalArgumentException("Password must contain at least 4 characters.");
         }
     }
 

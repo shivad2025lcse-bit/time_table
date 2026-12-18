@@ -25,6 +25,9 @@ public class UserCredentialsController {
     @Autowired(required = false)
     private com.smarttimetable.student.repository.StudentRepository studentRepository;
 
+    @Autowired(required = false)
+    private com.smarttimetable.faculty.repository.TeacherRepository teacherRepository;
+
     /**
      * Returns username + rawPassword for all users, grouped by role.
      * Restricted to ADMIN only.
@@ -61,6 +64,15 @@ public class UserCredentialsController {
             }
         }
 
+        final Map<Long, com.smarttimetable.faculty.entity.Teacher> teacherByUserId = new LinkedHashMap<>();
+        if (teacherRepository != null) {
+            for (com.smarttimetable.faculty.entity.Teacher t : teacherRepository.findAll()) {
+                if (t.getUser() != null && t.getUser().getId() != null) {
+                    teacherByUserId.put(t.getUser().getId(), t);
+                }
+            }
+        }
+
         List<Map<String, String>> result = users.stream().map(u -> {
             Map<String, String> m = new LinkedHashMap<>();
             m.put("username", u.getUsername());
@@ -69,7 +81,9 @@ public class UserCredentialsController {
             m.put("email", u.getEmail() != null ? u.getEmail() : "");
             m.put("active", String.valueOf(u.isActive()));
             com.smarttimetable.student.entity.Student st = studentByUserId.get(u.getId());
+            com.smarttimetable.faculty.entity.Teacher tr = teacherByUserId.get(u.getId());
             if (st != null) {
+                m.put("displayName", st.getName());
                 if (st.getSection() != null && st.getSection().getSectionName() != null) {
                     m.put("sectionName", st.getSection().getSectionName());
                 }
@@ -82,6 +96,14 @@ public class UserCredentialsController {
                 }
                 if (st.getEntryType() != null) m.put("entryType", st.getEntryType());
                 if (st.getEnrollmentDate() != null) m.put("enrollmentDate", st.getEnrollmentDate().toString());
+            } else if (tr != null) {
+                m.put("displayName", (tr.getDisplayName() != null && !tr.getDisplayName().isBlank()) ? tr.getDisplayName() : tr.getName());
+                if (tr.getDepartment() != null && tr.getDepartment().getName() != null) {
+                    m.put("departmentName", tr.getDepartment().getName());
+                }
+                if (tr.getEmployeeId() != null) {
+                    m.put("employeeId", tr.getEmployeeId());
+                }
             }
             return m;
         }).collect(Collectors.toList());

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import "./index.css";
 
-const EXPECTED_LEGACY_VER = "99";
+const EXPECTED_LEGACY_VER = "100";
 
 export default function DashboardLayout() {
     const location = useLocation();
@@ -316,10 +316,10 @@ export default function DashboardLayout() {
 
                                     <div className="mb-3">
                                         <label className="form-label small text-white fw-semibold">Username</label>
-                                        <input type="text" id="loginUsername"
+                                        <input type="text" id="loginUsername" name="username"
                                             className="form-control bg-dark text-white border-secondary"
-                                            autoComplete="username" pattern="[a-zA-Z0-9]+"
-                                            onInput={(e) => e.target.value = e.target.value.replace(/[^a-zA-Z0-9]/g, '')} required />
+                                            autoComplete="username"
+                                            onInput={(e) => e.target.value = e.target.value.replace(/\s+/g, '')} required />
                                         <div id="usernameRule" className="form-text text-muted">
                                             Example: sarjuk23 — letters and numbers only
                                         </div>
@@ -328,15 +328,26 @@ export default function DashboardLayout() {
                                     <div className="mb-3">
                                         <label className="form-label small text-white fw-semibold">Password</label>
                                         <div className="password-wrap">
-                                            <input type="password" id="loginPassword"
+                                            <input type="password" id="loginPassword" name="password"
                                                 className="form-control bg-dark text-white border-secondary pe-5"
-                                                autoComplete="current-password" pattern="[a-zA-Z0-9]+"
-                                                onInput={(e) => e.target.value = e.target.value.replace(/[^a-zA-Z0-9]/g, '')} required />
+                                                autoComplete="current-password" required />
                                             <button type="button" className="toggle-password" onClick={() => window.toggleLoginPassword()} >
                                                 <i className="fa-solid fa-eye" id="loginPasswordEye"></i>
                                             </button>
                                         </div>
                                         <div id="loginPasswordHint" className="form-text text-muted">Enter your password. Initial password for Faculty/Admin is <code>password123</code>.</div>
+                                    </div>
+
+                                    <div id="loginSavedAccountsWrap" className="mb-3 d-none">
+                                        <div className="small text-info fw-semibold mb-1"><i className="fa-solid fa-bookmark me-1"></i>Saved Credentials on This Device (Click to Fill)</div>
+                                        <div id="loginSavedAccountsList" className="d-flex flex-wrap gap-1"></div>
+                                    </div>
+
+                                    <div className="form-check mb-3">
+                                        <input className="form-check-input" type="checkbox" id="loginRememberMe" defaultChecked />
+                                        <label className="form-check-label small text-light" htmlFor="loginRememberMe">
+                                            Save stored username &amp; password on this device for quick login
+                                        </label>
                                     </div>
 
                                     <div id="loginErrorBanner" className="alert alert-danger py-2 px-3 small mb-3 d-none" role="alert"></div>

@@ -410,4 +410,57 @@ class AiQuizGeneratorAgentTests {
                         .content(retakeBody))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void exposesOwnStoredCredentialsAndSupportsFullPasswordLoginAfterReset() throws Exception {
+        Department dept = departmentRepository.findByCode("CSE")
+                .orElseGet(() -> departmentRepository.save(new Department("CSE", "CSE")));
+        Course course = courseRepository.findByCode("BTECH-CSE")
+                .orElseGet(() -> courseRepository.save(new Course("BTECH-CSE", "B.Tech CSE", dept)));
+        Section sec = sectionRepository.findBySectionName("II CRED A")
+                .orElseGet(() -> sectionRepository.save(new Section("II CRED A", course, 3, 60)));
+
+        User stuUser = userRepository.save(new User("25cs888", passwordEncoder.encode("CRED1234"), "CRED1234", Role.ROLE_STUDENT, "cred@test.edu", true));
+        Student stu = new Student();
+        stu.setRegisterNumber("25CS888");
+        stu.setFirstName("Cred");
+        stu.setLastName("User");
+        stu.setPhone("9876541234");
+        stu.setEmail("cred@test.edu");
+        stu.setCollegeEmail("cred@test.edu");
+        stu.setDepartment(dept);
+        stu.setCourse(course);
+        stu.setSection(sec);
+        stu.setSemester(3);
+        stu.setUser(stuUser);
+        studentRepository.save(stu);
+
+        // Unauthenticated caller cannot read /api/auth/me/credentials
+        mockMvc.perform(get("/api/auth/me/credentials"))
+                .andExpect(status().isForbidden());
+
+        // Authenticated student reads only their own stored username and password
+        String stuJwt = jwtUtil.generateToken(userDetailsService.loadUserByUsername("25cs888"), "ROLE_STUDENT");
+        mockMvc.perform(get("/api/auth/me/credentials")
+                        .header("Authorization", "Bearer " + stuJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("25cs888"))
+                .andExpect(jsonPath("$.rawPassword").value("CRED1234"));
+
+        // Reset with mixed-case and special-character password succeeds and allows login
+        mockMvc.perform(post("/api/auth/reset-password/mobile")
+                        .param("username", "25cs888")
+                        .param("accountType", "STUDENT")
+                        .param("mobile", "9876541234")
+                        .param("newPassword", "NewPass@2026"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCESS"));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"25cs888\",\"password\":\"NewPass@2026\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("25cs888"))
+                .andExpect(jsonPath("$.token").isNotEmpty());
+    }
 }

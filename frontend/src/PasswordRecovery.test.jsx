@@ -22,4 +22,21 @@ describe('password controls', () => {
     expect(container.querySelectorAll('#forgotPasswordForm button[aria-pressed]')).toHaveLength(2);
     expect(container.querySelectorAll('#changePasswordForm button[aria-pressed]')).toHaveLength(3);
   });
+
+  it('supports unrestricted login passwords, saved device credential controls, and Admin tab in User Credentials modal', () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/login']}>
+        <DashboardLayout />
+      </MemoryRouter>,
+    );
+
+    const pwd = container.querySelector('#loginPassword');
+    const usr = container.querySelector('#loginUsername');
+    expect(pwd.getAttribute('pattern')).toBeNull();
+    expect(usr.getAttribute('pattern')).toBeNull();
+    expect(container.querySelector('#loginRememberMe')).not.toBeNull();
+    expect(container.querySelector('#loginSavedAccountsWrap')).not.toBeNull();
+    expect(container.querySelector('#credTabStudents')).not.toBeNull();
+    expect(container.querySelector('#credTabFaculty')).not.toBeNull();
+  });
 });
