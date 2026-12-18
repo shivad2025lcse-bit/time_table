@@ -691,6 +691,84 @@ public class AcademicCalendarService {
         }
     }
 
+    private static String extractLineContext(String text, int startIdx, int endIdx) {
+        if (text == null || text.isEmpty()) return "";
+        int lineStart = text.lastIndexOf('\n', Math.max(0, startIdx - 1));
+        lineStart = lineStart < 0 ? 0 : lineStart + 1;
+        int lineEnd = text.indexOf('\n', Math.min(text.length(), endIdx));
+        lineEnd = lineEnd < 0 ? text.length() : lineEnd;
+        String currentLine = text.substring(lineStart, lineEnd).trim();
+        if (currentLine.length() >= 25 && !extractYearsFromContextStatic(currentLine).isEmpty()) {
+            return currentLine;
+        }
+        // Only include the immediate preceding line if current line lacks keyword or year context
+        int prevLineStart = lineStart > 1 ? text.lastIndexOf('\n', lineStart - 2) : -1;
+        prevLineStart = prevLineStart < 0 ? 0 : prevLineStart + 1;
+        String prevLine = lineStart > 0 ? text.substring(prevLineStart, lineStart).trim() : "";
+        return prevLine.isEmpty() ? currentLine : (prevLine + " " + currentLine);
+    }
+
+    private static List<Integer> extractYearsFromContextStatic(String context) {
+        if (context == null || context.isBlank()) return List.of();
+        String low = context.toLowerCase(Locale.ENGLISH);
+        if (low.contains("all year") || low.contains("all ug")) return List.of();
+        TreeSet<Integer> yrs = new TreeSet<>();
+        if (Pattern.compile("\\b(?:i|1st|first)\\s*(?:year|yr)\\b").matcher(low).find()) {
+            yrs.add(1);
+        }
+        if (Pattern.compile("\\b(?:ii|2nd|second)\\s*(?:year|yr|semester\\s*(?:iii|iv|3|4))\\b|\\bfor\\s+(?:ii|2nd|second)\\s*(?:year|yr)?\\b").matcher(low).find()) {
+            yrs.add(2);
+        }
+        if (Pattern.compile("\\b(?:iii|3rd|third)\\s*(?:year|yr|semester\\s*(?:v|vi|5|6))\\b").matcher(low).find()) {
+            yrs.add(3);
+        }
+        if (Pattern.compile("\\b(?:iv|4th|fourth|final)\\s*(?:year|yr|semester\\s*(?:vii|viii|7|8))\\b").matcher(low).find()) {
+            yrs.add(4);
+        }
+        if (yrs.isEmpty() && Pattern.compile("\\bsem(?:ester)?\\s*(?:iii|iv|3|4)\\b").matcher(low).find()) {
+            yrs.add(2);
+        }
+        return new ArrayList<>(yrs);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Optional<AcademicCalendar> reextractFromStoredFile(Long id, String clientExtractedText) throws Exception {
+        AcademicCalendar cal = calendarRepository.findById(id).orElse(null);
+        if (cal == null) return Optional.empty();
+        StringBuilder sb = new StringBuilder();
+        if (cal.getFileData() != null && cal.getFileData().length > 0 && "application/pdf".equalsIgnoreCase(cal.getContentType())) {
+            String pdfTxt = extractPdfTextSafely(cal.getFileData());
+            if (!pdfTxt.isBlank()) sb.append(pdfTxt).append('\n');
+        }
+        if (clientExtractedText != null && !clientExtractedText.isBlank()) {
+            sb.append(clientExtractedText.trim()).append('\n');
+        }
+        String text = sb.toString().trim();
+        if (text.isEmpty() && cal.getFileData() != null && cal.getFileData().length > 0
+                && geminiApiKey != null && !geminiApiKey.isBlank()) {
+            Map<String, Object> aiMeta = extractMetadataViaGemini(cal.getFileData(), cal.getContentType());
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> aiHolidays = (List<Map<String, Object>>) aiMeta.get("holidays");
+            if (aiHolidays != null && !aiHolidays.isEmpty()) {
+                List<Map<String, Object>> merged = new ArrayList<>(parseHolidaysList(cal.getHolidaysJson()));
+                merged.addAll(aiHolidays);
+                cal.setHolidaysJson(objectMapper.writeValueAsString(normalizeHolidayEntries(merged)));
+                cal.setUpdatedAt(LocalDateTime.now());
+                return Optional.of(calendarRepository.save(cal));
+            }
+        }
+        Map<String, Object> meta = extractMetadataFromText(text);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> extracted = (List<Map<String, Object>>) meta.get("holidays");
+        List<Map<String, Object>> merged = new ArrayList<>(parseHolidaysList(cal.getHolidaysJson()));
+        if (extracted != null) merged.addAll(extracted);
+        cal.setHolidaysJson(objectMapper.writeValueAsString(normalizeHolidayEntries(merged)));
+        if (cal.getStartDate() == null && meta.get("startDate") instanceof LocalDate sd) cal.setStartDate(sd);
+        if (cal.getEndDate() == null && meta.get("endDate") instanceof LocalDate ed) cal.setEndDate(ed);
+        cal.setUpdatedAt(LocalDateTime.now());
+        return Optional.of(calendarRepository.save(cal));
+    }
+
     Map<String, Object> extractMetadataFromText(String text) {
         Map<String, Object> out = new LinkedHashMap<>();
         List<Map<String, Object>> holidays = new ArrayList<>();
@@ -725,15 +803,13 @@ public class AcademicCalendarService {
             out.put("endDate", lastMonth.withDayOfMonth(lastMonth.lengthOfMonth()));
         }
 
-        // Extract explicit vacation/holiday ranges such as "Winter Vacation for II Year from 25.12.2026 to 03.01.2027"
+        // Extract explicit vacation/holiday ranges line-by-line (never bleeding years across unrelated rows)
         Matcher rm = DMY_RANGE_PATTERN.matcher(text);
         while (rm.find()) {
             LocalDate d1 = parseFlexibleIsoDate(rm.group(1));
             LocalDate d2 = parseFlexibleIsoDate(rm.group(2));
             if (d1 != null && d2 != null && !d2.isBefore(d1)) {
-                int ctxStart = Math.max(0, rm.start() - 140);
-                int ctxEnd = Math.min(text.length(), rm.end() + 140);
-                String ctxRaw = text.substring(ctxStart, ctxEnd);
+                String ctxRaw = extractLineContext(text, rm.start(), rm.end());
                 String ctx = ctxRaw.toLowerCase(Locale.ENGLISH);
                 boolean isHolCtx = ctx.contains("vacation") || ctx.contains("holiday") || ctx.contains("leave")
                         || ctx.contains("winter") || ctx.contains("summer") || ctx.contains("christmas")
@@ -753,7 +829,7 @@ public class AcademicCalendarService {
                                 : (ctx.contains("pooja") ? "Pooja Holidays"
                                     : (ctx.contains("pongal") ? "Pongal Holidays"
                                         : (isWorkOverride ? "Compensated Working Day" : "Declared Holiday / Leave"))));
-                    List<Integer> yrs = extractYearsFromContext(ctxRaw);
+                    List<Integer> yrs = extractYearsFromContextStatic(ctxRaw);
                     entry.put("label", label);
                     entry.put("type", isWorkOverride ? "WORKING" : "HOLIDAY");
                     if (!yrs.isEmpty()) entry.put("years", yrs);
@@ -779,7 +855,7 @@ public class AcademicCalendarService {
                 String lowLine = trimmedLine.toLowerCase(Locale.ENGLISH);
                 boolean isWorkLine = lowLine.contains("leave cancel") || lowLine.contains("holiday cancel")
                         || lowLine.contains("compensated working") || lowLine.contains("working saturday");
-                List<Integer> yrs = extractYearsFromContext(trimmedLine);
+                List<Integer> yrs = extractYearsFromContextStatic(trimmedLine);
                 while (sm.find()) {
                     LocalDate d = parseFlexibleIsoDate(sm.group(1));
                     if (d != null) {
@@ -845,29 +921,6 @@ public class AcademicCalendarService {
         } catch (Exception ignored) {
             return fallback;
         }
-    }
-
-    private List<Integer> extractYearsFromContext(String context) {
-        if (context == null || context.isBlank()) return List.of();
-        String low = context.toLowerCase(Locale.ENGLISH);
-        if (low.contains("all year") || low.contains("all ug")) return List.of();
-        TreeSet<Integer> yrs = new TreeSet<>();
-        if (Pattern.compile("\\b(?:i|1st|first)\\s*(?:&|and|to|,)?\\s*(?:ii|2nd|second)?\\s*(?:year|yr)\\b").matcher(low).find()) {
-            if (Pattern.compile("\\b(?:i|1st|first)\\b").matcher(low).find()) yrs.add(1);
-        }
-        if (Pattern.compile("\\b(?:ii|2nd|second)\\s*(?:year|yr|semester\\s*(?:iii|iv|3|4))\\b|\\bfor\\s+(?:ii|2nd|second)\\s*(?:year|yr)?\\b").matcher(low).find()) {
-            yrs.add(2);
-        }
-        if (Pattern.compile("\\b(?:iii|3rd|third)\\s*(?:year|yr|semester\\s*(?:v|vi|5|6))\\b").matcher(low).find()) {
-            yrs.add(3);
-        }
-        if (Pattern.compile("\\b(?:iv|4th|fourth|final)\\s*(?:year|yr|semester\\s*(?:vii|viii|7|8))\\b").matcher(low).find()) {
-            yrs.add(4);
-        }
-        if (yrs.isEmpty() && Pattern.compile("\\bsem(?:ester)?\\s*(?:iii|iv|3|4)\\b").matcher(low).find()) {
-            yrs.add(2);
-        }
-        return new ArrayList<>(yrs);
     }
 
     private LocalDate parseFlexibleIsoDate(String raw) {

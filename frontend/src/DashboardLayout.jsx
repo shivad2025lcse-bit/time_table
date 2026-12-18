@@ -2671,7 +2671,10 @@ export default function DashboardLayout() {
                                                                     </div>
                                                                 </div>
                                                                 <div id="acadCalPendingHolidaysList" className="small"></div>
-                                                                <div id="acadCalUpdateExistingRow" className="mt-2 text-end d-none">
+                                                                <div id="acadCalUpdateExistingRow" className="mt-2 d-flex justify-content-end flex-wrap gap-2 d-none">
+                                                                    <button type="button" id="acadCalReextractBtn" className="btn btn-sm btn-outline-info fw-semibold" onClick={() => window.reextractActiveAcademicCalendar?.()}>
+                                                                        <i className="fa-solid fa-wand-magic-sparkles me-1"></i> Re-Extract Holidays from File
+                                                                    </button>
                                                                     <button type="button" id="acadCalSaveChangesBtn" className="btn btn-sm btn-success fw-semibold" onClick={() => window.saveActiveAcademicCalendarChanges?.()}>
                                                                         <i className="fa-solid fa-floppy-disk me-1"></i> Save Rules &amp; Holidays to Active Calendar
                                                                     </button>

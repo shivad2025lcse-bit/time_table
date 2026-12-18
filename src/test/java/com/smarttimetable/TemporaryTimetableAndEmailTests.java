@@ -3307,26 +3307,39 @@ class TemporaryTimetableAndEmailTests {
                 academicCalendarService.deleteCalendar(savedHolCal.getId());
             }
 
-            // 7. Image OCR extractedText parsing recognizes II Year date ranges (e.g. "Winter Holidays for II Year from 25.12.2026 to 03.01.2027")
+            // 7. Image OCR & Re-Extract parsing recognizes II Year date ranges without bleeding years from adjacent lines
             org.springframework.mock.web.MockMultipartFile sampleImg = new org.springframework.mock.web.MockMultipartFile(
                     "file",
                     "cal.png",
                     "image/png",
                     new byte[]{1, 2, 3, 4});
+            String multiLineCalText = "Academic Calendar 2026-2027\n"
+                    + "I Year Commencement of Classes 10.08.2026\n"
+                    + "Winter Holidays for II Year from 25.12.2026 to 03.01.2027\n"
+                    + "III Year Industrial Visit";
             String ocrCalResp = mockMvc.perform(multipart("/api/academic-calendar")
                             .file(sampleImg)
                             .param("title", "OCR Year Holiday Extraction")
                             .param("academicYear", "2026-2027")
                             .param("semesterType", "EVEN")
-                            .param("extractedText", "Academic Calendar 2026-2027\nWinter Holidays for II Year from 25.12.2026 to 03.01.2027")
+                            .param("extractedText", multiLineCalText)
                             .header("Authorization", "Bearer " + jwtFor(adminUser)))
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString();
             Long ocrCalId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(ocrCalResp).get("id").asLong();
             try {
                 com.smarttimetable.admin.entity.AcademicCalendar ocrCal = academicCalendarService.getCalendarById(ocrCalId).orElseThrow();
+                assertThat(academicCalendarService.evaluateWorkingDayForSection(ocrCal, LocalDate.of(2026, 12, 25), "I CSE A").get("workingDay")).isEqualTo(true);
                 assertThat(academicCalendarService.evaluateWorkingDayForSection(ocrCal, LocalDate.of(2026, 12, 25), "II CSE C").get("workingDay")).isEqualTo(false);
                 assertThat(academicCalendarService.evaluateWorkingDayForSection(ocrCal, LocalDate.of(2026, 12, 25), "III CSE A").get("workingDay")).isEqualTo(true);
+
+                // Admin can also re-extract holidays on an existing calendar via POST /{id}/reextract
+                mockMvc.perform(post("/api/academic-calendar/" + ocrCalId + "/reextract")
+                                .header("Authorization", "Bearer " + jwtFor(adminUser))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"extractedText\":\"Pooja Holiday 20.10.2026 to 21.10.2026\"}"))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.holidays[?(@.date=='2026-10-20')]").isNotEmpty());
             } finally {
                 academicCalendarService.deleteCalendar(ocrCalId);
             }

@@ -118,6 +118,23 @@ public class AcademicCalendarController {
         }
     }
 
+    @PostMapping("/{id}/reextract")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<?> reextractCalendar(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> body) {
+        try {
+            String extractedText = body != null && body.get("extractedText") != null
+                    ? String.valueOf(body.get("extractedText"))
+                    : null;
+            return calendarService.reextractFromStoredFile(id, extractedText)
+                    .<ResponseEntity<?>>map(cal -> ResponseEntity.ok(calendarService.toDto(cal)))
+                    .orElseGet(() -> ResponseEntity.notFound().build());
+        } catch (Exception ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Failed to re-extract holidays."));
+        }
+    }
+
     @PostMapping("/{id}/activate")
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     public ResponseEntity<?> activateCalendar(@PathVariable Long id) {

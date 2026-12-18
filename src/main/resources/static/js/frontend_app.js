@@ -1821,17 +1821,18 @@ function renderStaffAvailability() {
                 tbody.innerHTML = '<tr><td colspan="4" class="text-danger">No faculty records loaded yet.</td></tr>';
             } else {
                 staffDirectory.forEach((staff, idx) => {
+                    const rowCalEval = _evaluateDateForFacultyTeacher(dateStr, staff);
                     const onLeave = isStaffOnLeaveToday(staff.name) || (staff.displayName && isStaffOnLeaveToday(staff.displayName));
                     const isAvailable = !onLeave && daily[staff.name] !== false && daily[staff.displayName] !== false && staff.status === 'Available';
                     const isSelfRow = isFacultyOnly && myRec && isMatchingFaculty(staff.name, myRec);
                     const canToggleRow = currentUserRole === 'ADMIN' || isSelfRow;
-                    const holidayLocked = !calEvalToday.workingDay && !onLeave;
+                    const holidayLocked = !rowCalEval.workingDay && !onLeave;
 
                     let statusBadge;
                     if (onLeave) {
                         statusBadge = '<span class="badge bg-danger me-1">Unavailable</span><span class="badge bg-warning text-dark"><i class="fa-solid fa-house-medical me-1"></i>On Leave</span>';
-                    } else if (!calEvalToday.workingDay) {
-                        statusBadge = `<span class="badge bg-info text-dark"><i class="fa-solid fa-calendar-xmark me-1"></i>Holiday (${esc(calEvalToday.reason)})</span>`;
+                    } else if (!rowCalEval.workingDay) {
+                        statusBadge = `<span class="badge bg-info text-dark"><i class="fa-solid fa-calendar-xmark me-1"></i>Holiday (${esc(rowCalEval.reason)})</span>`;
                     } else if (isAvailable) {
                         statusBadge = '<span class="badge bg-success">Available</span>';
                     } else {
@@ -1846,7 +1847,7 @@ function renderStaffAvailability() {
                         <td class="text-center">
                             ${canManage && canToggleRow
                                 ? (holidayLocked
-                                    ? `<button class="btn btn-sm btn-outline-secondary py-0" disabled title="Disabled per Academic Calendar (${esc(calEvalToday.reason)})">Mark Unavailable</button>`
+                                    ? `<button class="btn btn-sm btn-outline-secondary py-0" disabled title="Disabled per Academic Calendar (${esc(rowCalEval.reason)})">Mark Unavailable</button>`
                                     : `<button class="btn btn-sm ${isAvailable ? 'btn-outline-danger' : 'btn-outline-success'} py-0" onclick="toggleStaffAvailability(${idx})">${isAvailable ? 'Mark Unavailable' : 'Mark Available'}</button>`)
                                 : '<span class="text-muted small">View only</span>'}
                         </td>
@@ -1929,7 +1930,7 @@ async function toggleStaffAvailability(idx) {
     }
     const name = staffObj.name;
     const isLeave = isStaffOnLeaveToday(name);
-    const calEvalToday = _evaluateTodayOrDateCalendar(todayDateStr());
+    const calEvalToday = _evaluateDateForFacultyTeacher(todayDateStr(), staffObj);
     if (!isLeave && !calEvalToday.workingDay) {
         showToast('Academic Calendar Holiday', `Marking unavailable is disabled on ${calEvalToday.reason} (${todayDateStr()}) per published Academic Calendar.`, 'warning');
         renderStaffAvailability();
@@ -1971,15 +1972,20 @@ function populateSubPeriodOptions() {
     document.getElementById('substTodayLabel').innerText = `${todayName}, ${todayDateStr()}`;
     select.innerHTML = '';
 
+    const todayIso = todayDateStr();
     if (currentUserRole === 'FACULTY') {
         const myRec = resolveLoggedInFacultyRecord();
         const myName = myRec ? myRec.name : '';
         document.getElementById('substSectionLabel').innerText = myName || 'Your Schedule';
-        const myPeriods = myName ? findTodaysPeriodsForStaff(myName) : [];
+        const rawPeriods = myName ? findTodaysPeriodsForStaff(myName) : [];
+        const myPeriods = rawPeriods.filter(p => _evaluateTodayOrDateCalendar(todayIso, p.section).workingDay);
         window._facultyTodaySubPeriods = myPeriods;
 
         if (todayName === 'Sunday' || myPeriods.length === 0) {
-            select.innerHTML = '<option value="">No periods assigned to you today</option>';
+            const firstHol = rawPeriods.map(p => _evaluateTodayOrDateCalendar(todayIso, p.section)).find(ev => !ev.workingDay);
+            select.innerHTML = firstHol
+                ? `<option value="">-- Holiday Today (${escapeHtml(firstHol.reason)}) — Substitution Disabled --</option>`
+                : '<option value="">No periods assigned to you today</option>';
             document.getElementById('subOriginalFaculty').value = myName;
             return;
         }
@@ -1996,10 +2002,13 @@ function populateSubPeriodOptions() {
     document.getElementById('substSectionLabel').innerText = currentSection;
 
     select.innerHTML = '';
+    const secCalEval = _evaluateTodayOrDateCalendar(todayIso, currentSection);
     const dayData = (timetableData[currentSection] || timetableData['II CSE C'])[todayName] || [];
 
-    if (todayName === 'Sunday' || dayData.length === 0) {
-        select.innerHTML = '<option value="">No periods scheduled today</option>';
+    if (todayName === 'Sunday' || !secCalEval.workingDay || dayData.length === 0) {
+        select.innerHTML = !secCalEval.workingDay
+            ? `<option value="">-- Holiday (${escapeHtml(secCalEval.reason)}) — Substitution Disabled --</option>`
+            : '<option value="">No periods scheduled today</option>';
         document.getElementById('subOriginalFaculty').value = '';
         return;
     }
@@ -2571,6 +2580,11 @@ async function handleArrangeSubstitution(e) {
         }
 
     const subNotifDate = todayDateStr();
+    const secHolEval = _evaluateTodayOrDateCalendar(subNotifDate, targetSection);
+    if (!secHolEval.workingDay) {
+        alert(`Substitution is disabled on Academic Calendar holiday (${secHolEval.reason || 'Holiday'}).`);
+        return;
+    }
     const periodEntry = ((timetableData[targetSection] || {})[todayName] || [])[pIdx] || {};
     const key = substitutionKey(subNotifDate, targetSection, todayName, pIdx);
     const substitution = {
@@ -3200,7 +3214,10 @@ window.markMyselfOnLeave = async function () {
             : 'Please select which staff member you are first.');
         return;
     }
-    const calEvalToday = _evaluateTodayOrDateCalendar(todayDateStr());
+    const myRecLeaveNow = currentUserRole === 'FACULTY'
+        ? resolveLoggedInFacultyRecord()
+        : staffDirectory.find(item => isMatchingFaculty(item.name, { name, displayName: name }));
+    const calEvalToday = _evaluateDateForFacultyTeacher(todayDateStr(), myRecLeaveNow);
     if (!calEvalToday.workingDay) {
         showToast('Academic Calendar Holiday', `Leave cannot be marked on ${calEvalToday.reason} (${todayDateStr()}) per published Academic Calendar.`, 'warning');
         updateLeaveButtonState();
@@ -3260,7 +3277,8 @@ function updateLeaveButtonState() {
     const container = document.getElementById('leaveActionBtnGroup');
     if (!container) return;
     const name = getMyStaffIdentity() || document.getElementById('myStaffIdentitySelect')?.value;
-    const calEvalToday = _evaluateTodayOrDateCalendar(todayDateStr());
+    const myRecBtnNow = resolveLoggedInFacultyRecord() || staffDirectory.find(item => isMatchingFaculty(item.name, { name, displayName: name }));
+    const calEvalToday = _evaluateDateForFacultyTeacher(todayDateStr(), myRecBtnNow);
     if (!name || !isStaffOnLeaveToday(name)) {
         if (!calEvalToday.workingDay) {
             container.innerHTML = `
@@ -27704,6 +27722,48 @@ async function initSubstitutionModal() {
         const rEl = document.getElementById('adminPlanReasonInput'); if (rEl) rEl.value = origLabel || 'Extended Holiday';
     };
 
+    window.reextractActiveAcademicCalendar = async function () {
+        if (currentUserRole !== 'ADMIN' || !_acadCalActiveRecord?.id) return;
+        const btn = document.getElementById('acadCalReextractBtn');
+        const origHtml = btn?.innerHTML;
+        try {
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Extracting...';
+            }
+            let extractedText = '';
+            const cType = String(_acadCalActiveRecord.contentType || '').toLowerCase();
+            if (_acadCalActiveRecord.hasFile && cType.startsWith('image/') && typeof Tesseract !== 'undefined') {
+                try {
+                    const fRes = await apiFetch(`/api/academic-calendar/${encodeURIComponent(_acadCalActiveRecord.id)}/file`);
+                    if (fRes?.ok) {
+                        const blob = await fRes.blob();
+                        const ocr = await Tesseract.recognize(blob, 'eng');
+                        extractedText = String(ocr?.data?.text || '').trim();
+                    }
+                } catch (_) { }
+            }
+            const res = await apiFetch(`/api/academic-calendar/${encodeURIComponent(_acadCalActiveRecord.id)}/reextract`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ extractedText })
+            });
+            if (!res || !res.ok) throw new Error('Failed to re-extract holidays from file.');
+            window._coverageHistoryCache = null;
+            await _renderAcademicCalendarModalContent();
+            await window.refreshActiveAcademicCalendar?.(true);
+            await window.refreshCoverageHistoryIfOpen?.();
+            showToast?.('Holidays Extracted', 'Academic Calendar holidays updated from uploaded file.', 'success');
+        } catch (err) {
+            alert('Unable to extract holidays from calendar file: ' + (err.message || err));
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml || '<i class="fa-solid fa-wand-magic-sparkles me-1"></i> Re-Extract Holidays from File';
+            }
+        }
+    };
+
     window.deleteAcademicCalendarById = async function (id) {
         if (currentUserRole !== 'ADMIN') return;
         const res = await apiFetch(`/api/academic-calendar/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -27954,8 +28014,8 @@ async function initSubstitutionModal() {
             }
         }
         try {
-            if (!window._activeAcademicCalendar && typeof window.refreshActiveAcademicCalendar === 'function') {
-                await window.refreshActiveAcademicCalendar(false).catch(() => {});
+            if (typeof window.refreshActiveAcademicCalendar === 'function') {
+                await window.refreshActiveAcademicCalendar(!overrideDate).catch(() => {});
             }
             const effRole = typeof getEffectiveRole === 'function' ? getEffectiveRole() : (window.currentUserRole || currentUserRole);
             const myRecForHol = effRole === 'FACULTY' && typeof resolveLoggedInFacultyRecord === 'function' ? resolveLoggedInFacultyRecord() : null;

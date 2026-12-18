@@ -376,6 +376,7 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(adminView.container.querySelector('#academicCalendarModal')).not.toBeNull();
     expect(adminView.container.querySelector('#adminAcademicCalendarUploadPanel')).not.toBeNull();
     expect(adminView.container.querySelector('#acadCalFileInput')).not.toBeNull();
+    expect(adminView.container.querySelector('#acadCalReextractBtn')).not.toBeNull();
     expect(adminView.container.querySelector('#adminCalendarPlanChangePanel')).not.toBeNull();
     expect(adminView.container.querySelector('#adminPlanCancelLeaveBtn')).not.toBeNull();
     expect(adminView.container.querySelector('#adminPlanExtendLeaveBtn')).not.toBeNull();
