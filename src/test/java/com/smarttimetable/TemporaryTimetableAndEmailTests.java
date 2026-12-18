@@ -3234,6 +3234,36 @@ class TemporaryTimetableAndEmailTests {
                     .andExpect(jsonPath("$[?(@.source=='interchange_accepted')]").isEmpty())
                     .andExpect(jsonPath("$[?(@.source=='interchange_declined')]").isEmpty())
                     .andExpect(jsonPath("$[?(@.source=='interchange_request')]").isEmpty());
+
+            // 5. Academic Calendar holiday blocks Period Interchange day-slots and request creation
+            LocalDate winterHoliday = todayTue.plusDays(5);
+            String winterHolJson = "[{\"date\":\"" + winterHoliday + "\",\"label\":\"Winter Vacation\",\"type\":\"HOLIDAY\"}]";
+            com.smarttimetable.admin.entity.AcademicCalendar savedHolCal = academicCalendarService.createOrUploadCalendar(
+                    null, "Holiday Interchange Block Test", "2026-2027", "EVEN",
+                    todayTue.minusDays(5), winterHoliday.plusMonths(4),
+                    true, false, true,
+                    winterHolJson,
+                    "test_admin_zz");
+            try {
+                mockMvc.perform(get("/api/operations/interchange/day-slots")
+                                .param("date", winterHoliday.toString())
+                                .header("Authorization", "Bearer " + fac1Jwt))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.isHoliday").value(true))
+                        .andExpect(jsonPath("$.holidayReason").value("Winter Vacation"))
+                        .andExpect(jsonPath("$.mySlots").isEmpty());
+
+                String holidayReqJson = String.format(
+                        "{\"date\":\"%s\",\"sectionName\":\"II ZZC A\",\"requesterPeriodIndex\":1,\"targetPeriodIndex\":4,\"reason\":\"Holiday Swap\"}",
+                        winterHoliday);
+                mockMvc.perform(post("/api/operations/interchange/requests")
+                                .header("Authorization", "Bearer " + fac1Jwt)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(holidayReqJson))
+                        .andExpect(status().isBadRequest());
+            } finally {
+                academicCalendarService.deleteCalendar(savedHolCal.getId());
+            }
         } finally {
             timetableOperationsService.setCollegeClock(null);
         }

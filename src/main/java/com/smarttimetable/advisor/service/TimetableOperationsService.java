@@ -89,6 +89,8 @@ public class TimetableOperationsService {
     private PeriodInterchangeRequestRepository interchangeRepo;
     @Autowired(required = false)
     private TemporaryTimetableChangeRepository tempChangeRepo;
+    @Autowired(required = false)
+    private com.smarttimetable.admin.service.AcademicCalendarService academicCalendarService;
 
     // Overrides
     public List<TimetableOverride> getAllOverrides() {
@@ -1023,6 +1025,25 @@ public class TimetableOperationsService {
                 .toList();
     }
 
+    private String resolveInterchangeHolidayReason(LocalDate date) {
+        if (date == null) return null;
+        if (academicCalendarService != null) {
+            Optional<com.smarttimetable.admin.entity.AcademicCalendar> activeCal = academicCalendarService.getActiveCalendar();
+            if (activeCal.isPresent()) {
+                Map<String, Object> eval = academicCalendarService.evaluateWorkingDay(activeCal.get(), date);
+                if (!Boolean.TRUE.equals(eval.get("workingDay"))) {
+                    String reason = String.valueOf(eval.getOrDefault("reason", "Holiday"));
+                    return reason.isBlank() ? "Academic Calendar Holiday" : reason;
+                }
+                return null;
+            }
+        }
+        if ("Sunday".equalsIgnoreCase(toInterchangeDayName(date))) {
+            return "Sunday Holiday";
+        }
+        return null;
+    }
+
     public Map<String, Object> getInterchangeDaySlots(Teacher actor, LocalDate targetDate) {
         LocalDate date = targetDate != null ? targetDate : collegeToday();
         LocalDate today = collegeToday();
@@ -1041,6 +1062,23 @@ public class TimetableOperationsService {
             pastOut.put("mySlots", List.of());
             pastOut.put("peerSlotsBySection", Map.of());
             return pastOut;
+        }
+        String holidayReason = resolveInterchangeHolidayReason(date);
+        if (holidayReason != null) {
+            Map<String, Object> holOut = new LinkedHashMap<>();
+            holOut.put("date", date.toString());
+            holOut.put("dayOfWeek", dayName);
+            holOut.put("isToday", date.equals(today));
+            holOut.put("isHoliday", true);
+            holOut.put("holidayReason", holidayReason);
+            holOut.put("currentTime", collegeNowTime().withSecond(0).withNano(0).toString());
+            holOut.put("endedSlotsSkippedCount", 0);
+            holOut.put("allTodayPeriodsEnded", false);
+            holOut.put("facultyId", actor != null ? actor.getId() : null);
+            holOut.put("facultyName", actor != null ? resolveTeacherName(actor) : "");
+            holOut.put("mySlots", List.of());
+            holOut.put("peerSlotsBySection", Map.of());
+            return holOut;
         }
         List<Teacher> allTeachers = teacherRepo.findAll();
         List<TimetableEntry> dayEntries = "Sunday".equalsIgnoreCase(dayName)
@@ -1188,6 +1226,10 @@ public class TimetableOperationsService {
         String dayName = toInterchangeDayName(date);
         if ("Sunday".equalsIgnoreCase(dayName)) {
             throw new IllegalArgumentException("Period interchange cannot be raised for Sunday.");
+        }
+        String holidayReason = resolveInterchangeHolidayReason(date);
+        if (holidayReason != null) {
+            throw new IllegalArgumentException("Period interchange is disabled on Academic Calendar holidays (" + holidayReason + ").");
         }
         if (sectionName == null || sectionName.isBlank()) {
             throw new IllegalArgumentException("Class section is required.");

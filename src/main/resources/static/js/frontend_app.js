@@ -1729,6 +1729,7 @@ window.refreshActiveAcademicCalendar = async function (force = false) {
         try { updateLeaveButtonState(); } catch (_) { }
         try { window.onLeaveDateRangeChange?.('calendar'); } catch (_) { }
         try { window.renderLeaveDatePeriodsPreview?.(); } catch (_) { }
+        try { if (document.getElementById('tabPeriodInterchange')) window.refreshPeriodInterchangeTab?.(); } catch (_) { }
         try { window.renderMyUpcomingLeavesList?.(); } catch (_) { }
         try { window.refreshCoverageHistoryIfOpen?.(); } catch (_) { }
         try { window.updateAnnouncementTicker?.(); } catch (_) { }
@@ -27702,8 +27703,47 @@ async function initSubstitutionModal() {
         }
     }
 
+    function _applyInterchangeHolidayUi(isHoliday, reason, dateStr) {
+        const mySel = document.getElementById('interchangeMyPeriodSelect');
+        const tgtSel = document.getElementById('interchangeTargetSlotSelect');
+        const reasonEl = document.getElementById('interchangeReasonInput');
+        const submitBtn = document.getElementById('submitPeriodInterchangeBtn');
+        const noteEl = document.getElementById('interchangeFormStatusNote');
+        const cleanReason = String(reason || 'Holiday').trim() || 'Holiday';
+        if (isHoliday) {
+            if (mySel) {
+                mySel.innerHTML = `<option value="">-- Holiday (${escapeHtml(cleanReason)}) — Interchange Disabled --</option>`;
+                mySel.value = '';
+                mySel.disabled = true;
+            }
+            if (tgtSel) {
+                tgtSel.innerHTML = '<option value="">-- Disabled on Academic Calendar Holiday --</option>';
+                tgtSel.value = '';
+                tgtSel.disabled = true;
+            }
+            if (reasonEl) reasonEl.disabled = true;
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.title = `Disabled per Academic Calendar (${cleanReason})`;
+            }
+            if (noteEl) {
+                noteEl.innerHTML = `<div class="alert alert-info py-2 px-3 small mb-0"><i class="fa-solid fa-calendar-xmark me-2"></i><strong>${escapeHtml(dateStr || '')} (${escapeHtml(cleanReason)}):</strong> Period Interchange is disabled on Academic Calendar holidays.</div>`;
+                noteEl.classList.remove('d-none');
+            }
+            return;
+        }
+        if (mySel) mySel.disabled = false;
+        if (tgtSel) tgtSel.disabled = false;
+        if (reasonEl) reasonEl.disabled = false;
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.title = '';
+        }
+    }
+
     window.refreshPeriodInterchangeTab = async function (overrideDate) {
-        if (currentUserRole !== 'FACULTY' && currentUserRole !== 'ADMIN') return;
+        const effRole = typeof getEffectiveRole === 'function' ? getEffectiveRole() : (window.currentUserRole || currentUserRole);
+        if (effRole !== 'FACULTY' && effRole !== 'ADMIN') return;
         const dateEl = document.getElementById('interchangeDateInput');
         const mySel = document.getElementById('interchangeMyPeriodSelect');
         const tgtSel = document.getElementById('interchangeTargetSlotSelect');
@@ -27721,36 +27761,64 @@ async function initSubstitutionModal() {
             }
         }
         try {
+            if (!window._activeAcademicCalendar && typeof window.refreshActiveAcademicCalendar === 'function') {
+                await window.refreshActiveAcademicCalendar(false).catch(() => {});
+            }
+            const calEval = typeof _evaluateTodayOrDateCalendar === 'function'
+                ? _evaluateTodayOrDateCalendar(targetDate)
+                : { workingDay: true, reason: 'Working Day' };
+            if (!calEval.workingDay) {
+                _interchangeDayData = {
+                    date: targetDate,
+                    isHoliday: true,
+                    holidayReason: calEval.reason || 'Holiday',
+                    mySlots: [],
+                    peerSlotsBySection: {}
+                };
+                _applyInterchangeHolidayUi(true, calEval.reason, targetDate);
+                const reqResOnly = await apiFetch('/api/operations/interchange/requests').catch(() => null);
+                if (reqResOnly?.ok) {
+                    const reqData = await reqResOnly.json();
+                    _renderInterchangeRequestLists(reqData);
+                }
+                return;
+            }
             const [slotsRes, reqRes] = await Promise.all([
                 apiFetch(`/api/operations/interchange/day-slots?date=${encodeURIComponent(targetDate)}`),
                 apiFetch('/api/operations/interchange/requests')
             ]);
             if (slotsRes?.ok) {
                 _interchangeDayData = await slotsRes.json();
-                const slots = Array.isArray(_interchangeDayData?.mySlots) ? _interchangeDayData.mySlots : [];
-                if (mySel) {
-                    const prev = mySel.value;
-                    if (!slots.length) {
-                        const emptyMsg = _interchangeDayData?.allTodayPeriodsEnded
-                            ? '-- All scheduled periods for today have ended --'
-                            : `-- No active assigned periods on ${_interchangeDayData?.dayOfWeek || targetDate} --`;
-                        mySel.innerHTML = `<option value="">${escapeHtml(emptyMsg)}</option>`;
-                    } else {
-                        mySel.innerHTML = ['<option value="">-- Select your scheduled period --</option>']
-                            .concat(slots.map(s => {
-                                const val = `${s.sectionName}||${s.periodIndex}`;
-                                const lbl = `${s.sectionName} • Period ${s.periodNumber} (${s.timing}) — ${s.subject || 'Subject'}${s.venue ? ' (' + s.venue + ')' : ''}`;
-                                return `<option value="${escapeHtml(val)}">${escapeHtml(lbl)}</option>`;
-                            })).join('');
-                        if (prev && Array.from(mySel.options).some(o => o.value === prev)) {
-                            mySel.value = prev;
-                        } else if (slots.length === 1) {
-                            mySel.value = `${slots[0].sectionName}||${slots[0].periodIndex}`;
+                if (_interchangeDayData?.isHoliday) {
+                    _applyInterchangeHolidayUi(true, _interchangeDayData.holidayReason || 'Holiday', targetDate);
+                } else {
+                    _applyInterchangeHolidayUi(false);
+                    const slots = Array.isArray(_interchangeDayData?.mySlots) ? _interchangeDayData.mySlots : [];
+                    if (mySel) {
+                        const prev = mySel.value;
+                        if (!slots.length) {
+                            const emptyMsg = _interchangeDayData?.allTodayPeriodsEnded
+                                ? '-- All scheduled periods for today have ended --'
+                                : `-- No active assigned periods on ${_interchangeDayData?.dayOfWeek || targetDate} --`;
+                            mySel.innerHTML = `<option value="">${escapeHtml(emptyMsg)}</option>`;
+                        } else {
+                            mySel.innerHTML = ['<option value="">-- Select your scheduled period --</option>']
+                                .concat(slots.map(s => {
+                                    const val = `${s.sectionName}||${s.periodIndex}`;
+                                    const lbl = `${s.sectionName} • Period ${s.periodNumber} (${s.timing}) — ${s.subject || 'Subject'}${s.venue ? ' (' + s.venue + ')' : ''}`;
+                                    return `<option value="${escapeHtml(val)}">${escapeHtml(lbl)}</option>`;
+                                })).join('');
+                            if (prev && Array.from(mySel.options).some(o => o.value === prev)) {
+                                mySel.value = prev;
+                            } else if (slots.length === 1) {
+                                mySel.value = `${slots[0].sectionName}||${slots[0].periodIndex}`;
+                            }
                         }
                     }
+                    _populateInterchangeTargetSelect();
                 }
-                _populateInterchangeTargetSelect();
             } else if (tgtSel) {
+                _applyInterchangeHolidayUi(false);
                 tgtSel.innerHTML = '<option value="">-- Unable to load periods for this date --</option>';
             }
             if (reqRes?.ok) {
@@ -27842,9 +27910,17 @@ async function initSubstitutionModal() {
             _interchangePastSnapTimer = null;
         }
         if (submitBtn) submitBtn.disabled = false;
-        if (noteEl && /Past date/i.test(noteEl.textContent || '')) {
-            noteEl.innerHTML = '';
-            noteEl.classList.add('d-none');
+        const calEval = typeof _evaluateTodayOrDateCalendar === 'function'
+            ? _evaluateTodayOrDateCalendar(raw)
+            : { workingDay: true, reason: 'Working Day' };
+        if (!calEval.workingDay) {
+            _applyInterchangeHolidayUi(true, calEval.reason, raw);
+        } else {
+            _applyInterchangeHolidayUi(false);
+            if (noteEl && (/Past date/i.test(noteEl.textContent || '') || /Academic Calendar holiday/i.test(noteEl.textContent || ''))) {
+                noteEl.innerHTML = '';
+                noteEl.classList.add('d-none');
+            }
         }
         if (_interchangeDateTimer) clearTimeout(_interchangeDateTimer);
         if (isFocused) {
@@ -27932,6 +28008,14 @@ async function initSubstitutionModal() {
         if (dateVal < todayDateStr()) {
             if (dateEl) dateEl.value = todayDateStr();
             alert('Period interchange requests can only be raised for present or future dates.');
+            return;
+        }
+        const calEval = typeof _evaluateTodayOrDateCalendar === 'function'
+            ? _evaluateTodayOrDateCalendar(dateVal)
+            : { workingDay: true, reason: 'Working Day' };
+        if (!calEval.workingDay) {
+            _applyInterchangeHolidayUi(true, calEval.reason, dateVal);
+            alert(`Period interchange is disabled on Academic Calendar holidays (${calEval.reason || 'Holiday'}).`);
             return;
         }
         if (!myVal || !tgtIdxStr) {

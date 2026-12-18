@@ -443,6 +443,44 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     expect(input.getAttribute('min')).toBe(today);
   });
 
+  it('disables Period Interchange on Academic Calendar holidays just like Leave and Substitution', async () => {
+    document.body.innerHTML = `
+      <input type="date" id="interchangeDateInput" min="2026-12-18" value="2026-12-19" />
+      <select id="interchangeMyPeriodSelect"></select>
+      <select id="interchangeTargetSlotSelect"></select>
+      <input type="text" id="interchangeReasonInput" />
+      <button type="submit" id="submitPeriodInterchangeBtn"></button>
+      <div id="interchangeFormStatusNote" class="d-none"></div>
+    `;
+    loadFrontendWithMocks();
+
+    window.currentUserRole = 'FACULTY';
+    window._activeAcademicCalendar = {
+      id: 1,
+      title: 'ODD Semester 2026-2027',
+      sundayHoliday: true,
+      firstThirdSatHoliday: true,
+      allSaturdaysHoliday: false,
+      holidays: [{ date: '2099-12-25', label: 'Christmas Holiday', type: 'HOLIDAY' }]
+    };
+
+    const dateInput = document.getElementById('interchangeDateInput');
+    const mySel = document.getElementById('interchangeMyPeriodSelect');
+    const tgtSel = document.getElementById('interchangeTargetSlotSelect');
+    const reasonInput = document.getElementById('interchangeReasonInput');
+    const submitBtn = document.getElementById('submitPeriodInterchangeBtn');
+    const noteEl = document.getElementById('interchangeFormStatusNote');
+
+    // 2099-12-25 is a declared holiday -> disables selects, reason, submit, and shows calendar holiday alert
+    dateInput.value = '2099-12-25';
+    await window.refreshPeriodInterchangeTab('2099-12-25');
+    expect(mySel.disabled).toBe(true);
+    expect(tgtSel.disabled).toBe(true);
+    expect(reasonInput.disabled).toBe(true);
+    expect(submitBtn.disabled).toBe(true);
+    expect(noteEl.textContent).toContain('Christmas Holiday');
+  });
+
   it('shows exact notification count on the header bell badge per role (Faculty, Student, Admin)', () => {
     document.body.innerHTML = `<span id="headerNotifBadge" style="display:none">0</span>`;
     loadFrontendWithMocks();
