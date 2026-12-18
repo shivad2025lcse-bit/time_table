@@ -422,4 +422,64 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     expect(input.value).toBe('2099-12-25');
     expect(input.getAttribute('min')).toBeNull();
   });
+
+  it('shows exact notification count on the header bell badge per role (Faculty, Student, Admin)', () => {
+    document.body.innerHTML = `<span id="headerNotifBadge" style="display:none">0</span>`;
+    loadFrontendWithMocks();
+
+    const today = window.todayDateStr();
+    const badge = document.getElementById('headerNotifBadge');
+
+    // 1. Faculty sees incoming/decision interchange notifications & leaves targeted to them
+    window.currentUserRole = 'FACULTY';
+    localStorage.setItem('sece_effective_role', 'FACULTY');
+    localStorage.setItem('user_info', JSON.stringify({ role: 'ROLE_FACULTY', username: 'fkeerj012345' }));
+    window.currentFacultyProfile = { id: 5, userUsername: 'fkeerj012345', name: 'Keerthika J', displayName: 'Keerthika J' };
+
+    window.updateWebsiteNotificationBadge([
+      { _id: 1, date: today, day: 'Friday', period: 6, section: 'II CSE C', originalFaculty: 'Keerthika J', staff: 'Mr.R.Karthick', reason: 'Period Interchange Declined', source: 'interchange_declined' },
+      { _id: 2, date: today, day: 'Friday', period: 3, section: 'II CSE A', originalFaculty: 'Someone Else', staff: 'Another Peer', reason: 'Unrelated swap', source: 'interchange_request' },
+    ]);
+    expect(badge.textContent).toBe('1');
+    expect(badge.style.display).toBe('inline-flex');
+
+    // Two notifications for Faculty -> badge becomes '2'
+    window.updateWebsiteNotificationBadge([
+      { _id: 1, date: today, day: 'Friday', period: 6, section: 'II CSE C', originalFaculty: 'Keerthika J', staff: 'Mr.R.Karthick', reason: 'Period Interchange Declined', source: 'interchange_declined' },
+      { _id: 3, date: today, day: 'Friday', period: 4, section: 'II CSE C', originalFaculty: 'Ms.Priya', staff: 'Keerthika J', reason: 'Incoming Swap Request', source: 'interchange_request' },
+    ]);
+    expect(badge.textContent).toBe('2');
+    expect(badge.style.display).toBe('inline-flex');
+
+    // Past-dated notifications vanish (count 0 -> hidden)
+    window.updateWebsiteNotificationBadge([
+      { _id: 4, date: '2020-01-01', day: 'Wednesday', period: 6, section: 'II CSE C', originalFaculty: 'Keerthika J', staff: 'Mr.R.Karthick', reason: 'Old expired', source: 'interchange_declined' },
+    ]);
+    expect(badge.textContent).toBe('0');
+    expect(badge.style.display).toBe('none');
+
+    // 2. Student only counts accepted interchange / period notifications for their own class
+    window.currentUserRole = 'STUDENT';
+    localStorage.setItem('sece_effective_role', 'STUDENT');
+    localStorage.setItem('user_info', JSON.stringify({ role: 'ROLE_STUDENT', username: '71812401001' }));
+    window.currentStudentSection = 'II CSE C';
+    window.updateWebsiteNotificationBadge([
+      { _id: 10, date: today, day: 'Friday', period: 6, section: 'II CSE C', originalFaculty: 'Keerthika J', staff: 'Mr.R.Karthick', reason: 'Pending swap', source: 'interchange_request' },
+      { _id: 11, date: today, day: 'Friday', period: 6, section: 'II CSE C', originalFaculty: 'Keerthika J', staff: 'Mr.R.Karthick', reason: 'Confirmed swap', source: 'interchange_accepted' },
+      { _id: 12, date: today, day: 'Friday', period: 2, section: 'II CSE A', originalFaculty: 'Dr.A', staff: 'Dr.B', reason: 'Other class swap', source: 'interchange_accepted' },
+    ]);
+    expect(badge.textContent).toBe('1');
+    expect(badge.style.display).toBe('inline-flex');
+
+    // 3. Admin counts all active notifications across classes
+    window.currentUserRole = 'ADMIN';
+    localStorage.setItem('sece_effective_role', 'ADMIN');
+    localStorage.setItem('user_info', JSON.stringify({ role: 'ROLE_ADMIN', username: 'shiva25012007' }));
+    window.updateWebsiteNotificationBadge([
+      { _id: 20, date: today, day: 'Friday', period: 6, section: 'II CSE C', originalFaculty: 'Keerthika J', staff: 'Mr.R.Karthick', reason: 'Swap request', source: 'interchange_request' },
+      { _id: 21, date: today, day: 'Friday', period: 1, section: 'II CSE A', originalFaculty: 'Admin', staff: 'Admin', reason: 'Class TT Updated Today', source: 'class_tt_update' },
+    ]);
+    expect(badge.textContent).toBe('2');
+    expect(badge.style.display).toBe('inline-flex');
+  });
 });

@@ -1155,6 +1155,9 @@ async function syncFacultyProfileFromBackend() {
     if (index >= 0) staffDirectory[index] = { ...staffDirectory[index], ...profile };
     else staffDirectory.push(profile);
     saveStaffDirectory();
+    if (typeof window.updateWebsiteNotificationBadge === 'function') {
+        window.updateWebsiteNotificationBadge();
+    }
     return profile;
 }
 
@@ -5017,6 +5020,9 @@ async function initSubstitutionModal() {
             if (typeof window.updateAdminPendingLeaveBadge === 'function') {
                 window.updateAdminPendingLeaveBadge();
             }
+            if (typeof updateWebsiteNotificationBadge === 'function') {
+                updateWebsiteNotificationBadge();
+            }
 
             const rawApprovalDecisionNotifs = (currentUserRole === 'FACULTY' && typeof loadPeriodNotifications === 'function')
                 ? loadPeriodNotifications().filter(n =>
@@ -6219,6 +6225,7 @@ async function initSubstitutionModal() {
                             populateRosterFilterOptions(studentsRoster);
                         }
                         renderStudentsRoster();
+                        if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
                     });
                 } else {
                     renderTimetableGrid();
@@ -6286,6 +6293,7 @@ async function initSubstitutionModal() {
                     updateLeaveButtonState();
                     window.renderMyUpcomingLeavesList?.();
                     window.updateAdminPendingLeaveBadge?.();
+                    if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge();
                     if (typeof updateAnnouncementTicker === 'function') updateAnnouncementTicker();
                     window._coverageHistoryCache = null;
                     if (role === 'FACULTY' && typeof window.syncFacultyPersonalTtFromBackend === 'function') {
@@ -6305,8 +6313,8 @@ async function initSubstitutionModal() {
                     if (document.getElementById('facultyCoverageHistoryModal')?.classList.contains('show')) {
                         await window.refreshCoverageHistoryIfOpen?.();
                     }
-                    const notificationModal = document.getElementById('periodNotificationModal');
-                    if (notificationModal && !notificationModal.classList.contains('d-none')) {
+                    const notificationModal = document.getElementById('studentDayNotificationModal');
+                    if (notificationModal && notificationModal.classList.contains('show')) {
                         await renderPeriodNotifications();
                     }
                 } catch (error) {
@@ -11441,11 +11449,13 @@ async function initSubstitutionModal() {
             const badge = document.getElementById('headerNotifBadge');
             if (!badge) return;
             const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
-            const arr = Array.isArray(notifList) ? notifList : loadPeriodNotifications();
+            const today = typeof todayDateStr === 'function' ? todayDateStr() : '';
+            const rawArr = Array.isArray(notifList) ? notifList : loadPeriodNotifications();
+            const arr = (Array.isArray(rawArr) ? rawArr : []).filter(n => n && (!n.date || !today || String(n.date) >= today));
             let count = 0;
             if (role === 'STUDENT') {
                 const rec = typeof currentStudentRecord === 'function' ? currentStudentRecord() : null;
-                const studentSec = (rec && rec.sec) || localStorage.getItem('sece_last_viewed_section') || currentSection || '';
+                const studentSec = (rec && rec.sec) || window.currentStudentSection || localStorage.getItem('sece_last_viewed_section') || currentSection || '';
                 count = arr.filter(n => _isNotificationVisibleToCurrentUser(n, 'STUDENT', null, studentSec)).length;
             } else if (role === 'ADMIN' || role === 'FACULTY') {
                 const visibleAlerts = _collectUnifiedLeaveAlerts(role);
@@ -11462,10 +11472,10 @@ async function initSubstitutionModal() {
             }
             window._lastBadgeCount = count;
             if (count > 0) {
-                badge.innerText = String(count);
-                badge.style.display = 'inline-block';
+                badge.textContent = count > 99 ? '99+' : String(count);
+                badge.style.display = 'inline-flex';
             } else {
-                badge.innerText = '0';
+                badge.textContent = '0';
                 badge.style.display = 'none';
             }
         }
@@ -11553,6 +11563,7 @@ async function initSubstitutionModal() {
             } else if (currentUserRole === 'FACULTY') {
                 filteredArr = _dedupeLeaveDecisionNotifications(arr.filter(n => _isNotificationVisibleToCurrentUser(n, 'FACULTY')));
             }
+            updateWebsiteNotificationBadge(arr);
 
             if (filteredArr.length === 0) {
                 el.innerHTML = '<div class="text-muted">No period notifications found for any upcoming days.</div>';
@@ -11851,6 +11862,7 @@ async function initSubstitutionModal() {
             window.renderCoverageRequests = renderCoverageRequests;
             window.renderAdminLeaveNotifications = renderAdminLeaveNotifications;
             window.fetchPeriodNotificationsFromAPI = fetchPeriodNotificationsFromAPI;
+            window.updateWebsiteNotificationBadge = updateWebsiteNotificationBadge;
             window.initSubstitutionModal = initSubstitutionModal;
             window.renderTimetableGrid = renderTimetableGrid;
             window.createCell = createCell;
@@ -13411,7 +13423,6 @@ async function initSubstitutionModal() {
                 if (!container || !marquee) return;
 
                 let announcements = JSON.parse(localStorage.getItem('sece_announcements') || '[]');
-                let badgeCount = 0;
 
                 const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
                 const today = typeof todayDateStr === 'function' ? todayDateStr() : new Date().toISOString().split('T')[0];
@@ -13489,33 +13500,14 @@ async function initSubstitutionModal() {
                         });
                     }
 
-                    if (role === 'STUDENT') {
-                        badgeCount = visibleLeaveAndSubAlerts.length + otherNotifs.length;
-                    } else if (role === 'ADMIN' || role === 'FACULTY') {
-                        const adminFacCount = (role === 'FACULTY' && typeof getFacultyAdminTtNotifications === 'function')
-                            ? getFacultyAdminTtNotifications().length
-                            : 0;
-                        const approvalDecisionCount = (role === 'FACULTY')
-                            ? otherNotifs.filter(n => n.source === 'leave_approved' || n.source === 'leave_rejected' || n.source === 'sub_approved' || n.source === 'sub_rejected').length
-                            : otherNotifs.length;
-                        badgeCount = visibleLeaveAndSubAlerts.length + adminFacCount + approvalDecisionCount;
-                    }
                 }
                 if (typeof window.updateAdminPendingLeaveBadge === 'function') {
                     window.updateAdminPendingLeaveBadge();
                 }
 
-                // Update the notification badge on the bell icon only when changed
-                const badge = document.getElementById('headerNotifBadge');
-                if (badge && window._lastBadgeCount !== badgeCount) {
-                    window._lastBadgeCount = badgeCount;
-                    if (badgeCount > 0) {
-                        badge.innerText = badgeCount;
-                        badge.style.display = 'inline-block';
-                    } else {
-                        badge.innerText = '0';
-                        badge.style.display = 'none';
-                    }
+                // Keep header bell notification count synchronized across all roles
+                if (typeof updateWebsiteNotificationBadge === 'function') {
+                    updateWebsiteNotificationBadge();
                 }
 
                 if (announcements.length === 0) {
@@ -27700,13 +27692,14 @@ async function initSubstitutionModal() {
         if (typeof window.fetchPeriodNotificationsFromAPI === 'function') {
             await window.fetchPeriodNotificationsFromAPI().catch(() => {});
         }
+        window.updateWebsiteNotificationBadge?.();
         window.updateAnnouncementTicker?.();
         if (document.getElementById('adminAbsentNotifModal')?.classList.contains('show')
                 && typeof window.renderAdminLeaveNotifications === 'function') {
             await window.renderAdminLeaveNotifications().catch(() => {});
         }
-        if (document.getElementById('periodNotificationModal')
-                && !document.getElementById('periodNotificationModal').classList.contains('d-none')
+        const stuNotifModal = document.getElementById('studentDayNotificationModal');
+        if (stuNotifModal && stuNotifModal.classList.contains('show')
                 && typeof window.renderPeriodNotifications === 'function') {
             await window.renderPeriodNotifications().catch(() => {});
         }

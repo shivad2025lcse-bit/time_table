@@ -385,9 +385,9 @@ export default function DashboardLayout() {
                             </div>
 
                             <div className="d-flex align-items-center gap-2 gap-md-3">
-                                <button className="btn btn-sm text-warning fs-5 border-0 px-2 shadow-none position-relative" type="button" data-bs-toggle="modal" data-bs-target={isAdmin || isFaculty ? "#adminAbsentNotifModal" : "#studentDayNotificationModal"} onClick={() => { if (isAdmin || isFaculty) { window.renderAdminLeaveNotifications?.(); } else { window.renderPeriodNotifications?.(); } }}>
+                                <button className="btn btn-sm text-warning fs-5 border-0 px-2 py-1 shadow-none position-relative" type="button" data-bs-toggle="modal" data-bs-target={isAdmin || isFaculty ? "#adminAbsentNotifModal" : "#studentDayNotificationModal"} onClick={() => { if (isAdmin || isFaculty) { window.renderAdminLeaveNotifications?.(); } else { window.renderPeriodNotifications?.(); } }}>
                                     <i className="fa-solid fa-bell"></i>
-                                    <span id="headerNotifBadge" className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style={{ fontSize: '0.65rem', display: 'none' }}>0</span>
+                                    <span id="headerNotifBadge" className="position-absolute badge rounded-pill bg-danger text-white shadow-sm" style={{ top: '-2px', right: '-4px', fontSize: '0.68rem', minWidth: '1.15rem', height: '1.15rem', padding: '0 0.3rem', alignItems: 'center', justifyContent: 'center', display: 'none', zIndex: 5 }}>0</span>
                                 </button>
 
                                 <div className="dropdown">
