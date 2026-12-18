@@ -3505,6 +3505,25 @@ class TemporaryTimetableAndEmailTests {
             assertThat(detectedYellow).contains("2026-12-07", "2026-12-14", "2027-01-04", "2027-02-06");
             assertThat(detectedGreen).contains("2026-12-25", "2027-01-15", "2027-02-20");
 
+            // Re-extract with noisy cell-level OCR text verifying OCR self-healing & prior garbled row cleanup
+            String noisyAnnotationsJson = "["
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2026-12-05\",\"endDate\":\"2026-12-05\",\"text\":\"Nuturdoy Holiduy\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2026-12-19\",\"endDate\":\"2026-12-19\",\"text\":\"Suturduy (lolidiy\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-01\",\"endDate\":\"2027-01-01\",\"text\":\"New Yer Flotitay\"},"
+                    + "{\"kind\":\"VACATION\",\"date\":\"2026-12-26\",\"endDate\":\"2027-01-03\",\"text\":\"OLALIN ITU ZDWI1L.LVL0 IB UD UL.LUL)\"}"
+                    + "]";
+            mockMvc.perform(post("/api/academic-calendar/" + calId + "/reextract")
+                            .header("Authorization", "Bearer " + jwtFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(
+                                    Map.of("cellAnnotationsJson", noisyAnnotationsJson))))
+                    .andExpect(status().isOk());
+            com.smarttimetable.admin.entity.AcademicCalendar repairedCal = academicCalendarService.getCalendarById(calId).orElseThrow();
+            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2026, 12, 5), "II CSE C").get("reason"))).isEqualTo("Saturday Holiday");
+            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2026, 12, 19), "II CSE C").get("reason"))).isEqualTo("Saturday Holiday");
+            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 1), "II CSE C").get("reason"))).isEqualTo("New Year Holiday");
+            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2026, 12, 28), "II CSE C").get("reason"))).isEqualTo("Winter / Declared Vacation");
+
             // Re-extract with cell-level OCR annotations covering year opening dates & 1st Sat working override
             String annotationsJson = "["
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-15\",\"endDate\":\"2027-01-15\",\"text\":\"Pongal Holiday\"},"

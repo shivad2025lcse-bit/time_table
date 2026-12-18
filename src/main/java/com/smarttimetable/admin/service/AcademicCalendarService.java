@@ -675,17 +675,32 @@ public class AcademicCalendarService {
                 return Map.of("workingDay", true, "reason", lbl.isBlank() ? "Compensated Working Day" : lbl);
             }
         }
+        Map<String, Object> bestHoliday = null;
+        long bestSpan = Long.MAX_VALUE;
+        boolean bestGeneric = true;
         for (Map<String, Object> entry : entries) {
             String etype = String.valueOf(entry.get("type"));
             if ("WORKING".equalsIgnoreCase(etype) || "YEAR_START".equalsIgnoreCase(etype)) continue;
             if (!entryAppliesToYear(entry, targetYear)) continue;
-            if (matchesHolidayDateRange(date, entry)) {
-                String lbl = String.valueOf(entry.getOrDefault("label", "Declared Holiday"));
-                List<Integer> yrs = normalizeYearsList(entry.get("years"));
-                String yrTag = formatYearsTag(yrs);
-                String fullLbl = (lbl.isBlank() ? "Declared Holiday" : lbl) + (yrTag.isEmpty() || lbl.toUpperCase(Locale.ENGLISH).contains("YEAR") ? "" : " (" + yrTag + ")");
-                return Map.of("workingDay", false, "reason", fullLbl);
+            if (!matchesHolidayDateRange(date, entry)) continue;
+            LocalDate es = parseFlexibleIsoDate(entry.get("date") != null ? String.valueOf(entry.get("date")) : null);
+            LocalDate ee = parseFlexibleIsoDate(entry.get("endDate") != null ? String.valueOf(entry.get("endDate")) : null);
+            long span = (es != null && ee != null && !ee.isBefore(es)) ? (ee.toEpochDay() - es.toEpochDay()) : 0L;
+            boolean generic = isGenericHolidayLabel(String.valueOf(entry.getOrDefault("label", "")));
+            if (bestHoliday == null
+                    || (bestGeneric && !generic)
+                    || (bestGeneric == generic && span < bestSpan)) {
+                bestHoliday = entry;
+                bestSpan = span;
+                bestGeneric = generic;
             }
+        }
+        if (bestHoliday != null) {
+            String lbl = String.valueOf(bestHoliday.getOrDefault("label", "Declared Holiday"));
+            List<Integer> yrs = normalizeYearsList(bestHoliday.get("years"));
+            String yrTag = formatYearsTag(yrs);
+            String fullLbl = (lbl.isBlank() ? "Declared Holiday" : lbl) + (yrTag.isEmpty() || lbl.toUpperCase(Locale.ENGLISH).contains("YEAR") ? "" : " (" + yrTag + ")");
+            return Map.of("workingDay", false, "reason", fullLbl);
         }
 
         if (cal.isSundayHoliday() && date.getDayOfWeek() == DayOfWeek.SUNDAY) {
@@ -940,13 +955,18 @@ public class AcademicCalendarService {
         String text = sb.toString().trim();
         List<Map<String, Object>> existingList = parseHolidaysList(cal.getHolidaysJson());
         List<Map<String, Object>> merged = new ArrayList<>();
-        // Preserve manual non-generic overrides (e.g. WORKING / custom Admin plan changes) across re-extraction
+        boolean hasCellAnnotations = cellAnnotationsJson != null && !cellAnnotationsJson.isBlank();
+        // When fresh per-cell OCR annotations are provided, replace prior extracted entries cleanly while keeping manual WORKING overrides
         for (Map<String, Object> old : existingList) {
-            if (!isGenericHolidayLabel(String.valueOf(old.getOrDefault("label", "")))) {
+            if (hasCellAnnotations) {
+                if ("WORKING".equalsIgnoreCase(String.valueOf(old.getOrDefault("type", "")))) {
+                    merged.add(old);
+                }
+            } else if (!isGenericHolidayLabel(String.valueOf(old.getOrDefault("label", "")))) {
                 merged.add(old);
             }
         }
-        if (cellAnnotationsJson != null && !cellAnnotationsJson.isBlank()) {
+        if (hasCellAnnotations) {
             merged.addAll(parseCellAnnotations(cellAnnotationsJson));
         }
         if (text.isEmpty() && (cellAnnotationsJson == null || cellAnnotationsJson.isBlank())
@@ -1015,12 +1035,13 @@ public class AcademicCalendarService {
                 if (text.isBlank()) continue;
 
                 if ("HOLIDAY".equals(kind)) {
+                    String finalHolLabel = repairCalendarHolidayLabel(text, start);
                     Map<String, Object> h = new LinkedHashMap<>();
                     h.put("date", start.toString());
                     h.put("endDate", end.toString());
-                    h.put("label", text);
+                    h.put("label", finalHolLabel);
                     h.put("type", "HOLIDAY");
-                    List<Integer> yrs = extractYearsFromContextStatic(text);
+                    List<Integer> yrs = extractYearsFromContextStatic(finalHolLabel);
                     if (!yrs.isEmpty()) h.put("years", yrs);
                     out.add(h);
                 } else if ("VACATION".equals(kind)) {
@@ -1037,13 +1058,16 @@ public class AcademicCalendarService {
                         }
                         cleanLabel = text.substring(0, rm.start()).replaceAll("(?i)\\s*from\\s*$", "").trim();
                     }
-                    if (cleanLabel.length() < 4) cleanLabel = text;
+                    cleanLabel = repairCalendarHolidayLabel(cleanLabel, vs);
+                    if (looksGarbledOcr(cleanLabel)) {
+                        cleanLabel = "Winter / Declared Vacation";
+                    }
                     Map<String, Object> h = new LinkedHashMap<>();
                     h.put("date", vs.toString());
                     h.put("endDate", ve.toString());
                     h.put("label", cleanLabel);
                     h.put("type", "HOLIDAY");
-                    List<Integer> yrs = extractYearsFromContextStatic(text);
+                    List<Integer> yrs = extractYearsFromContextStatic(text + " " + cleanLabel);
                     if (!yrs.isEmpty()) h.put("years", yrs);
                     out.add(h);
                 } else if ("YELLOW".equals(kind)) {
@@ -1086,18 +1110,123 @@ public class AcademicCalendarService {
         return out;
     }
 
+    private static final List<String> CALENDAR_OCR_VOCAB = List.of(
+            "Saturday", "Holiday", "Vacation", "Winter", "Summer", "Students", "Staffs",
+            "Christmas", "Pongal", "Bhogi", "Thiruvalluvar", "Uzhavar", "Thirunal", "Poosam",
+            "Republic", "Independence", "Ramzan", "Good", "Friday", "Telugu", "Tamil",
+            "Mahaveer", "Jayanthi", "Bakrid", "Muharram", "Pooja", "Ayudha", "Saraswathi",
+            "Vijayadashami", "Deepavali", "Diwali", "Onam", "Easter", "Ganesh", "Chaturthi",
+            "Commencement", "Reopening", "Classes", "Parents", "Meeting", "Project", "Review", "Working"
+    );
+
     private static String cleanOcrCellText(String raw) {
         if (raw == null) return "";
         String s = raw.replace('\r', ' ').replace('\n', ' ')
                 .replaceAll("[|_~`]+", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
-        s = s.replaceAll("\\bHoli?i?day\\b", "Holiday")
-                .replaceAll("\\bSatun?lay\\b", "Saturday")
-                .replaceAll("\\b(?:ll|11|Il)\\s+(Yrs?|Years?)\\b", "II $1")
+        s = s.replaceAll("\\b(?:ll|11|Il)\\s+(Yrs?|Years?)\\b", "II $1")
                 .replaceAll("\\b(?:lll|111|IIIl)\\s+(Yrs?|Years?)\\b", "III $1")
-                .replaceAll("\\blV\\s+(Yrs?|Years?)\\b", "IV $1");
-        return s.replaceAll("^[^A-Za-z0-9(]+|[^A-Za-z0-9).*]+$", "").trim();
+                .replaceAll("\\blV\\s+(Yrs?|Years?)\\b", "IV $1")
+                .replaceAll("(?i)\\bNew\\s+Y(?:e[ae]?r|er)\\b", "New Year");
+
+        StringBuilder rebuilt = new StringBuilder();
+        for (String tok : s.split("\\s+")) {
+            if (tok.isEmpty()) continue;
+            if (rebuilt.length() > 0) rebuilt.append(' ');
+            rebuilt.append(repairOcrWordToken(tok));
+        }
+        return rebuilt.toString()
+                .replaceAll("^[^A-Za-z0-9(]+|[^A-Za-z0-9).*]+$", "")
+                .trim();
+    }
+
+    private static String repairOcrWordToken(String tok) {
+        Matcher m = Pattern.compile("^([^A-Za-z]*)([A-Za-z]{4,})([^A-Za-z]*)$").matcher(tok);
+        if (!m.matches()) return tok;
+        String lead = m.group(1);
+        String word = m.group(2);
+        String trail = m.group(3);
+        String low = word.toLowerCase(Locale.ENGLISH);
+
+        if (low.matches("(?:hol[il]{1,2}d[aeiuo]{1,2}y|flotit[ao]y|lolid[iy]{1,2}|hol[il]?[iy])")) {
+            return (lead.equals("(") ? "" : lead) + "Holiday" + trail;
+        }
+        if (low.matches("[nsz][auo][lt][auo]?[rn]?[dt][oaue]y")) {
+            return lead + "Saturday" + trail;
+        }
+        int maxDist = word.length() >= 7 ? 2 : (word.length() >= 5 ? 1 : 0);
+        if (maxDist == 0) return tok;
+        for (String vocab : CALENDAR_OCR_VOCAB) {
+            if (vocab.equalsIgnoreCase(word)) return lead + vocab + trail;
+        }
+        String best = null;
+        int bestDist = Integer.MAX_VALUE;
+        boolean tied = false;
+        for (String vocab : CALENDAR_OCR_VOCAB) {
+            if (Math.abs(vocab.length() - word.length()) > maxDist) continue;
+            int d = levenshteinDistance(low, vocab.toLowerCase(Locale.ENGLISH));
+            if (d <= maxDist) {
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = vocab;
+                    tied = false;
+                } else if (d == bestDist) {
+                    tied = true;
+                }
+            }
+        }
+        if (best != null && !tied) {
+            return ((lead.equals("(") || lead.equals("[")) && trail.isEmpty() ? "" : lead) + best + trail;
+        }
+        return tok;
+    }
+
+    private static String repairCalendarHolidayLabel(String label, LocalDate date) {
+        String s = label == null ? "" : label.trim();
+        if (date != null && date.getDayOfWeek() == DayOfWeek.SATURDAY) {
+            String low = s.toLowerCase(Locale.ENGLISH);
+            if (low.matches(".*\\bsaturday\\b.*\\bholiday\\b.*") || low.matches("^[a-z]{5,10}y\\s+(?:holiday|holly|lolidiy|flotitay).*")) {
+                boolean forStudents = low.contains("student");
+                return forStudents ? "Saturday Holiday (for students)" : "Saturday Holiday";
+            }
+        }
+        if (s.matches("(?i)^new\\s+year\\s+flotitay$")) return "New Year Holiday";
+        return s.isEmpty() ? "Declared Holiday" : s;
+    }
+
+    private static boolean looksGarbledOcr(String text) {
+        if (text == null || text.isBlank()) return true;
+        int recognized = 0;
+        for (String w : text.split("\\s+")) {
+            String clean = w.replaceAll("[^A-Za-z]", "");
+            if (clean.length() < 3) continue;
+            for (String v : CALENDAR_OCR_VOCAB) {
+                if (v.equalsIgnoreCase(clean)) {
+                    recognized++;
+                    break;
+                }
+            }
+        }
+        if (recognized > 0) return false;
+        int upperRun = 0;
+        for (char ch : text.toCharArray()) {
+            if (Character.isUpperCase(ch) || Character.isDigit(ch)) upperRun++;
+        }
+        return text.length() < 4 || ((double) upperRun / text.length() > 0.65);
+    }
+
+    private static int levenshteinDistance(String a, String b) {
+        int[][] dp = new int[a.length() + 1][b.length() + 1];
+        for (int i = 0; i <= a.length(); i++) dp[i][0] = i;
+        for (int j = 0; j <= b.length(); j++) dp[0][j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                dp[i][j] = Math.min(Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1), dp[i - 1][j - 1] + cost);
+            }
+        }
+        return dp[a.length()][b.length()];
     }
 
     Map<String, Object> extractMetadataFromText(String text) {

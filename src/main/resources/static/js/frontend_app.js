@@ -25064,10 +25064,19 @@ async function initSubstitutionModal() {
         if (workingOverride) {
             return { workingDay: true, reason: workingOverride.label || 'Compensated Working Day' };
         }
-        const holidayMatch = holidays.find(h => {
+        const holidayMatches = holidays.filter(h => {
             const t = String(h?.type || 'HOLIDAY').toUpperCase();
             return t !== 'WORKING' && t !== 'YEAR_START' && entryMatchesYear(h) && matchesEntry(h);
         });
+        let holidayMatch = null;
+        if (holidayMatches.length) {
+            const spanDays = (entry) => {
+                const s = Date.parse(String(entry?.date || ''));
+                const e = Date.parse(String(entry?.endDate || entry?.date || ''));
+                return (Number.isFinite(s) && Number.isFinite(e) && e >= s) ? (e - s) : 0;
+            };
+            holidayMatch = holidayMatches.slice().sort((a, b) => spanDays(a) - spanDays(b))[0];
+        }
         if (holidayMatch) {
             const yrTag = _formatCalendarYearsTag(holidayMatch.years);
             const rawLbl = String(holidayMatch.label || 'Declared Holiday').trim();
@@ -27562,7 +27571,14 @@ async function initSubstitutionModal() {
         const worker = await Tesseract.createWorker('eng');
         const textParts = [];
         const annotations = [];
+        const scoreOcrCandidate = (resObj) => {
+            const rawTxt = String(resObj?.data?.text || '').replace(/\s+/g, ' ').trim();
+            const conf = Number(resObj?.data?.confidence || 0);
+            const bonus = /\b(winter|summer|vacation|students|staffs|holiday|from|to|202\d)\b/i.test(rawTxt) ? 35 : 0;
+            return { text: rawTxt, score: rawTxt ? (conf + bonus) : -1 };
+        };
         try {
+            try { await worker.setParameters({ tessedit_pageseg_mode: '6' }); } catch (_) { }
             for (let i = 0; i < cells.length; i++) {
                 const c = cells[i];
                 if (!c?.imageDataUrl) continue;
@@ -27570,8 +27586,14 @@ async function initSubstitutionModal() {
                     btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Reading cell ${i + 1}/${cells.length}...`;
                 }
                 try {
-                    const res = await worker.recognize(c.imageDataUrl);
-                    const txt = String(res?.data?.text || '').replace(/\s+/g, ' ').trim();
+                    const res1 = await worker.recognize(c.imageDataUrl);
+                    let best = scoreOcrCandidate(res1);
+                    if (c.altImageDataUrl) {
+                        const res2 = await worker.recognize(c.altImageDataUrl);
+                        const cand2 = scoreOcrCandidate(res2);
+                        if (cand2.score > best.score) best = cand2;
+                    }
+                    const txt = best.text;
                     if (!txt) continue;
                     if (c.kind === 'HEADER' || c.kind === 'FOOTER') {
                         textParts.push(txt);

@@ -80,7 +80,7 @@ final class ScannedCalendarMatrixExtractor {
         boolean isPdf = (contentType != null && contentType.toLowerCase(Locale.ENGLISH).contains("pdf"))
                 || isPdfMagic(fileBytes);
         try {
-            List<BufferedImage> pages = loadPageImages(fileBytes, isPdf, 4);
+            List<BufferedImage> pages = loadPageImages(fileBytes, isPdf, 4, 200f);
             for (BufferedImage pageImg : pages) {
                 MatrixGrid grid = detectGrid(pageImg, startDateHint, academicYearHint, semesterHint);
                 if (grid == null) continue;
@@ -126,7 +126,7 @@ final class ScannedCalendarMatrixExtractor {
         boolean isPdf = (contentType != null && contentType.toLowerCase(Locale.ENGLISH).contains("pdf"))
                 || isPdfMagic(fileBytes);
         try {
-            List<BufferedImage> pages = loadPageImages(fileBytes, isPdf, 2);
+            List<BufferedImage> pages = loadPageImages(fileBytes, isPdf, 2, 350f);
             if (!pages.isEmpty()) {
                 BufferedImage first = deskew(pages.get(0));
                 int w = first.getWidth();
@@ -138,15 +138,15 @@ final class ScannedCalendarMatrixExtractor {
                     out.put("matrixStartDate", ms.toString());
                     out.put("matrixEndDate", me.toString());
                     int hdrY2 = Math.min(h - 1, Math.max(40, grid.rowLines[grid.hdrBotIdx]));
-                    String hdrUrl = cropToDataUrl(grid.img, 0, 0, w - 1, hdrY2, false, 1.8);
+                    String hdrUrl = cropToDataUrl(grid.img, 0, 0, w - 1, hdrY2, 0, 1.4, true);
                     if (hdrUrl != null) {
-                        cells.add(buildOcrCell("header", "HEADER", null, null, null, hdrUrl));
+                        cells.add(buildOcrCell("header", "HEADER", null, null, null, hdrUrl, null));
                     }
                     int ftrY1 = Math.max(0, grid.rowLines[grid.rowLines.length - 1]);
                     if (h - ftrY1 > 20) {
-                        String ftrUrl = cropToDataUrl(grid.img, 0, ftrY1, w - 1, Math.min(h - 1, ftrY1 + (int) (h * 0.10)), false, 1.8);
+                        String ftrUrl = cropToDataUrl(grid.img, 0, ftrY1, w - 1, Math.min(h - 1, ftrY1 + (int) (h * 0.10)), 0, 1.4, true);
                         if (ftrUrl != null) {
-                            cells.add(buildOcrCell("footer", "FOOTER", null, null, null, ftrUrl));
+                            cells.add(buildOcrCell("footer", "FOOTER", null, null, null, ftrUrl, null));
                         }
                     }
                     cells.addAll(extractColoredCellCrops(grid));
@@ -159,14 +159,14 @@ final class ScannedCalendarMatrixExtractor {
         return out;
     }
 
-    private static List<BufferedImage> loadPageImages(byte[] fileBytes, boolean isPdf, int maxPages) throws Exception {
+    private static List<BufferedImage> loadPageImages(byte[] fileBytes, boolean isPdf, int maxPages, float pdfDpi) throws Exception {
         List<BufferedImage> pages = new ArrayList<>();
         if (isPdf) {
             try (PDDocument doc = PDDocument.load(fileBytes)) {
                 PDFRenderer renderer = new PDFRenderer(doc);
                 int count = Math.min(doc.getNumberOfPages(), maxPages);
                 for (int p = 0; p < count; p++) {
-                    pages.add(renderer.renderImageWithDPI(p, 200f));
+                    pages.add(renderer.renderImageWithDPI(p, pdfDpi));
                 }
             }
         } else {
@@ -412,7 +412,7 @@ final class ScannedCalendarMatrixExtractor {
 
                 LocalDate dt = ym.atDay(day);
                 if (isGreen) greenDatesAll.add(dt);
-                String dataUrl = cropToDataUrl(img, rx1, ry1, rx2, ry2, false, 2.5);
+                String dataUrl = cropToDataUrl(img, rx1, ry1, rx2, ry2, 0, 2.6, false);
                 if (dataUrl != null) {
                     crops.add(buildOcrCell(
                             "cell_" + (++cellSeq),
@@ -420,7 +420,8 @@ final class ScannedCalendarMatrixExtractor {
                             dt.toString(),
                             dt.toString(),
                             dt.getDayOfWeek().name(),
-                            dataUrl));
+                            dataUrl,
+                            null));
                 }
             }
         }
@@ -493,7 +494,8 @@ final class ScannedCalendarMatrixExtractor {
                     if (firstDt != null && lastDt != null) {
                         int cy1 = grid.rowLines[grid.hdrBotIdx + rTop] + 3;
                         int cy2 = grid.rowLines[grid.hdrBotIdx + rBot + 1] - 3;
-                        String vacUrl = cropToDataUrl(img, bestStart + 2, cy1, bestEnd - 2, cy2, true, 2.2);
+                        String vacUrl = cropToDataUrl(img, bestStart + 3, cy1, bestEnd - 3, cy2, 90, 2.6, false);
+                        String vacAltUrl = cropToDataUrl(img, bestStart + 3, cy1, bestEnd - 3, cy2, -90, 2.6, false);
                         if (vacUrl != null) {
                             crops.add(buildOcrCell(
                                     "cell_" + (++cellSeq),
@@ -501,7 +503,8 @@ final class ScannedCalendarMatrixExtractor {
                                     firstDt.toString(),
                                     lastDt.toString(),
                                     firstDt.getDayOfWeek().name(),
-                                    vacUrl));
+                                    vacUrl,
+                                    vacAltUrl));
                         }
                     }
                 }
@@ -554,23 +557,44 @@ final class ScannedCalendarMatrixExtractor {
     }
 
     private static String cropToDataUrl(
-            BufferedImage src, int x1, int y1, int x2, int y2, boolean rotateCw90, double scaleFactor) {
+            BufferedImage src, int x1, int y1, int x2, int y2, int rotateDeg, double scaleFactor, boolean isWideBand) {
         int cx1 = Math.max(0, x1);
         int cy1 = Math.max(0, y1);
         int cx2 = Math.min(src.getWidth() - 1, x2);
         int cy2 = Math.min(src.getHeight() - 1, y2);
+        if (cx2 - cx1 < 10 || cy2 - cy1 < 10) return null;
+
+        // Trim black table border lines on cell edges so vertical/horizontal strokes never turn into spurious '(' or '|' glyphs
+        for (int trim = 0; trim < 4 && cy2 - cy1 > 12; trim++) {
+            if (isHorizontalBorderEdge(src, cy1, cx1, cx2)) cy1++; else break;
+        }
+        for (int trim = 0; trim < 4 && cy2 - cy1 > 12; trim++) {
+            if (isHorizontalBorderEdge(src, cy2, cx1, cx2)) cy2--; else break;
+        }
+        for (int trim = 0; trim < 4 && cx2 - cx1 > 12; trim++) {
+            if (isVerticalBorderEdge(src, cx1, cy1, cy2)) cx1++; else break;
+        }
+        for (int trim = 0; trim < 4 && cx2 - cx1 > 12; trim++) {
+            if (isVerticalBorderEdge(src, cx2, cy1, cy2)) cx2--; else break;
+        }
+
         int cw = cx2 - cx1 + 1;
         int ch = cy2 - cy1 + 1;
         if (cw < 8 || ch < 8) return null;
 
         BufferedImage sub = src.getSubimage(cx1, cy1, cw, ch);
-        if (rotateCw90) {
+        if (rotateDeg == 90 || rotateDeg == -90) {
             BufferedImage rot = new BufferedImage(ch, cw, BufferedImage.TYPE_INT_RGB);
             Graphics2D rg = rot.createGraphics();
             rg.setColor(Color.WHITE);
             rg.fillRect(0, 0, ch, cw);
-            rg.translate(ch, 0);
-            rg.rotate(Math.PI / 2.0);
+            if (rotateDeg == 90) {
+                rg.translate(ch, 0);
+                rg.rotate(Math.PI / 2.0);
+            } else {
+                rg.translate(0, cw);
+                rg.rotate(-Math.PI / 2.0);
+            }
             rg.drawImage(sub, 0, 0, null);
             rg.dispose();
             sub = rot;
@@ -578,41 +602,42 @@ final class ScannedCalendarMatrixExtractor {
             ch = sub.getHeight();
         }
 
-        // Normalize contrast so green/yellow/dark shaded backgrounds become pure white behind dark ink
+        // Compute channel-max brightness (G dominates on green fills, R/G dominate on yellow) for clean background suppression
         int[] hist = new int[256];
         int totalPx = cw * ch;
         for (int y = 0; y < ch; y++) {
             for (int x = 0; x < cw; x++) {
-                int lum = luminance(sub.getRGB(x, y));
-                hist[Math.max(0, Math.min(255, lum))]++;
+                int bright = maxChannel(sub.getRGB(x, y));
+                hist[Math.max(0, Math.min(255, bright))]++;
             }
         }
-        int bgLum = percentileFromHist(hist, totalPx, 0.72);
-        int fgLum = percentileFromHist(hist, totalPx, 0.08);
-        int highLum = percentileFromHist(hist, totalPx, 0.92);
-        int medLum = percentileFromHist(hist, totalPx, 0.50);
-        boolean brightInkOnDarkBg = (medLum < 85 && (highLum - medLum) > (medLum - fgLum) + 20);
+        int bgRef = percentileFromHist(hist, totalPx, 0.72);
+        int fgRef = percentileFromHist(hist, totalPx, 0.04);
+        int highRef = percentileFromHist(hist, totalPx, 0.92);
+        int medRef = percentileFromHist(hist, totalPx, 0.50);
+        boolean brightInkOnDarkBg = (medRef < 65 && (highRef - medRef) > (medRef - fgRef) + 35);
 
         BufferedImage norm = new BufferedImage(cw, ch, BufferedImage.TYPE_INT_RGB);
+        int span = Math.max(32, bgRef - fgRef);
+        int lowCut = Math.min(230, fgRef + (int) Math.round(span * 0.12));
+        int highCut = Math.max(lowCut + 18, fgRef + (int) Math.round(span * 0.78));
         for (int y = 0; y < ch; y++) {
             for (int x = 0; x < cw; x++) {
-                int lum = luminance(sub.getRGB(x, y));
+                int bright = maxChannel(sub.getRGB(x, y));
                 int v;
                 if (brightInkOnDarkBg) {
-                    int lowCut = Math.max(lum, medLum + 10);
-                    double ratio = highLum > medLum + 15
-                            ? (double) (lowCut - (medLum + 10)) / Math.max(25, highLum - medLum)
+                    int lowB = Math.max(bright, medRef + 8);
+                    double ratio = highRef > medRef + 15
+                            ? (double) (lowB - (medRef + 8)) / Math.max(25, highRef - medRef)
                             : 0.0;
                     v = 255 - (int) Math.round(Math.max(0.0, Math.min(1.0, ratio)) * 255.0);
                 } else {
-                    int darkCut = Math.max(15, (int) Math.round(bgLum * 0.62));
-                    int lightCut = Math.max(darkCut + 18, (int) Math.round(bgLum * 0.86));
-                    if (lum >= lightCut) {
+                    if (bright >= highCut) {
                         v = 255;
-                    } else if (lum <= darkCut) {
+                    } else if (bright <= lowCut) {
                         v = 0;
                     } else {
-                        v = (int) Math.round(((double) (lum - darkCut) / (lightCut - darkCut)) * 255.0);
+                        v = (int) Math.round(((double) (bright - lowCut) / (highCut - lowCut)) * 255.0);
                     }
                 }
                 int grayRgb = (v << 16) | (v << 8) | v;
@@ -620,9 +645,10 @@ final class ScannedCalendarMatrixExtractor {
             }
         }
 
-        int pad = 16;
-        int outW = Math.max(24, (int) Math.round(cw * scaleFactor)) + pad * 2;
-        int outH = Math.max(24, (int) Math.round(ch * scaleFactor)) + pad * 2;
+        double effScale = isWideBand ? scaleFactor : Math.min(4.2, Math.max(scaleFactor, 88.0 / Math.max(1, ch)));
+        int pad = 22;
+        int outW = Math.max(28, (int) Math.round(cw * effScale)) + pad * 2;
+        int outH = Math.max(28, (int) Math.round(ch * effScale)) + pad * 2;
         BufferedImage scaled = new BufferedImage(outW, outH, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = scaled.createGraphics();
         g.setColor(Color.WHITE);
@@ -641,6 +667,33 @@ final class ScannedCalendarMatrixExtractor {
         }
     }
 
+    private static boolean isHorizontalBorderEdge(BufferedImage img, int y, int x1, int x2) {
+        int tot = x2 - x1 + 1;
+        if (tot <= 0) return false;
+        int dk = 0;
+        for (int x = x1; x <= x2; x++) {
+            if (maxChannel(img.getRGB(x, y)) < 115) dk++;
+        }
+        return (double) dk / tot > 0.52;
+    }
+
+    private static boolean isVerticalBorderEdge(BufferedImage img, int x, int y1, int y2) {
+        int tot = y2 - y1 + 1;
+        if (tot <= 0) return false;
+        int dk = 0;
+        for (int y = y1; y <= y2; y++) {
+            if (maxChannel(img.getRGB(x, y)) < 115) dk++;
+        }
+        return (double) dk / tot > 0.52;
+    }
+
+    private static int maxChannel(int rgb) {
+        int r = (rgb >> 16) & 255;
+        int g = (rgb >> 8) & 255;
+        int b = rgb & 255;
+        return Math.max(r, Math.max(g, b));
+    }
+
     private static int percentileFromHist(int[] hist, int total, double q) {
         int target = (int) Math.round(total * q);
         int acc = 0;
@@ -652,7 +705,7 @@ final class ScannedCalendarMatrixExtractor {
     }
 
     private static Map<String, Object> buildOcrCell(
-            String id, String kind, String date, String endDate, String dow, String imageDataUrl) {
+            String id, String kind, String date, String endDate, String dow, String imageDataUrl, String altImageDataUrl) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", id);
         m.put("kind", kind);
@@ -660,6 +713,7 @@ final class ScannedCalendarMatrixExtractor {
         if (endDate != null) m.put("endDate", endDate);
         if (dow != null) m.put("dow", dow);
         m.put("imageDataUrl", imageDataUrl);
+        if (altImageDataUrl != null) m.put("altImageDataUrl", altImageDataUrl);
         return m;
     }
 
