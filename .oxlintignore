@@ -1,0 +1,7 @@
+target/
+_archive/
+Time-Table-Viewer/
+frontend/dist/
+frontend/node_modules/
+src/main/resources/static/
+**/*.min.js

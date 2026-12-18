@@ -4,18 +4,36 @@
         "**/node_modules": true,
         "**/target": true,
         "**/_archive": true,
-        "**/time_table": true
+        "**/time_table": true,
+        "**/dist": true,
+        "**/Time-Table-Viewer": true,
+        "**/hs_err_pid*.log": true,
+        "**/replay_pid*.log": true
     },
     "search.exclude": {
         "**/node_modules": true,
         "**/target": true,
         "**/_archive": true,
-        "**/time_table": true
+        "**/time_table": true,
+        "**/dist": true,
+        "**/Time-Table-Viewer": true,
+        "**/src/main/resources/static": true
+    },
+    "files.watcherExclude": {
+        "**/node_modules/**": true,
+        "**/target/**": true,
+        "**/_archive/**": true,
+        "**/dist/**": true,
+        "**/Time-Table-Viewer/**": true
     },
     "java.import.exclusions": [
         "**/node_modules/**",
         "**/target/**",
         "**/_archive/**",
-        "**/time_table/**"
-    ]
+        "**/time_table/**",
+        "**/Time-Table-Viewer/**",
+        "**/dist/**"
+    ],
+    "oxc.configPath": "./frontend/.oxlintrc.json",
+    "javascript.validate.enable": true
 }

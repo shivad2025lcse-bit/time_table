@@ -2288,10 +2288,10 @@ window.quizLoadResults = async (quizId) => {
     if (total > 0) {
         setTimeout(() => {
             _ensureChartJs(() => {
-                const ctx = document.getElementById(chartId);
-                if (!ctx) return;
+                const canvasEl = document.getElementById(chartId);
+                if (!canvasEl) return;
                 if (typeof Chart !== 'undefined' && Chart.getChart) {
-                    Chart.getChart(ctx)?.destroy();
+                    Chart.getChart(canvasEl)?.destroy();
                 }
                 const colors = studentPcts.map(p =>
                     p >= 75 ? 'rgba(16,185,129,0.8)' :
@@ -2299,7 +2299,8 @@ window.quizLoadResults = async (quizId) => {
                     p >= 35 ? 'rgba(234,179,8,0.8)' :
                     'rgba(239,68,68,0.8)'
                 );
-                new Chart(ctx, {
+                window._quizActiveCharts = window._quizActiveCharts || {};
+                window._quizActiveCharts[chartId] = new Chart(canvasEl, {
                     type: 'bar',
                     data: {
                         labels: studentNames,
@@ -2823,7 +2824,8 @@ window.quizStudentSubmit = async (e, isAutoTimeout = false) => {
                 if (typeof Chart !== 'undefined' && Chart.getChart) {
                     Chart.getChart(ctx)?.destroy();
                 }
-                new Chart(ctx, {
+                window._quizActiveCharts = window._quizActiveCharts || {};
+                window._quizActiveCharts[donutId] = new Chart(ctx, {
                     type: 'doughnut',
                     data: {
                         labels: ['Correct', 'Incorrect'],
@@ -3192,7 +3194,8 @@ window.openStudentQuizHistoryModal = async () => {
                     if (!ctx) return;
                     const existingChart = Chart.getChart(ctx);
                     if (existingChart) existingChart.destroy();
-                    new Chart(ctx, {
+                    window._quizActiveCharts = window._quizActiveCharts || {};
+                    window._quizActiveCharts[perfChartId] = new Chart(ctx, {
                         type: 'line',
                         data: {
                             labels: histLabels,
@@ -3361,7 +3364,8 @@ window.showQuizHistoryDetails = (sub) => {
         if (typeof Chart !== 'undefined' && Chart.getChart) {
             Chart.getChart(ctx)?.destroy();
         }
-        new Chart(ctx, {
+        window._quizActiveCharts = window._quizActiveCharts || {};
+        window._quizActiveCharts[detailDonutId] = new Chart(ctx, {
             type: 'doughnut',
             data: {
                 labels: ['Correct', 'Incorrect'],
@@ -3697,7 +3701,7 @@ window._processFacultyVoiceCommand = (rawTranscript) => {
     }
 
     // 7. Quiz Title (English, Tamil, Tanglish)
-    const titleM = raw.match(/(?:quiz title|title podu|title is|title set|title|தலைப்பு)\s*[:\-]?\s*(.+)/i);
+    const titleM = raw.match(/(?:quiz title|title podu|title is|title set|title|தலைப்பு)\s*[:-]?\s*(.+)/i);
     if (titleM && titleM[1]) {
         const val = titleM[1].trim();
         document.getElementById('fqTitle').value = val;
@@ -3707,7 +3711,7 @@ window._processFacultyVoiceCommand = (rawTranscript) => {
     }
 
     // 8. Select Class Section
-    const secM = raw.match(/(?:select section|section select pannu|section|class|வகுப்பு)\s*[:\-]?\s*(.+)/i);
+    const secM = raw.match(/(?:select section|section select pannu|section|class|வகுப்பு)\s*[:-]?\s*(.+)/i);
     if (secM && secM[1]) {
         const matched = _matchVoiceSectionOption(secM[1]);
         if (matched) {
@@ -3720,13 +3724,13 @@ window._processFacultyVoiceCommand = (rawTranscript) => {
     }
 
     // 9. Subject & Topic
-    const subM = raw.match(/(?:subject podu|subject is|subject|பாடம்)\s*[:\-]?\s*(.+)/i);
+    const subM = raw.match(/(?:subject podu|subject is|subject|பாடம்)\s*[:-]?\s*(.+)/i);
     if (subM && subM[1]) {
         document.getElementById('fqSubject').value = subM[1].trim();
         _setVoiceStatus(`Subject set: "${subM[1].trim()}"`);
         return;
     }
-    const topM = raw.match(/(?:topic podu|topic is|topic|பாடப்பொருள்)\s*[:\-]?\s*(.+)/i);
+    const topM = raw.match(/(?:topic podu|topic is|topic|பாடப்பொருள்)\s*[:-]?\s*(.+)/i);
     if (topM && topM[1]) {
         document.getElementById('fqTopic').value = topM[1].trim();
         _setVoiceStatus(`Topic set: "${topM[1].trim()}"`);
@@ -3764,7 +3768,7 @@ window._processFacultyVoiceCommand = (rawTranscript) => {
     }
 
     // 12. Correct Answer
-    const ansM = raw.match(/(?:correct answer|answer podu|answer is|answer|சரியான விடை|பதில்|badhil)\s*[:\-]?\s*(.+)/i);
+    const ansM = raw.match(/(?:correct answer|answer podu|answer is|answer|சரியான விடை|பதில்|badhil)\s*[:-]?\s*(.+)/i);
     if (ansM && ansM[1]) {
         const card = _getLastQuestionCard();
         let val = ansM[1].trim();
@@ -3783,7 +3787,7 @@ window._processFacultyVoiceCommand = (rawTranscript) => {
     }
 
     // 13. Question Text
-    const qM = raw.match(/(?:question text|question podu|question sollunga|question|kelvi|கேள்வி)\s*[:\-]?\s*(.+)/i);
+    const qM = raw.match(/(?:question text|question podu|question sollunga|question|kelvi|கேள்வி)\s*[:-]?\s*(.+)/i);
     if (qM && qM[1]) {
         const card = _getLastQuestionCard();
         const qInp = card?.querySelector('.q-text');

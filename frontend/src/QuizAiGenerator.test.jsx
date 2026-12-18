@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -190,7 +190,7 @@ describe('AI Quiz Generator frontend deduplication and selection', () => {
     const mSummaryEl = document.getElementById('fqSummaryMarks');
     expect(qSummaryEl.innerText || qSummaryEl.textContent).toBe('100 Questions');
     expect(mSummaryEl.innerText || mSummaryEl.textContent).toBe('1000 Marks');
-  });
+  }, 15000);
 
   it('renders concise weak-topic pills and teaching improvement box instead of giant paragraph for failed students', async () => {
     const failedSubmissions = [

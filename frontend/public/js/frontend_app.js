@@ -3417,7 +3417,7 @@ function _enumerateLeaveDates(fromStr, toStr, myRecOverride = null) {
     const end = new Date(`${endStr}T00:00:00`);
     if (Number.isNaN(cur.getTime()) || Number.isNaN(end.getTime())) return [];
     let guard = 0;
-    while (cur <= end && guard < 62) {
+    while (cur.getTime() <= end.getTime() && guard < 62) {
         const iso = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
         const calEval = window._activeAcademicCalendar
             ? _evaluateDateForFacultyTeacher(iso, myRec)
@@ -6715,8 +6715,8 @@ async function initSubstitutionModal() {
             } else {
                 if (!timetableData[currentSection]) {
                     timetableData[currentSection] = {};
-                    ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].forEach(day => {
-                        timetableData[currentSection][day] = Array(7).fill({ sub: 'FREE', code: '-', faculty: '-', venue: '-', cat: 'cat-theory' });
+                    ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].forEach(dayNameItem => {
+                        timetableData[currentSection][dayNameItem] = Array(7).fill({ sub: 'FREE', code: '-', faculty: '-', venue: '-', cat: 'cat-theory' });
                     });
                 }
                 const originalSlot = timetableData[currentSection][day] && timetableData[currentSection][day][pIdx]
@@ -7802,7 +7802,7 @@ async function initSubstitutionModal() {
                         </div>
                         <div class="col-md-4">
                             <label class="form-label small mb-1">Register Number <span class="text-danger">*</span></label>
-                            <input type="text" id="caStdRoll" inputmode="numeric" minlength="12" maxlength="12" pattern="\d{12}" title="Register Number must be a 12-digit integer number" oninput="this.value=this.value.replace(/\D/g,'').slice(0,12)" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. 718124230001" required />
+                            <input type="text" id="caStdRoll" inputmode="numeric" minlength="12" maxlength="12" pattern="\\d{12}" title="Register Number must be a 12-digit integer number" oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,12)" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. 718124230001" required />
                         </div>
                     </div>
                     <div class="row g-2 mb-2">
@@ -8172,8 +8172,8 @@ async function initSubstitutionModal() {
                 body.innerHTML = '<tr><td colSpan="5" class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading faculty data...</td></tr>';
 
                 try {
-                    const token = localStorage.getItem('jwt_token') || '';
-                    const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+                    const authToken = localStorage.getItem('jwt_token') || '';
+                    const headers = authToken ? { 'Authorization': 'Bearer ' + authToken } : {};
                     const res = await fetch('/api/teachers', { headers });
                     if (res.ok) {
                         const facultyList = await res.json();
@@ -8466,7 +8466,7 @@ async function initSubstitutionModal() {
         }
 
         function _canonicalizeVenueName(raw) {
-            let clean = String(raw || '').replace(/[_\[\]()\\{}|]+/g, ' ').replace(/\s+/g, ' ').trim();
+            let clean = String(raw || '').replace(/[_[\]()\\{}|]+/g, ' ').replace(/\s+/g, ' ').trim();
             clean = clean.replace(/[.,;:\s]+$/g, '').trim();
             if (!clean) return '';
             const low = clean.toLowerCase();
@@ -8838,7 +8838,7 @@ async function initSubstitutionModal() {
                 keptWords.push(w);
             }
             let cleanTitle = keptWords.join(' ')
-                .replace(/^[,.;:\-]+|[,.;:\-]+$/g, '')
+                .replace(/^[,.;:-]+|[,.;:-]+$/g, '')
                 .replace(/\s+/g, ' ')
                 .trim();
 
@@ -9539,8 +9539,8 @@ async function initSubstitutionModal() {
             </div>
         `);
 
-                document.getElementById('dynamicEditSubjectForm').addEventListener('submit', function (e) {
-                    e.preventDefault();
+                document.getElementById('dynamicEditSubjectForm').addEventListener('submit', function (ev) {
+                    ev.preventDefault();
                     const origCode = document.getElementById('editSubjectOriginalCode').value;
                     const t = document.getElementById('editSubjectType').value;
                     const customIdx = document.getElementById('editSubjectCustomIndex').value;
@@ -9690,8 +9690,8 @@ async function initSubstitutionModal() {
             </div>
         `);
 
-                document.getElementById('dynamicEditVenueForm').addEventListener('submit', function (e) {
-                    e.preventDefault();
+                document.getElementById('dynamicEditVenueForm').addEventListener('submit', function (ev) {
+                    ev.preventDefault();
                     const origName = document.getElementById('editVenueOriginalName').value;
                     const t = document.getElementById('editVenueType').value;
                     const customIdx = document.getElementById('editVenueCustomIndex').value;
@@ -10880,7 +10880,7 @@ async function initSubstitutionModal() {
             const fallbackVenueStats = new Map();
             const recordVenueFreq = (map, rawTok) => {
                 const disp = String(rawTok || '').trim()
-                    .replace(/^[\s()\[\],.;:-]+|[\s()\[\],.;:-]+$/g, '')
+                    .replace(/^[\s()[\],.;:-]+|[\s()[\],.;:-]+$/g, '')
                     .replace(/\s+/g, ' ');
                 if (!disp || /^(tba|free|none|nil|na|n\/a|library|respective.*)$/i.test(disp)) return;
                 const key = disp.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -12119,8 +12119,8 @@ async function initSubstitutionModal() {
                 tbody.innerHTML = '<tr><td colSpan="6" class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading credentials...</td></tr>';
 
                 try {
-                    const token = localStorage.getItem('jwt_token') || '';
-                    const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+                    const authToken = localStorage.getItem('jwt_token') || '';
+                    const headers = authToken ? { 'Authorization': 'Bearer ' + authToken } : {};
 
                     // Fetch all data in parallel
                     const [credRes, studentRes, teacherRes] = await Promise.all([
@@ -12350,8 +12350,8 @@ async function initSubstitutionModal() {
                 tbody.innerHTML = '<tr><td colSpan="5" class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading faculty data...</td></tr>';
 
                 try {
-                    const token = localStorage.getItem('jwt_token') || '';
-                    const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+                    const authToken = localStorage.getItem('jwt_token') || '';
+                    const headers = authToken ? { 'Authorization': 'Bearer ' + authToken } : {};
                     const res = await fetch('/api/teachers', { headers });
                     if (res.ok) {
                         window._allAdminFacultyCache = await res.json();
@@ -13758,8 +13758,8 @@ async function initSubstitutionModal() {
 
                 let sectionId = null;
                 try {
-                    const token = localStorage.getItem('jwt_token') || '';
-                    const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+                    const authToken = localStorage.getItem('jwt_token') || '';
+                    const headers = authToken ? { 'Authorization': 'Bearer ' + authToken } : {};
                     const res = await fetch('/api/students', { headers });
                     if (res.ok) {
                         const students = await res.json();
@@ -15656,8 +15656,8 @@ async function initSubstitutionModal() {
                     let data;
                     try {
                         data = JSON.parse(jsonText);
-                    } catch (e) {
-                        throw new Error(_INVALID_TT_FILE_MSG);
+                    } catch (parseErr) {
+                        throw new Error(_INVALID_TT_FILE_MSG, { cause: parseErr });
                     }
 
                     if (data && !data.data && data.needsClientOcr && data.previewImage) {
@@ -19430,7 +19430,7 @@ async function initSubstitutionModal() {
                     titleRowsText = titleBuckets.map(list =>
                         list.slice()
                             .sort((a, b) => Math.abs(a.y - b.y) > 10 ? a.y - b.y : a.x - b.x)
-                            .map(w => w.t)
+                            .map(wd => wd.t)
                             .join(' ')
                             .replace(/\s+/g, ' ')
                             .trim()
@@ -19449,7 +19449,7 @@ async function initSubstitutionModal() {
                                 lastLine.words.push(item);
                             }
                         }
-                        return lines.map(l => l.words.sort((a, b) => a.x - b.x).map(w => w.t).join(' ').trim()).filter(Boolean);
+                        return lines.map(l => l.words.sort((a, b) => a.x - b.x).map(wd => wd.t).join(' ').trim()).filter(Boolean);
                     };
                     const colLines = rowCols.map(toLines);
                     const rawTitle = String(titleRowsText[rowIdx] || '').replace(/^[^A-Za-z0-9]+/, '').trim();
@@ -19472,15 +19472,15 @@ async function initSubstitutionModal() {
                         && !/\b(?:soft|skills?|trainer|trianer|library|tutor|excellence|jenifer|jovita|karthick|keerthika)\b/i.test(rowBlobText)
                         && !/^[JU]23/i.test(rawTitle);
                     let rawShort = colLines[0].join(' ')
-                        .replace(/^[\[\]|{}()+=~`©®•·]+/, '')
-                        .replace(/^(?:[Il1\]\[]+)\s+(?=[A-Z0-9])/i, '')
+                        .replace(/^[[|{}()+=~`©®•·\]]+/, '')
+                        .replace(/^(?:[Il1\][]+)\s+(?=[A-Z0-9])/i, '')
                         .replace(/^PS[.\s]?[1T]$/i, 'PS-T')
                         .replace(/^[0O]S$/i, 'OS')
                         .replace(/^[0O]S(?:U|\s*L[A4U]?[B8]?)$/i, 'OS LAB')
                         .replace(/^([A-Z]{2,5})\s*L[A4U][B8]$/i, '$1 LAB')
                         .replace(/^5S$/i, 'SS')
                         .replace(/^FS[0O]$/i, 'FSD')
-                        .replace(/[\[\]|©®]/g, '')
+                        .replace(/[[\]|©®]/g, '')
                         .trim();
                     const isCourseHeaderBanner = isGrayBannerRow
                         || /^(?:[a-z']*\s*)?(?:theory|practical|open\s*elect|mandatory|additional|ranoa|acomona|aomona|neorv|theo[ar]v|theoa[vy]|short\s*nam|day\s*order|activity\s*hour|courses?|hours?)/i.test(rawShort)
@@ -19512,7 +19512,7 @@ async function initSubstitutionModal() {
                     const venueLines = [];
                     colLines[2].forEach(vl => {
                         let cleanedV = vl
-                            .replace(/[_\[\]|—–]+/g, ' ')
+                            .replace(/[_[\]|—–]+/g, ' ')
                             .replace(/\s+/g, ' ')
                             .trim()
                             .replace(/\b[S8][FE]\s*[O0]+[S5]\b/gi, 'SF 05')
@@ -20170,7 +20170,7 @@ async function initSubstitutionModal() {
                 });
                 cells.forEach((cell, idx) => {
                     const words = cellBuckets[idx].sort((a, b) => Math.abs(a.y - b.y) > 12 ? a.y - b.y : a.x - b.x);
-                    const raw = words.map(x => x.text).join(' ').replace(/[|\[\]]/g, '').trim();
+                    const raw = words.map(x => x.text).join(' ').replace(/[|[\]]/g, '').trim();
                     const up = raw.toUpperCase().replace(/[\s.]/g, '');
                     if (!raw || raw === '-' || up === 'FREE' || up === 'TEA' || up === 'LUNCH' || up === 'BREAK' || up === 'TEABREAK' || up === 'LUNCHBREAK' || up === 'ACTIVITY' || up === 'ACTIVITYHOUR') {
                         return;
@@ -20565,8 +20565,8 @@ async function initSubstitutionModal() {
                 try {
                     const formData = new FormData();
                     formData.append('file', file);
-                    const token = localStorage.getItem('jwt_token') || '';
-                    const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+                    const authToken = localStorage.getItem('jwt_token') || '';
+                    const headers = authToken ? { 'Authorization': 'Bearer ' + authToken } : {};
 
                     const res = await fetch('/api/timetable/upload-image', {
                         method: 'POST',
@@ -25723,14 +25723,14 @@ async function initSubstitutionModal() {
             });
 
         // Scope rows by role: FACULTY sees strictly their own records; ADMIN sees all (or selected faculty)
-        const myKey = myTeacher ? _teacherKey(myTeacher) : '';
+        const scopedTeacherKey = myTeacher ? _teacherKey(myTeacher) : '';
         const baseScopedRows = isAdmin
             ? normalizedRows
             : normalizedRows.filter(r => {
-                if (myKey && (
-                    r.handledByKey === myKey ||
-                    r.subKey === myKey ||
-                    r.absentKey === myKey
+                if (scopedTeacherKey && (
+                    r.handledByKey === scopedTeacherKey ||
+                    r.subKey === scopedTeacherKey ||
+                    r.absentKey === scopedTeacherKey
                 )) return true;
                 return Boolean(myTeacher && (
                     _doesRecordMatchTeacher(r.handledByName, myTeacher, loggedInName) ||
@@ -25764,19 +25764,19 @@ async function initSubstitutionModal() {
             if (roleFilter === 'OWN_HANDLED') {
                 if (r.rowType !== 'OWN_PERIOD') return false;
                 if (isAdmin) return !selectedFacultyKey || selectedFacultyKey === 'ALL' || r.handledByKey === selectedFacultyKey;
-                return Boolean((myKey && r.handledByKey === myKey) ||
+                return Boolean((scopedTeacherKey && r.handledByKey === scopedTeacherKey) ||
                     (myTeacher && _doesRecordMatchTeacher(r.handledByName, myTeacher, loggedInName)));
             }
             if (roleFilter === 'COVERED_BY') {
                 if (r.rowType !== 'SUBSTITUTION') return false;
                 if (isAdmin) return !selectedFacultyKey || selectedFacultyKey === 'ALL' || r.subKey === selectedFacultyKey;
-                return Boolean((myKey && r.subKey === myKey) ||
+                return Boolean((scopedTeacherKey && r.subKey === scopedTeacherKey) ||
                     (myTeacher && _doesRecordMatchTeacher(r.subName, myTeacher, loggedInName)));
             }
             if (roleFilter === 'COVERED_FOR') {
                 if (r.rowType !== 'SUBSTITUTION') return false;
                 if (isAdmin) return !selectedFacultyKey || selectedFacultyKey === 'ALL' || r.absentKey === selectedFacultyKey;
-                return Boolean((myKey && r.absentKey === myKey) ||
+                return Boolean((scopedTeacherKey && r.absentKey === scopedTeacherKey) ||
                     (myTeacher && _doesRecordMatchTeacher(r.absentName, myTeacher, loggedInName)));
             }
             if (isAdmin) {
@@ -28147,8 +28147,8 @@ async function initSubstitutionModal() {
     }
 
     window.refreshPeriodInterchangeTab = async function (overrideDate) {
-        const effRole = typeof getEffectiveRole === 'function' ? getEffectiveRole() : (window.currentUserRole || currentUserRole);
-        if (effRole !== 'FACULTY' && effRole !== 'ADMIN') return;
+        const curEffRole = typeof getEffectiveRole === 'function' ? getEffectiveRole() : (window.currentUserRole || currentUserRole);
+        if (curEffRole !== 'FACULTY' && curEffRole !== 'ADMIN') return;
         const dateEl = document.getElementById('interchangeDateInput');
         const mySel = document.getElementById('interchangeMyPeriodSelect');
         const tgtSel = document.getElementById('interchangeTargetSlotSelect');
@@ -28169,9 +28169,8 @@ async function initSubstitutionModal() {
             if (typeof window.refreshActiveAcademicCalendar === 'function') {
                 await window.refreshActiveAcademicCalendar(!overrideDate).catch(() => {});
             }
-            const effRole = typeof getEffectiveRole === 'function' ? getEffectiveRole() : (window.currentUserRole || currentUserRole);
-            const myRecForHol = effRole === 'FACULTY' && typeof resolveLoggedInFacultyRecord === 'function' ? resolveLoggedInFacultyRecord() : null;
-            const calEval = effRole === 'FACULTY' && myRecForHol
+            const myRecForHol = curEffRole === 'FACULTY' && typeof resolveLoggedInFacultyRecord === 'function' ? resolveLoggedInFacultyRecord() : null;
+            const calEval = curEffRole === 'FACULTY' && myRecForHol
                 ? _evaluateDateForFacultyTeacher(targetDate, myRecForHol)
                 : (typeof _evaluateTodayOrDateCalendar === 'function' ? _evaluateTodayOrDateCalendar(targetDate, null) : { workingDay: true, reason: 'Working Day' });
             if (!calEval.workingDay) {

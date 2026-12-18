@@ -164,7 +164,7 @@ export default function DashboardLayout() {
             return;
         }
         window.__seceLegacyScriptsLoaded = true;
-        const scripts = ["/js/theme.js", "/js/app.js", "/js/timetable.js", `/js/frontend_app.js?v=${EXPECTED_LEGACY_VER}`, "/js/charts.js", "/js/reports.js", "/js/quiz.js?v=8", "/js/temp_timetable.js?v=1"];
+        const scripts = ["/js/theme.js", "/js/app.js", `/js/frontend_app.js?v=${EXPECTED_LEGACY_VER}`, "/js/charts.js", "/js/quiz.js?v=8", "/js/temp_timetable.js?v=1"];
         scripts.forEach(src => {
             const script = document.createElement("script");
             script.src = src;
@@ -178,7 +178,7 @@ export default function DashboardLayout() {
         if (existingAppScript && !existingAppScript.src.includes("?v=" + EXPECTED_LEGACY_VER)) {
             window.location.reload();
         }
-    }, [location.pathname]);
+    }, []);
 
     useEffect(() => {
         // When the React route changes, wait for DOM update and then trigger legacy rendering scripts
