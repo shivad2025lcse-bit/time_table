@@ -2981,4 +2981,136 @@ class TemporaryTimetableAndEmailTests {
         assertThat(respJson).doesNotContain("20.24").doesNotContain("20.25");
     }
 
+    private String jwtFor(User u) {
+        return jwtUtil.generateToken(userDetailsService.loadUserByUsername(u.getUsername()), u.getRole().name());
+    }
+
+    @Test
+    void periodInterchangeLifecycleEnforcesTargetAuthorizationAndSwapsBothPeriods() throws Exception {
+        TimeSlot p2 = slotRepo.findAll().stream().filter(s -> Objects.equals(s.getSlotNumber(), 2)).findFirst()
+                .orElseGet(() -> slotRepo.save(new TimeSlot(2, "09:40", "10:40")));
+        TimeSlot p5 = slotRepo.findAll().stream().filter(s -> Objects.equals(s.getSlotNumber(), 5)).findFirst()
+                .orElseGet(() -> slotRepo.save(new TimeSlot(5, "01:40", "02:30")));
+
+        TimetableEntry tueP2 = new TimetableEntry();
+        tueP2.setSection(secA);
+        tueP2.setDay("Tuesday");
+        tueP2.setTimeSlot(p2);
+        tueP2.setSubject(subjJava);
+        tueP2.setTeacher(fac1);
+        tueP2.setAssignedFaculty("Mr. Kumar");
+        tueP2.setAssignedVenue("ZZ-101");
+        tueP2.setSemester(3);
+        timetableRepo.save(tueP2);
+
+        TimetableEntry tueP5 = new TimetableEntry();
+        tueP5.setSection(secA);
+        tueP5.setDay("Tuesday");
+        tueP5.setTimeSlot(p5);
+        tueP5.setSubject(subjDbms);
+        tueP5.setTeacher(fac2);
+        tueP5.setAssignedFaculty("Ms. Priya");
+        tueP5.setAssignedVenue("ZZ-204");
+        tueP5.setSemester(3);
+        timetableRepo.save(tueP5);
+
+        User fac3User = userRepo.save(new User("test_fac3_zz", passwordEncoder.encode("pass123"), Role.ROLE_FACULTY, "fac3_zz@test.edu", true));
+        Teacher fac3 = new Teacher();
+        fac3.setEmployeeId("EMPZZ3");
+        fac3.setFirstName("Arvind");
+        fac3.setLastName("V");
+        fac3.setDisplayName("Mr. Arvind");
+        fac3.setPersonalEmail("fac3_zz@personal.test");
+        fac3.setCollegeEmail("fac3_zz@college.test");
+        fac3.setDepartment(secA.getCourse().getDepartment());
+        fac3.setUser(fac3User);
+        teacherRepo.save(fac3);
+
+        LocalDate nextTuesday = nextMonday.plusDays(1);
+        String fac1Jwt = jwtFor(fac1User);
+        String fac2Jwt = jwtFor(fac2User);
+        String fac3Jwt = jwtFor(fac3User);
+        String stu1Jwt = jwtFor(stu1User);
+
+        // 1. Day slots lookup returns fac1's P2 and peer fac2's P5 in II ZZC A
+        mockMvc.perform(get("/api/operations/interchange/day-slots")
+                        .param("date", nextTuesday.toString())
+                        .header("Authorization", "Bearer " + fac1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mySlots[0].sectionName").value("II ZZC A"))
+                .andExpect(jsonPath("$.mySlots[0].periodIndex").value(1))
+                .andExpect(jsonPath("$.peerSlotsBySection['II ZZC A'][0].periodIndex").value(4))
+                .andExpect(jsonPath("$.peerSlotsBySection['II ZZC A'][0].facultyName").value("Ms. Priya"));
+
+        // 2. Reject past date interchange requests
+        String pastReqJson = String.format(
+                "{\"date\":\"%s\",\"sectionName\":\"II ZZC A\",\"requesterPeriodIndex\":1,\"targetPeriodIndex\":4,\"reason\":\"Work\"}",
+                LocalDate.now(tempService.getCollegeZone()).minusDays(2));
+        mockMvc.perform(post("/api/operations/interchange/requests")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(pastReqJson))
+                .andExpect(status().isBadRequest());
+
+        // 3. fac1 raises interchange request P2 <-> P5 with fac2
+        String createReqJson = String.format(
+                "{\"date\":\"%s\",\"sectionName\":\"II ZZC A\",\"requesterPeriodIndex\":1,\"targetPeriodIndex\":4,\"reason\":\"Department Workshop\"}",
+                nextTuesday);
+        String createdBody = mockMvc.perform(post("/api/operations/interchange/requests")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createReqJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.targetFacultyName").value("Ms. Priya"))
+                .andReturn().getResponse().getContentAsString();
+        Long reqId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(createdBody).get("id").asLong();
+
+        // 4. Only requested target faculty (fac2) sees it in incoming and may accept; fac1 & fac3 get 403
+        mockMvc.perform(post("/api/operations/interchange/requests/" + reqId + "/respond")
+                        .header("Authorization", "Bearer " + fac1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approve\":true}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/operations/interchange/requests/" + reqId + "/respond")
+                        .header("Authorization", "Bearer " + fac3Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approve\":true}"))
+                .andExpect(status().isForbidden());
+
+        // 5. fac2 accepts -> atomically creates swapped APPROVED substitutions + effective TT updates
+        mockMvc.perform(post("/api/operations/interchange/requests/" + reqId + "/respond")
+                        .header("Authorization", "Bearer " + fac2Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approve\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.request.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.substitutions", org.hamcrest.Matchers.hasSize(2)));
+
+        List<Substitution> dateSubs = substitutionRepo.findByDate(nextTuesday);
+        Substitution p2Sub = dateSubs.stream().filter(s -> Objects.equals(s.getPeriodIndex(), 1)).findFirst().orElse(null);
+        Substitution p5Sub = dateSubs.stream().filter(s -> Objects.equals(s.getPeriodIndex(), 4)).findFirst().orElse(null);
+        assertThat(p2Sub).isNotNull();
+        assertThat(p2Sub.getOriginalFaculty()).isEqualTo("Mr. Kumar");
+        assertThat(p2Sub.getSubstituteFaculty()).isEqualTo("Ms. Priya");
+        assertThat(p2Sub.getSubjectName()).isEqualTo("Database Management Systems");
+        assertThat(p2Sub.getApprovalStatus()).isEqualTo("APPROVED");
+        assertThat(p5Sub).isNotNull();
+        assertThat(p5Sub.getOriginalFaculty()).isEqualTo("Ms. Priya");
+        assertThat(p5Sub.getSubstituteFaculty()).isEqualTo("Mr. Kumar");
+        assertThat(p5Sub.getSubjectName()).isEqualTo("Java Programming");
+        assertThat(p5Sub.getApprovalStatus()).isEqualTo("APPROVED");
+
+        // 6. Effective timetable for section reflects swapped P2 & P5
+        mockMvc.perform(get("/api/temp-timetable/effective")
+                        .param("date", nextTuesday.toString())
+                        .header("Authorization", "Bearer " + stu1Jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.overrideCount").value(2))
+                .andExpect(jsonPath("$.slots[?(@.periodNumber == 2)].effectiveSubject").value(org.hamcrest.Matchers.hasItem("Database Management Systems")))
+                .andExpect(jsonPath("$.slots[?(@.periodNumber == 2)].effectiveFaculty").value(org.hamcrest.Matchers.hasItem("Ms. Priya")))
+                .andExpect(jsonPath("$.slots[?(@.periodNumber == 5)].effectiveSubject").value(org.hamcrest.Matchers.hasItem("Java Programming")))
+                .andExpect(jsonPath("$.slots[?(@.periodNumber == 5)].effectiveFaculty").value(org.hamcrest.Matchers.hasItem("Mr. Kumar")));
+    }
+
 }

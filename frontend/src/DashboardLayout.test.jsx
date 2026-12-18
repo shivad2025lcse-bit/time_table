@@ -434,4 +434,20 @@ describe('DashboardLayout login and admin navigation', () => {
       'Print / PDF',
     ]);
   });
+
+  it('renders Interchange Period tab inside Availability modal for faculty and admin but hides it from students', () => {
+    const facView = renderRoute('/faculty');
+    expect(facView.container.querySelector('#periodInterchangeTabBtn')).not.toBeNull();
+    expect(facView.container.querySelector('#tabPeriodInterchange')).not.toBeNull();
+    expect(facView.container.querySelector('#interchangeDateInput')).not.toBeNull();
+    expect(facView.container.querySelector('#interchangeMyPeriodSelect')).not.toBeNull();
+    expect(facView.container.querySelector('#interchangeTargetSlotSelect')).not.toBeNull();
+    expect(facView.container.querySelector('#interchangeIncomingList')).not.toBeNull();
+    expect(facView.container.querySelector('#interchangeOutgoingList')).not.toBeNull();
+    cleanup();
+
+    const stuView = renderRoute('/student');
+    expect(stuView.container.querySelector('#periodInterchangeTabBtn')).toBeNull();
+    expect(stuView.container.querySelector('#tabPeriodInterchange')).toBeNull();
+  });
 });

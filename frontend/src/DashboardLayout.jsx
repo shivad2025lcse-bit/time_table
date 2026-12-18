@@ -1983,6 +1983,13 @@ export default function DashboardLayout() {
                                                             <button id="myLeaveTabBtn" className="nav-link text-success" data-bs-toggle="tab" data-bs-target="#tabMyLeave">My Leave &amp; Coverage Requests</button>
                                                         </li>
                                                     )}
+                                                    {!isStudent && (
+                                                        <li className="nav-item" id="periodInterchangeTabLi">
+                                                            <button id="periodInterchangeTabBtn" className="nav-link text-info" data-bs-toggle="tab" data-bs-target="#tabPeriodInterchange" onClick={() => window.refreshPeriodInterchangeTab?.()}>
+                                                                <i className="fa-solid fa-arrows-rotate me-1"></i> Interchange Period <span id="interchangeIncomingBadge" className="badge bg-warning text-dark ms-1 d-none">0</span>
+                                                            </button>
+                                                        </li>
+                                                    )}
                                                 </ul>
 
                                                 <div className="tab-content">
@@ -2160,6 +2167,70 @@ export default function DashboardLayout() {
                                                             </div>
                                                         )}
                                                     </div>
+
+                                                    {!isStudent && (
+                                                        <div className="tab-pane fade" id="tabPeriodInterchange">
+                                                            <div className="alert alert-dark border-info small py-2 mb-3">
+                                                                <i className="fa-solid fa-arrows-rotate text-info me-2"></i>
+                                                                <strong>Mutual Period Interchange (Date-Specific):</strong> Need to handle another engagement during one of your periods? Pick a date, choose your period for that class, and send an interchange request to another faculty teaching a different period (1&ndash;7) of that same class on that day. Once the requested faculty accepts, both periods swap automatically for that date and update <strong>Period Coverage History</strong>.
+                                                            </div>
+
+                                                            <form id="periodInterchangeForm" className="card bg-dark border-secondary p-3 mb-3" onSubmit={(e) => { e.preventDefault(); window.submitPeriodInterchangeRequest?.(); }}>
+                                                                <div className="row g-2 align-items-end">
+                                                                    <div className="col-md-3">
+                                                                        <label className="form-label small mb-1">Interchange Date</label>
+                                                                        <input type="date" id="interchangeDateInput" min={!isAdmin ? (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })() : undefined} className="form-control form-control-sm bg-dark text-white border-secondary" onChange={() => window.onInterchangeDateChange?.()} required />
+                                                                    </div>
+                                                                    <div className="col-md-4">
+                                                                        <label className="form-label small mb-1">My Scheduled Period (Class &amp; Subject)</label>
+                                                                        <select id="interchangeMyPeriodSelect" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.onInterchangeMyPeriodChange?.()} required>
+                                                                            <option value="">-- Select your scheduled period --</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    <div className="col-md-5">
+                                                                        <label className="form-label small mb-1">Interchange With (Target Period &amp; Faculty in Same Class)</label>
+                                                                        <select id="interchangeTargetSlotSelect" className="form-select form-select-sm bg-dark text-white border-secondary" required>
+                                                                            <option value="">-- Select class period &amp; faculty to swap with --</option>
+                                                                        </select>
+                                                                    </div>
+                                                                </div>
+                                                                <div className="row g-2 mt-2 align-items-end">
+                                                                    <div className="col-md-8">
+                                                                        <label className="form-label small mb-1">Reason for Period Interchange</label>
+                                                                        <input type="text" id="interchangeReasonInput" className="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Department meeting, personal work, lab invigilation" />
+                                                                    </div>
+                                                                    <div className="col-md-4 d-flex justify-content-end gap-2">
+                                                                        <button type="button" className="btn btn-sm btn-outline-light" onClick={() => window.refreshPeriodInterchangeTab?.()} title="Refresh Interchange Slots">
+                                                                            <i className="fa-solid fa-rotate"></i>
+                                                                        </button>
+                                                                        <button type="submit" id="submitPeriodInterchangeBtn" className="btn btn-sm btn-info fw-bold text-dark">
+                                                                            <i className="fa-solid fa-paper-plane me-1"></i> Raise Interchange Request
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                                <div id="interchangeFormStatusNote" className="small text-muted mt-2 d-none"></div>
+                                                            </form>
+
+                                                            <div className="row g-3">
+                                                                <div className="col-md-6">
+                                                                    <h6 className="fw-bold text-warning small mb-2">
+                                                                        <i className="fa-solid fa-inbox me-1"></i> Incoming Interchange Requests (For You)
+                                                                    </h6>
+                                                                    <ul className="list-group list-group-flush rounded bg-dark border border-secondary" id="interchangeIncomingList">
+                                                                        <li className="list-group-item bg-dark text-muted small py-2">Loading incoming requests...</li>
+                                                                    </ul>
+                                                                </div>
+                                                                <div className="col-md-6">
+                                                                    <h6 className="fw-bold text-info small mb-2">
+                                                                        <i className="fa-solid fa-share-from-square me-1"></i> Outgoing Requests Raised by You
+                                                                    </h6>
+                                                                    <ul className="list-group list-group-flush rounded bg-dark border border-secondary" id="interchangeOutgoingList">
+                                                                        <li className="list-group-item bg-dark text-muted small py-2">Loading sent requests...</li>
+                                                                    </ul>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             </div>
                                         </div>

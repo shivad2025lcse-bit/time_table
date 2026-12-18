@@ -13,8 +13,12 @@ import com.smarttimetable.admin.entity.Laboratory;
 import com.smarttimetable.advisor.entity.PeriodNotification;
 import com.smarttimetable.advisor.entity.Section;
 import com.smarttimetable.admin.entity.Subject;
+import com.smarttimetable.faculty.entity.PeriodInterchangeRequest;
 import com.smarttimetable.faculty.entity.Substitution;
 import com.smarttimetable.faculty.entity.Teacher;
+import com.smarttimetable.faculty.entity.TemporaryChangeStatus;
+import com.smarttimetable.faculty.entity.TemporaryChangeType;
+import com.smarttimetable.faculty.entity.TemporaryTimetableChange;
 import com.smarttimetable.advisor.entity.TimetableEntry;
 import com.smarttimetable.advisor.entity.TimetableOverride;
 import com.smarttimetable.admin.repository.ClassroomRepository;
@@ -27,17 +31,20 @@ import com.smarttimetable.admin.repository.LaboratoryRepository;
 import com.smarttimetable.advisor.repository.PeriodNotificationRepository;
 import com.smarttimetable.advisor.repository.SectionRepository;
 import com.smarttimetable.admin.repository.SubjectRepository;
+import com.smarttimetable.faculty.repository.PeriodInterchangeRequestRepository;
 import com.smarttimetable.faculty.repository.SubstitutionRepository;
 import com.smarttimetable.faculty.repository.TeacherRepository;
+import com.smarttimetable.faculty.repository.TemporaryTimetableChangeRepository;
 import com.smarttimetable.advisor.repository.TimetableOverrideRepository;
 import com.smarttimetable.advisor.repository.TimetableRepository;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.TextStyle;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
 import java.util.*;
 
 @Service
@@ -73,6 +80,10 @@ public class TimetableOperationsService {
     private TimetableRepository timetableRepo;
     @Autowired
     private FacultyTimetableSyncService facultyTimetableSyncService;
+    @Autowired(required = false)
+    private PeriodInterchangeRequestRepository interchangeRepo;
+    @Autowired(required = false)
+    private TemporaryTimetableChangeRepository tempChangeRepo;
 
     // Overrides
     public List<TimetableOverride> getAllOverrides() {
@@ -797,5 +808,592 @@ public class TimetableOperationsService {
         result.put("sections", sectionsList);
         result.put("assignments", facultyTimetableSyncService.getActiveFacultyAssignments());
         return result;
+    }
+
+    // =========================================================================
+    // PERIOD INTERCHANGE (MUTUAL PERIOD SWAP)
+    // =========================================================================
+
+    private static final String[] INTERCHANGE_TIMINGS = {
+        "08.40 - 09.40", "09.40 - 10.40", "11.00 - 12.00", "12.00 - 01.00",
+        "01.40 - 02.30", "02.30 - 03.20", "03.20 - 04.10"
+    };
+
+    public LocalDate collegeToday() {
+        return LocalDate.now(ZoneId.of("Asia/Kolkata"));
+    }
+
+    private String toInterchangeDayName(LocalDate date) {
+        return date == null ? "" : date.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH);
+    }
+
+    private String resolveTeacherName(Teacher t) {
+        if (t == null) return "";
+        if (t.getDisplayName() != null && !t.getDisplayName().isBlank()) return t.getDisplayName().trim();
+        String fn = t.getFirstName() != null ? t.getFirstName().trim() : "";
+        String ln = (t.getLastName() != null && !".".equals(t.getLastName().trim())) ? t.getLastName().trim() : "";
+        return (fn + " " + ln).trim();
+    }
+
+    public boolean matchesTeacherProfile(Teacher self, String candidateName) {
+        if (self == null || candidateName == null || candidateName.isBlank()) return false;
+        String candNorm = normalizeRequesterName(candidateName);
+        if (candNorm.isEmpty()) return false;
+        String dispNorm = normalizeRequesterName(resolveTeacherName(self));
+        String fullNorm = normalizeRequesterName(
+                ((self.getFirstName() != null ? self.getFirstName() : "") + " " +
+                 (self.getLastName() != null && !".".equals(self.getLastName().trim()) ? self.getLastName() : "")).trim());
+        if (!dispNorm.isEmpty() && samePersonTokens(candNorm, dispNorm)) return true;
+        if (!fullNorm.isEmpty() && samePersonTokens(candNorm, fullNorm)) return true;
+        return self.getEmployeeId() != null && self.getEmployeeId().trim().equalsIgnoreCase(candidateName.trim());
+    }
+
+    private boolean samePersonTokens(String a, String b) {
+        if (a.equals(b)) return true;
+        String[] ta = a.replace(".", " ").trim().split("\\s+");
+        String[] tb = b.replace(".", " ").trim().split("\\s+");
+        if (ta.length == tb.length && ta.length >= 2) {
+            Arrays.sort(ta);
+            Arrays.sort(tb);
+            return Arrays.equals(ta, tb);
+        }
+        return false;
+    }
+
+    private boolean entryMatchesTeacher(TimetableEntry e, Teacher self) {
+        if (e == null || self == null) return false;
+        if (e.getTeacher() != null && Objects.equals(e.getTeacher().getId(), self.getId())) return true;
+        if (e.getAssignedFaculty() != null && matchesTeacherProfile(self, e.getAssignedFaculty())) return true;
+        return e.getTeacher() != null && matchesTeacherProfile(self, resolveTeacherName(e.getTeacher()));
+    }
+
+    private Teacher resolveEntryTeacher(TimetableEntry e, List<Teacher> allTeachers) {
+        if (e == null) return null;
+        if (e.getTeacher() != null) return e.getTeacher();
+        if (e.getAssignedFaculty() == null || e.getAssignedFaculty().isBlank()) return null;
+        String assigned = e.getAssignedFaculty().trim();
+        for (Teacher t : allTeachers) {
+            if (matchesTeacherProfile(t, assigned)) return t;
+        }
+        return null;
+    }
+
+    private String resolveEntryFacultyName(TimetableEntry e, Teacher resolvedTeacher) {
+        if (e != null && e.getAssignedFaculty() != null && !e.getAssignedFaculty().isBlank()) {
+            return e.getAssignedFaculty().trim();
+        }
+        return resolvedTeacher != null ? resolveTeacherName(resolvedTeacher) : "";
+    }
+
+    private String resolveEntrySubjectName(TimetableEntry e) {
+        if (e == null || e.getSubject() == null) return "";
+        if (e.getSubject().getSubjectName() != null && !e.getSubject().getSubjectName().isBlank()) {
+            return e.getSubject().getSubjectName().trim();
+        }
+        return e.getSubject().getSubjectCode() != null ? e.getSubject().getSubjectCode().trim() : "";
+    }
+
+    private String resolveEntryVenueName(TimetableEntry e) {
+        if (e == null) return "";
+        if (e.getAssignedVenue() != null && !e.getAssignedVenue().isBlank()) return e.getAssignedVenue().trim();
+        if (e.getClassroom() != null && e.getClassroom().getRoomNumber() != null) return e.getClassroom().getRoomNumber().trim();
+        if (e.getLaboratory() != null && e.getLaboratory().getLabName() != null) return e.getLaboratory().getLabName().trim();
+        return "";
+    }
+
+    private List<TimetableEntry> getActiveEntriesForDay(String dayName) {
+        List<TimetableEntry> active = facultyTimetableSyncService != null
+                ? facultyTimetableSyncService.filterActiveSemesterEntries(timetableRepo.findAll())
+                : timetableRepo.findAll();
+        return active.stream()
+                .filter(e -> e.getSection() != null && e.getTimeSlot() != null
+                        && e.getTimeSlot().getSlotNumber() != null
+                        && e.getTimeSlot().getSlotNumber() >= 1 && e.getTimeSlot().getSlotNumber() <= 7
+                        && dayName.equalsIgnoreCase(String.valueOf(e.getDay()).trim()))
+                .toList();
+    }
+
+    public Map<String, Object> getInterchangeDaySlots(Teacher actor, LocalDate targetDate) {
+        LocalDate date = targetDate != null ? targetDate : collegeToday();
+        String dayName = toInterchangeDayName(date);
+        List<Teacher> allTeachers = teacherRepo.findAll();
+        List<TimetableEntry> dayEntries = "Sunday".equalsIgnoreCase(dayName)
+                ? List.of()
+                : getActiveEntriesForDay(dayName);
+
+        List<PeriodInterchangeRequest> pendingOnDate = interchangeRepo != null
+                ? interchangeRepo.findByDateOrderByCreatedAtDescIdDesc(date).stream()
+                        .filter(r -> "PENDING".equalsIgnoreCase(r.getStatus()))
+                        .toList()
+                : List.of();
+        List<Substitution> subsOnDate = substitutionRepo.findByDate(date).stream()
+                .filter(s -> "APPROVED".equalsIgnoreCase(s.getApprovalStatus() != null ? s.getApprovalStatus() : "APPROVED"))
+                .toList();
+
+        List<Map<String, Object>> mySlots = new ArrayList<>();
+        Map<String, List<Map<String, Object>>> peerSlotsBySection = new LinkedHashMap<>();
+
+        if (actor != null) {
+            dayEntries.stream()
+                    .filter(e -> entryMatchesTeacher(e, actor))
+                    .sorted(Comparator
+                            .comparing((TimetableEntry e) -> e.getSection().getSectionName(), String.CASE_INSENSITIVE_ORDER)
+                            .thenComparingInt(e -> e.getTimeSlot().getSlotNumber()))
+                    .forEach(myEntry -> {
+                        int slotNum = myEntry.getTimeSlot().getSlotNumber();
+                        int pIdx = slotNum - 1;
+                        String secName = myEntry.getSection().getSectionName();
+                        Map<String, Object> slotMap = new LinkedHashMap<>();
+                        slotMap.put("sectionId", myEntry.getSection().getId());
+                        slotMap.put("sectionName", secName);
+                        slotMap.put("periodIndex", pIdx);
+                        slotMap.put("periodNumber", slotNum);
+                        slotMap.put("timing", (pIdx >= 0 && pIdx < INTERCHANGE_TIMINGS.length) ? INTERCHANGE_TIMINGS[pIdx] : ("Period " + slotNum));
+                        slotMap.put("subject", resolveEntrySubjectName(myEntry));
+                        slotMap.put("venue", resolveEntryVenueName(myEntry));
+                        mySlots.add(slotMap);
+
+                        if (!peerSlotsBySection.containsKey(secName)) {
+                            List<Map<String, Object>> peers = new ArrayList<>();
+                            String secNorm = normalizeCoverageKeyPart(secName);
+                            dayEntries.stream()
+                                    .filter(pe -> secNorm.equals(normalizeCoverageKeyPart(pe.getSection().getSectionName())))
+                                    .sorted(Comparator.comparingInt(pe -> pe.getTimeSlot().getSlotNumber()))
+                                    .forEach(pe -> {
+                                        Teacher peerT = resolveEntryTeacher(pe, allTeachers);
+                                        String peerName = resolveEntryFacultyName(pe, peerT);
+                                        if (peerName.isBlank()) return;
+                                        boolean isSelf = entryMatchesTeacher(pe, actor)
+                                                || (peerT != null && Objects.equals(peerT.getId(), actor.getId()));
+                                        if (isSelf) return;
+
+                                        int peerSlotNum = pe.getTimeSlot().getSlotNumber();
+                                        int peerIdx = peerSlotNum - 1;
+                                        boolean alreadySubbed = subsOnDate.stream().anyMatch(s ->
+                                                secNorm.equals(normalizeCoverageKeyPart(s.getSectionName()))
+                                                && Objects.equals(s.getPeriodIndex(), peerIdx));
+                                        boolean hasPending = pendingOnDate.stream().anyMatch(r ->
+                                                secNorm.equals(normalizeCoverageKeyPart(r.getSectionName()))
+                                                && (Objects.equals(r.getTargetPeriodIndex(), peerIdx) || Objects.equals(r.getRequesterPeriodIndex(), peerIdx)));
+
+                                        // Check if peer is already scheduled in ANOTHER class during requester's slots
+                                        List<Integer> busySlotsForPeer = new ArrayList<>();
+                                        for (TimetableEntry otherClassEntry : dayEntries) {
+                                            if (secNorm.equals(normalizeCoverageKeyPart(otherClassEntry.getSection().getSectionName()))) continue;
+                                            boolean samePeer = (peerT != null && entryMatchesTeacher(otherClassEntry, peerT))
+                                                    || matchesNameLoose(peerName, otherClassEntry.getAssignedFaculty());
+                                            if (samePeer && otherClassEntry.getTimeSlot() != null) {
+                                                busySlotsForPeer.add(otherClassEntry.getTimeSlot().getSlotNumber() - 1);
+                                            }
+                                        }
+
+                                        Map<String, Object> pm = new LinkedHashMap<>();
+                                        pm.put("sectionName", secName);
+                                        pm.put("periodIndex", peerIdx);
+                                        pm.put("periodNumber", peerSlotNum);
+                                        pm.put("timing", (peerIdx >= 0 && peerIdx < INTERCHANGE_TIMINGS.length) ? INTERCHANGE_TIMINGS[peerIdx] : ("Period " + peerSlotNum));
+                                        pm.put("subject", resolveEntrySubjectName(pe));
+                                        pm.put("venue", resolveEntryVenueName(pe));
+                                        pm.put("teacherId", peerT != null ? peerT.getId() : null);
+                                        pm.put("facultyName", peerName);
+                                        pm.put("alreadySubstituted", alreadySubbed);
+                                        pm.put("pendingRequest", hasPending);
+                                        pm.put("busyOtherSectionPeriodIndices", busySlotsForPeer);
+                                        peers.add(pm);
+                                    });
+                            peerSlotsBySection.put(secName, peers);
+                        }
+                    });
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("date", date.toString());
+        out.put("dayOfWeek", dayName);
+        out.put("facultyId", actor != null ? actor.getId() : null);
+        out.put("facultyName", actor != null ? resolveTeacherName(actor) : "");
+        out.put("mySlots", mySlots);
+        out.put("peerSlotsBySection", peerSlotsBySection);
+        return out;
+    }
+
+    private boolean matchesNameLoose(String a, String b) {
+        if (a == null || b == null || a.isBlank() || b.isBlank()) return false;
+        return samePersonTokens(normalizeRequesterName(a), normalizeRequesterName(b));
+    }
+
+    @Transactional
+    public PeriodInterchangeRequest createInterchangeRequest(
+            Teacher requester,
+            String actorUsername,
+            boolean isAdmin,
+            LocalDate date,
+            String sectionName,
+            Integer requesterPeriodIndex,
+            Integer targetPeriodIndex,
+            String reason) {
+        if (interchangeRepo == null) {
+            throw new IllegalStateException("Period interchange repository is unavailable.");
+        }
+        if (requester == null) {
+            throw new IllegalArgumentException("Valid faculty profile is required to raise a period interchange request.");
+        }
+        if (date == null) {
+            throw new IllegalArgumentException("Interchange date is required.");
+        }
+        if (!isAdmin && date.isBefore(collegeToday())) {
+            throw new IllegalArgumentException("Period interchange requests can only be raised for today or a future date.");
+        }
+        String dayName = toInterchangeDayName(date);
+        if ("Sunday".equalsIgnoreCase(dayName)) {
+            throw new IllegalArgumentException("Period interchange cannot be raised for Sunday.");
+        }
+        if (sectionName == null || sectionName.isBlank()) {
+            throw new IllegalArgumentException("Class section is required.");
+        }
+        if (requesterPeriodIndex == null || targetPeriodIndex == null
+                || requesterPeriodIndex < 0 || requesterPeriodIndex > 6
+                || targetPeriodIndex < 0 || targetPeriodIndex > 6) {
+            throw new IllegalArgumentException("Valid period indices (Period 1 to Period 7) are required.");
+        }
+        if (requesterPeriodIndex.equals(targetPeriodIndex)) {
+            throw new IllegalArgumentException("You must choose a different period in that class to interchange with.");
+        }
+
+        String secNorm = normalizeCoverageKeyPart(sectionName);
+        Section section = sectionRepo.findAll().stream()
+                .filter(s -> secNorm.equals(normalizeCoverageKeyPart(s.getSectionName())))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Class section not found: " + sectionName));
+        String canonicalSecName = section.getSectionName();
+
+        List<TimetableEntry> dayEntries = getActiveEntriesForDay(dayName);
+        List<TimetableEntry> sectionDayEntries = dayEntries.stream()
+                .filter(e -> Objects.equals(e.getSection().getId(), section.getId()))
+                .toList();
+
+        TimetableEntry reqEntry = sectionDayEntries.stream()
+                .filter(e -> Objects.equals(e.getTimeSlot().getSlotNumber(), requesterPeriodIndex + 1))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "No scheduled Period " + (requesterPeriodIndex + 1) + " found for " + canonicalSecName + " on " + dayName + "."));
+
+        if (!isAdmin && !entryMatchesTeacher(reqEntry, requester)) {
+            throw new SecurityException("You can only interchange your own assigned period in " + canonicalSecName + ".");
+        }
+
+        TimetableEntry tgtEntry = sectionDayEntries.stream()
+                .filter(e -> Objects.equals(e.getTimeSlot().getSlotNumber(), targetPeriodIndex + 1))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "No scheduled faculty period found at Period " + (targetPeriodIndex + 1) + " in " + canonicalSecName + " on " + dayName + "."));
+
+        List<Teacher> allTeachers = teacherRepo.findAll();
+        Teacher targetTeacher = resolveEntryTeacher(tgtEntry, allTeachers);
+        String targetFacName = resolveEntryFacultyName(tgtEntry, targetTeacher);
+        String requesterFacName = resolveTeacherName(requester);
+        if (targetFacName.isBlank()) {
+            throw new IllegalArgumentException("Period " + (targetPeriodIndex + 1) + " does not have an assigned faculty to interchange with.");
+        }
+        if ((targetTeacher != null && Objects.equals(targetTeacher.getId(), requester.getId()))
+                || matchesTeacherProfile(requester, targetFacName)) {
+            throw new IllegalArgumentException("Cannot interchange a period with yourself.");
+        }
+
+        // Cross-section collision checks on date's weekday
+        for (TimetableEntry other : dayEntries) {
+            if (Objects.equals(other.getSection().getId(), section.getId())) continue;
+            int otherIdx = other.getTimeSlot().getSlotNumber() - 1;
+            if (otherIdx == targetPeriodIndex && entryMatchesTeacher(other, requester)) {
+                throw new IllegalStateException("Schedule conflict: " + requesterFacName
+                        + " already teaches " + other.getSection().getSectionName()
+                        + " at Period " + (targetPeriodIndex + 1) + " on " + dayName + ".");
+            }
+            boolean isTargetOther = (targetTeacher != null && entryMatchesTeacher(other, targetTeacher))
+                    || matchesNameLoose(targetFacName, other.getAssignedFaculty());
+            if (otherIdx == requesterPeriodIndex && isTargetOther) {
+                throw new IllegalStateException("Schedule conflict: " + targetFacName
+                        + " already teaches " + other.getSection().getSectionName()
+                        + " at Period " + (requesterPeriodIndex + 1) + " on " + dayName + ".");
+            }
+        }
+
+        boolean duplicatePending = interchangeRepo.findByDateOrderByCreatedAtDescIdDesc(date).stream()
+                .filter(r -> "PENDING".equalsIgnoreCase(r.getStatus()))
+                .filter(r -> secNorm.equals(normalizeCoverageKeyPart(r.getSectionName())))
+                .anyMatch(r ->
+                        Objects.equals(r.getRequesterPeriodIndex(), requesterPeriodIndex)
+                        || Objects.equals(r.getTargetPeriodIndex(), targetPeriodIndex)
+                        || Objects.equals(r.getRequesterPeriodIndex(), targetPeriodIndex)
+                        || Objects.equals(r.getTargetPeriodIndex(), requesterPeriodIndex));
+        if (duplicatePending) {
+            throw new IllegalStateException("A pending period interchange request already involves one of these periods on " + date + ".");
+        }
+
+        PeriodInterchangeRequest req = new PeriodInterchangeRequest();
+        req.setDate(date);
+        req.setDay(dayName);
+        req.setSectionName(canonicalSecName);
+        req.setRequesterTeacherId(requester.getId());
+        req.setRequesterFacultyName(requesterFacName);
+        req.setRequesterPeriodIndex(requesterPeriodIndex);
+        req.setRequesterSubject(resolveEntrySubjectName(reqEntry));
+        req.setRequesterVenue(resolveEntryVenueName(reqEntry));
+        req.setTargetTeacherId(targetTeacher != null ? targetTeacher.getId() : null);
+        req.setTargetFacultyName(targetFacName);
+        req.setTargetPeriodIndex(targetPeriodIndex);
+        req.setTargetSubject(resolveEntrySubjectName(tgtEntry));
+        req.setTargetVenue(resolveEntryVenueName(tgtEntry));
+        req.setReason(reason != null && !reason.isBlank() ? reason.trim() : "Personal / Academic Adjustment");
+        req.setStatus("PENDING");
+        req.setRequestedBy(actorUsername);
+        req.setCreatedAt(LocalDateTime.now(ZoneId.of("Asia/Kolkata")));
+        return interchangeRepo.save(req);
+    }
+
+    public Map<String, Object> getInterchangeRequestsForActor(Teacher actor, boolean isAdmin) {
+        List<PeriodInterchangeRequest> all = interchangeRepo != null
+                ? interchangeRepo.findAllByOrderByCreatedAtDescIdDesc()
+                : List.of();
+        if (isAdmin) {
+            Map<String, Object> res = new LinkedHashMap<>();
+            res.put("incoming", List.of());
+            res.put("outgoing", List.of());
+            res.put("all", all);
+            return res;
+        }
+        if (actor == null) {
+            return Map.of("incoming", List.of(), "outgoing", List.of(), "all", List.of());
+        }
+        List<PeriodInterchangeRequest> incoming = all.stream()
+                .filter(r -> Objects.equals(r.getTargetTeacherId(), actor.getId())
+                        || matchesTeacherProfile(actor, r.getTargetFacultyName()))
+                .toList();
+        List<PeriodInterchangeRequest> outgoing = all.stream()
+                .filter(r -> Objects.equals(r.getRequesterTeacherId(), actor.getId())
+                        || matchesTeacherProfile(actor, r.getRequesterFacultyName()))
+                .toList();
+        Set<Long> seenIds = new LinkedHashSet<>();
+        List<PeriodInterchangeRequest> mine = new ArrayList<>();
+        for (PeriodInterchangeRequest r : incoming) {
+            if (seenIds.add(r.getId())) mine.add(r);
+        }
+        for (PeriodInterchangeRequest r : outgoing) {
+            if (seenIds.add(r.getId())) mine.add(r);
+        }
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("incoming", incoming);
+        res.put("outgoing", outgoing);
+        res.put("all", mine);
+        return res;
+    }
+
+    @Transactional
+    public Map<String, Object> respondToInterchangeRequest(
+            Long requestId,
+            boolean approve,
+            Teacher actor,
+            String actorUsername,
+            boolean isAdmin) {
+        if (interchangeRepo == null) {
+            throw new IllegalStateException("Period interchange repository is unavailable.");
+        }
+        PeriodInterchangeRequest req = interchangeRepo.findById(requestId)
+                .orElseThrow(() -> new IllegalArgumentException("Interchange request not found."));
+        if (!"PENDING".equalsIgnoreCase(req.getStatus())) {
+            throw new IllegalStateException("Interchange request has already been " + req.getStatus() + ".");
+        }
+        if (!isAdmin) {
+            boolean isTarget = actor != null && (Objects.equals(req.getTargetTeacherId(), actor.getId())
+                    || matchesTeacherProfile(actor, req.getTargetFacultyName()));
+            if (!isTarget) {
+                throw new SecurityException("Only the requested faculty (" + req.getTargetFacultyName() + ") can accept or decline this period interchange.");
+            }
+        }
+
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Kolkata"));
+        req.setRespondedAt(now);
+        req.setRespondedBy(actorUsername);
+
+        if (!approve) {
+            req.setStatus("DECLINED");
+            PeriodInterchangeRequest saved = interchangeRepo.save(req);
+            saveInterchangeNotification(req, false);
+            return Map.of("request", saved, "substitutions", List.of());
+        }
+
+        req.setStatus("ACCEPTED");
+        PeriodInterchangeRequest savedReq = interchangeRepo.save(req);
+
+        int reqPNum = req.getRequesterPeriodIndex() + 1;
+        int tgtPNum = req.getTargetPeriodIndex() + 1;
+        String baseNote = (req.getReason() != null && !req.getReason().isBlank()) ? " — " + req.getReason().trim() : "";
+
+        // Slot A (originally requester's slot) -> covered by target faculty with target faculty's subject & venue
+        Substitution subA = new Substitution();
+        subA.setDate(req.getDate());
+        subA.setSectionName(req.getSectionName());
+        subA.setDay(req.getDay());
+        subA.setPeriodIndex(req.getRequesterPeriodIndex());
+        subA.setSubjectName(req.getTargetSubject());
+        subA.setVenueName(req.getTargetVenue() != null && !req.getTargetVenue().isBlank() ? req.getTargetVenue() : req.getRequesterVenue());
+        subA.setOriginalFaculty(req.getRequesterFacultyName());
+        subA.setSubstituteFaculty(req.getTargetFacultyName());
+        subA.setReason("Period Interchange Accepted (P" + reqPNum + " <-> P" + tgtPNum + ")" + baseNote);
+        subA.setAssignedBy(actorUsername);
+        subA.setAssignedAt(now);
+        subA.setApprovalStatus("APPROVED");
+        subA.setApprovedBy(actorUsername);
+        subA.setApprovedAt(now);
+        Substitution savedSubA = saveSubstitution(subA);
+
+        // Slot B (originally target's slot) -> covered by requester faculty with requester faculty's subject & venue
+        Substitution subB = new Substitution();
+        subB.setDate(req.getDate());
+        subB.setSectionName(req.getSectionName());
+        subB.setDay(req.getDay());
+        subB.setPeriodIndex(req.getTargetPeriodIndex());
+        subB.setSubjectName(req.getRequesterSubject());
+        subB.setVenueName(req.getRequesterVenue() != null && !req.getRequesterVenue().isBlank() ? req.getRequesterVenue() : req.getTargetVenue());
+        subB.setOriginalFaculty(req.getTargetFacultyName());
+        subB.setSubstituteFaculty(req.getRequesterFacultyName());
+        subB.setReason("Period Interchange Accepted (P" + tgtPNum + " <-> P" + reqPNum + ")" + baseNote);
+        subB.setAssignedBy(actorUsername);
+        subB.setAssignedAt(now);
+        subB.setApprovalStatus("APPROVED");
+        subB.setApprovedBy(actorUsername);
+        subB.setApprovedAt(now);
+        Substitution savedSubB = saveSubstitution(subB);
+
+        // Sync effective timetable overrides & period notifications for date-only swap
+        syncTemporaryInterchangeOverrides(req, actorUsername, now);
+        saveInterchangeNotification(req, true);
+
+        return Map.of("request", savedReq, "substitutions", List.of(savedSubA, savedSubB));
+    }
+
+    @Transactional
+    public PeriodInterchangeRequest cancelInterchangeRequest(Long requestId, Teacher actor, String actorUsername, boolean isAdmin) {
+        if (interchangeRepo == null) {
+            throw new IllegalStateException("Period interchange repository is unavailable.");
+        }
+        PeriodInterchangeRequest req = interchangeRepo.findById(requestId)
+                .orElseThrow(() -> new IllegalArgumentException("Interchange request not found."));
+        if (!"PENDING".equalsIgnoreCase(req.getStatus())) {
+            throw new IllegalStateException("Only PENDING interchange requests can be cancelled.");
+        }
+        if (!isAdmin) {
+            boolean isRequester = actor != null && (Objects.equals(req.getRequesterTeacherId(), actor.getId())
+                    || matchesTeacherProfile(actor, req.getRequesterFacultyName()));
+            if (!isRequester) {
+                throw new SecurityException("Only the requesting faculty can cancel this period interchange request.");
+            }
+        }
+        req.setStatus("CANCELLED");
+        req.setRespondedBy(actorUsername);
+        req.setRespondedAt(LocalDateTime.now(ZoneId.of("Asia/Kolkata")));
+        return interchangeRepo.save(req);
+    }
+
+    private void syncTemporaryInterchangeOverrides(PeriodInterchangeRequest req, String actorUsername, LocalDateTime now) {
+        if (tempChangeRepo == null || req == null) return;
+        String secNorm = normalizeCoverageKeyPart(req.getSectionName());
+        Section section = sectionRepo.findAll().stream()
+                .filter(s -> secNorm.equals(normalizeCoverageKeyPart(s.getSectionName())))
+                .findFirst().orElse(null);
+        if (section == null) return;
+
+        Teacher reqT = req.getRequesterTeacherId() != null ? teacherRepo.findById(req.getRequesterTeacherId()).orElse(null) : null;
+        Teacher tgtT = req.getTargetTeacherId() != null ? teacherRepo.findById(req.getTargetTeacherId()).orElse(null) : null;
+        int reqPNum = req.getRequesterPeriodIndex() + 1;
+        int tgtPNum = req.getTargetPeriodIndex() + 1;
+        String swapTag = "Period Interchange (P" + reqPNum + " <-> P" + tgtPNum + ")";
+
+        createPublishedInterchangeTempRow(section, req.getDate(), req.getDay(), reqPNum,
+                req.getRequesterSubject(), req.getTargetSubject(),
+                reqT, req.getRequesterFacultyName(),
+                tgtT, req.getTargetFacultyName(),
+                req.getRequesterVenue(), req.getTargetVenue(),
+                swapTag, actorUsername, now);
+
+        createPublishedInterchangeTempRow(section, req.getDate(), req.getDay(), tgtPNum,
+                req.getTargetSubject(), req.getRequesterSubject(),
+                tgtT, req.getTargetFacultyName(),
+                reqT, req.getRequesterFacultyName(),
+                req.getTargetVenue(), req.getRequesterVenue(),
+                swapTag, actorUsername, now);
+    }
+
+    private void createPublishedInterchangeTempRow(
+            Section section,
+            LocalDate date,
+            String dayName,
+            int periodNumber,
+            String origSubjName,
+            String updSubjName,
+            Teacher origFac,
+            String origFacName,
+            Teacher replFac,
+            String replFacName,
+            String origVenue,
+            String updVenue,
+            String swapTag,
+            String actorUsername,
+            LocalDateTime now) {
+        List<TemporaryTimetableChange> overlapping = tempChangeRepo.findOverlappingForSectionAndPeriod(
+                section.getId(), periodNumber, date, date,
+                List.of(TemporaryChangeStatus.PUBLISHED, TemporaryChangeStatus.PENDING_APPROVAL, TemporaryChangeStatus.DRAFT));
+        for (TemporaryTimetableChange old : overlapping) {
+            old.setStatus(TemporaryChangeStatus.CANCELLED);
+            old.setCancelledAt(now);
+            tempChangeRepo.save(old);
+        }
+
+        TemporaryTimetableChange tc = new TemporaryTimetableChange();
+        tc.setSection(section);
+        tc.setSectionName(section.getSectionName());
+        if (section.getCourse() != null && section.getCourse().getDepartment() != null) {
+            tc.setDepartment(section.getCourse().getDepartment());
+        }
+        tc.setChangeType(TemporaryChangeType.FACULTY_SUBSTITUTION);
+        tc.setChangeDate(date);
+        tc.setStartDate(date);
+        tc.setEndDate(date);
+        tc.setDayOfWeek(dayName);
+        tc.setPeriodNumber(periodNumber);
+        tc.setOriginalSubjectName(origSubjName);
+        tc.setUpdatedSubjectName(updSubjName);
+        tc.setOriginalFaculty(origFac);
+        tc.setOriginalFacultyName(origFacName);
+        tc.setReplacementFaculty(replFac);
+        tc.setReplacementFacultyName(replFacName);
+        tc.setOriginalVenueName(origVenue);
+        tc.setUpdatedVenueName(updVenue != null && !updVenue.isBlank() ? updVenue : origVenue);
+        tc.setReason(swapTag);
+        tc.setDescription(swapTag + ": " + origFacName + " <-> " + replFacName + " (" + updSubjName + ")");
+        tc.setStatus(TemporaryChangeStatus.PUBLISHED);
+        tc.setApprovedBy(actorUsername);
+        tc.setCreatedBy(actorUsername);
+        tc.setPublishedAt(now);
+        tempChangeRepo.save(tc);
+    }
+
+    private void saveInterchangeNotification(PeriodInterchangeRequest req, boolean accepted) {
+        if (notificationRepo == null || req == null) return;
+        int reqP = req.getRequesterPeriodIndex() + 1;
+        int tgtP = req.getTargetPeriodIndex() + 1;
+        PeriodNotification pn = new PeriodNotification();
+        pn.setDate(req.getDate());
+        pn.setDay(req.getDay());
+        pn.setPeriodIndex(req.getRequesterPeriodIndex());
+        pn.setSectionName(req.getSectionName());
+        pn.setOriginalFaculty(req.getRequesterFacultyName());
+        pn.setStaff(req.getTargetFacultyName());
+        pn.setReason(accepted
+                ? ("Period Interchange Accepted on " + req.getDate() + " (" + req.getSectionName() + "): P" + reqP + " ("
+                        + req.getRequesterFacultyName() + " / " + req.getRequesterSubject() + ") swapped with P" + tgtP + " ("
+                        + req.getTargetFacultyName() + " / " + req.getTargetSubject() + ").")
+                : ("Period Interchange Declined by " + req.getTargetFacultyName() + " for P" + reqP + " <-> P" + tgtP + " (" + req.getSectionName() + ")."));
+        pn.setSource("period_interchange");
+        notificationRepo.save(pn);
     }
 }

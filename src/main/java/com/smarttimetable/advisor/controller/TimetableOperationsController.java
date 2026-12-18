@@ -5,6 +5,7 @@ import com.smarttimetable.admin.entity.CustomSubject;
 import com.smarttimetable.admin.entity.CustomVenue;
 import com.smarttimetable.faculty.entity.FacultyLeave;
 import com.smarttimetable.faculty.entity.FacultyTimetable;
+import com.smarttimetable.faculty.entity.PeriodInterchangeRequest;
 import com.smarttimetable.advisor.entity.PeriodNotification;
 import com.smarttimetable.common.entity.Role;
 import com.smarttimetable.faculty.entity.Substitution;
@@ -883,12 +884,172 @@ public class TimetableOperationsController {
         }
 
         @PutMapping("/download-tt-setting")
-        @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('ROLE_ADMIN')")
+        @PreAuthorize("hasAuthority('ROLE_ADMIN')")
         public ResponseEntity<Map<String, Object>> updateDownloadTtSetting(
                         @RequestBody Map<String, Object> body,
                         Authentication authentication) {
                 boolean enabled = body != null && Boolean.parseBoolean(String.valueOf(body.get("enabled")));
                 String actor = authentication != null ? authentication.getName() : "admin";
                 return ResponseEntity.ok(quizVisibilityService.setDownloadTtEnabled(enabled, actor));
+        }
+
+        // =========================================================================
+        // PERIOD INTERCHANGE (MUTUAL PERIOD SWAP)
+        // =========================================================================
+
+        @GetMapping("/interchange/day-slots")
+        @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
+        public ResponseEntity<?> getInterchangeDaySlots(
+                        @RequestParam(required = false) String date,
+                        @RequestParam(required = false) Long teacherId,
+                        Authentication authentication) {
+                java.time.LocalDate targetDate = service.collegeToday();
+                if (date != null && !date.isBlank()) {
+                        try {
+                                targetDate = java.time.LocalDate.parse(date.trim());
+                        } catch (Exception ex) {
+                                return ResponseEntity.badRequest().body(Map.of("error", "Invalid date format (expected YYYY-MM-DD)."));
+                        }
+                }
+                Teacher actor;
+                if (isFacultyRoleOnly(authentication)) {
+                        actor = resolveFacultyActor(authentication);
+                        if (actor == null) {
+                                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                                                .body(Map.of("error", "Faculty profile not found for signed-in user."));
+                        }
+                } else {
+                        actor = teacherId != null ? teacherRepository.findById(teacherId).orElse(null) : resolveFacultyActor(authentication);
+                        if (actor == null && teacherId == null) {
+                                return ResponseEntity.ok(Map.of(
+                                                "date", targetDate.toString(),
+                                                "dayOfWeek", targetDate.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH),
+                                                "facultyId", "",
+                                                "facultyName", "",
+                                                "mySlots", List.of(),
+                                                "peerSlotsBySection", Map.of()));
+                        }
+                }
+                return ResponseEntity.ok(service.getInterchangeDaySlots(actor, targetDate));
+        }
+
+        @GetMapping("/interchange/requests")
+        @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
+        public ResponseEntity<?> listInterchangeRequests(Authentication authentication) {
+                boolean isAdmin = !isFacultyRoleOnly(authentication);
+                Teacher actor = resolveFacultyActor(authentication);
+                return ResponseEntity.ok(service.getInterchangeRequestsForActor(actor, isAdmin));
+        }
+
+        @PostMapping("/interchange/requests")
+        @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
+        public ResponseEntity<?> createInterchangeRequest(
+                        @RequestBody Map<String, Object> payload,
+                        Authentication authentication) {
+                boolean isFacultyOnly = isFacultyRoleOnly(authentication);
+                Teacher requester;
+                if (isFacultyOnly) {
+                        requester = resolveFacultyActor(authentication);
+                        if (requester == null) {
+                                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                                                .body(Map.of("error", "Faculty profile not found for signed-in user."));
+                        }
+                } else {
+                        Long reqTid = parseOptionalLong(payload != null ? payload.get("requesterTeacherId") : null);
+                        requester = reqTid != null
+                                        ? teacherRepository.findById(reqTid).orElse(null)
+                                        : resolveFacultyActor(authentication);
+                }
+                if (payload == null) {
+                        return ResponseEntity.badRequest().body(Map.of("error", "Request body is required."));
+                }
+                java.time.LocalDate date;
+                try {
+                        date = java.time.LocalDate.parse(String.valueOf(payload.getOrDefault("date", "")).trim());
+                } catch (Exception ex) {
+                        return ResponseEntity.badRequest().body(Map.of("error", "Valid interchange date (YYYY-MM-DD) is required."));
+                }
+                String sectionName = payload.get("sectionName") != null ? payload.get("sectionName").toString().trim() : "";
+                Integer reqIdx = parseOptionalInt(payload.get("requesterPeriodIndex"));
+                Integer tgtIdx = parseOptionalInt(payload.get("targetPeriodIndex"));
+                String reason = payload.get("reason") != null ? payload.get("reason").toString().trim() : "";
+                String actorUsername = authentication != null ? authentication.getName() : "faculty";
+                try {
+                        PeriodInterchangeRequest created = service.createInterchangeRequest(
+                                        requester, actorUsername, !isFacultyOnly, date, sectionName, reqIdx, tgtIdx, reason);
+                        return ResponseEntity.ok(created);
+                } catch (SecurityException secEx) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", secEx.getMessage()));
+                } catch (IllegalStateException stateEx) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", stateEx.getMessage()));
+                } catch (IllegalArgumentException argEx) {
+                        return ResponseEntity.badRequest().body(Map.of("error", argEx.getMessage()));
+                }
+        }
+
+        @PostMapping("/interchange/requests/{id}/respond")
+        @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
+        public ResponseEntity<?> respondToInterchangeRequest(
+                        @PathVariable Long id,
+                        @RequestBody(required = false) Map<String, Object> body,
+                        Authentication authentication) {
+                boolean approve = body != null && Boolean.parseBoolean(String.valueOf(body.get("approve")));
+                boolean isFacultyOnly = isFacultyRoleOnly(authentication);
+                Teacher actor = resolveFacultyActor(authentication);
+                if (isFacultyOnly && actor == null) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                                        .body(Map.of("error", "Faculty profile not found for signed-in user."));
+                }
+                String actorUsername = authentication != null ? authentication.getName() : "faculty";
+                try {
+                        return ResponseEntity.ok(service.respondToInterchangeRequest(id, approve, actor, actorUsername, !isFacultyOnly));
+                } catch (SecurityException secEx) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", secEx.getMessage()));
+                } catch (IllegalStateException stateEx) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", stateEx.getMessage()));
+                } catch (IllegalArgumentException argEx) {
+                        return ResponseEntity.badRequest().body(Map.of("error", argEx.getMessage()));
+                }
+        }
+
+        @DeleteMapping("/interchange/requests/{id}")
+        @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
+        public ResponseEntity<?> cancelInterchangeRequest(
+                        @PathVariable Long id,
+                        Authentication authentication) {
+                boolean isFacultyOnly = isFacultyRoleOnly(authentication);
+                Teacher actor = resolveFacultyActor(authentication);
+                if (isFacultyOnly && actor == null) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                                        .body(Map.of("error", "Faculty profile not found for signed-in user."));
+                }
+                String actorUsername = authentication != null ? authentication.getName() : "faculty";
+                try {
+                        return ResponseEntity.ok(service.cancelInterchangeRequest(id, actor, actorUsername, !isFacultyOnly));
+                } catch (SecurityException secEx) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", secEx.getMessage()));
+                } catch (IllegalStateException stateEx) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", stateEx.getMessage()));
+                } catch (IllegalArgumentException argEx) {
+                        return ResponseEntity.badRequest().body(Map.of("error", argEx.getMessage()));
+                }
+        }
+
+        private Integer parseOptionalInt(Object raw) {
+                if (raw == null || raw.toString().isBlank()) return null;
+                try {
+                        return Integer.valueOf(raw.toString().trim());
+                } catch (NumberFormatException ex) {
+                        return null;
+                }
+        }
+
+        private Long parseOptionalLong(Object raw) {
+                if (raw == null || raw.toString().isBlank()) return null;
+                try {
+                        return Long.valueOf(raw.toString().trim());
+                } catch (NumberFormatException ex) {
+                        return null;
+                }
         }
 }

@@ -344,4 +344,46 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     expect(projectOnly.detailRows).toHaveLength(1);
     expect(projectOnly.detailRows[0].periodCategory).toBe('PROJECT');
   });
+
+  it('credits mutually interchanged periods accurately to swapped faculty with zero absent leave count', () => {
+    loadFrontendWithMocks();
+    const facA = { id: 21, employeeId: 'FAC_A', firstName: 'Kumar', lastName: 'R', displayName: 'Mr. Kumar', department: { code: 'CSE', name: 'CSE' } };
+    const facB = { id: 22, employeeId: 'FAC_B', firstName: 'Priya', lastName: 'S', displayName: 'Ms. Priya', department: { code: 'CSE', name: 'CSE' } };
+    const sections = [{ id: 1, sectionName: 'II CSE C', semester: 4, year: 'II', department: { code: 'CSE', name: 'CSE' }, course: { code: 'BTECH-CSE' } }];
+    const cal = { title: 'Even Sem', startDate: '2026-12-07', endDate: '2026-12-07', holidays: [] };
+    const allEntries = [
+      { id: 1, sectionName: 'II CSE C', day: 'Monday', slotNumber: 2, subjectName: 'JAVA', roomNumber: 'FF 05', teacher: facA },
+      { id: 2, sectionName: 'II CSE C', day: 'Monday', slotNumber: 5, subjectName: 'DBMS LAB', roomNumber: 'FS LAB', teacher: facB },
+    ];
+    const substitutionsList = [
+      { id: 101, date: '2026-12-07', day: 'Monday', sectionName: 'II CSE C', periodIndex: 1, subjectName: 'DBMS LAB', venueName: 'FS LAB', originalFaculty: 'Mr. Kumar', substituteFaculty: 'Ms. Priya', reason: 'Period Interchange Accepted (P2 <-> P5)', approvalStatus: 'APPROVED' },
+      { id: 102, date: '2026-12-07', day: 'Monday', sectionName: 'II CSE C', periodIndex: 4, subjectName: 'JAVA', venueName: 'FF 05', originalFaculty: 'Ms. Priya', substituteFaculty: 'Mr. Kumar', reason: 'Period Interchange Accepted (P5 <-> P2)', approvalStatus: 'APPROVED' },
+    ];
+
+    const model = window._computeFacultyCoverageHistoryModel({
+      role: 'ADMIN',
+      teachers: [facA, facB],
+      substitutionsList,
+      coverageList: [],
+      sections,
+      teacherEntries: allEntries,
+      allEntries,
+      activeAcademicCalendar: cal,
+      asOfDate: '2026-12-07',
+    });
+
+    const rowA = model.summaryRows.find((r) => r.employeeId === 'FAC_A');
+    const rowB = model.summaryRows.find((r) => r.employeeId === 'FAC_B');
+    expect(rowA).toBeDefined();
+    expect(rowB).toBeDefined();
+    expect(rowA.coveredByCount).toBe(1);
+    expect(rowA.normalCount).toBe(1);
+    expect(rowA.labCount).toBe(0);
+    expect(rowA.absentLeaveCount).toBe(0);
+    expect(rowB.coveredByCount).toBe(1);
+    expect(rowB.labCount).toBe(1);
+    expect(rowB.normalCount).toBe(0);
+    expect(rowB.absentLeaveCount).toBe(0);
+    expect(model.detailRows.every((r) => r.isInterchange === true)).toBe(true);
+  });
 });
