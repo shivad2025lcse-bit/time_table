@@ -101,16 +101,21 @@ public class AuthService {
     }
 
     public LoginResponse login(LoginRequest loginRequest) {
+        if (loginRequest == null || loginRequest.getUsername() == null || loginRequest.getPassword() == null) {
+            throw new org.springframework.security.authentication.BadCredentialsException("Invalid username or password.");
+        }
         User user = findUserByUsernameFlexible(loginRequest.getUsername());
         if (user == null) {
             throw new org.springframework.security.authentication.BadCredentialsException("Invalid username or password.");
         }
 
-        authenticationManager.authenticate(
+        org.springframework.security.core.Authentication auth = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(user.getUsername(), loginRequest.getPassword())
         );
 
-        UserDetails userDetails = userDetailsService.loadUserByUsername(user.getUsername());
+        UserDetails userDetails = (auth != null && auth.getPrincipal() instanceof UserDetails principal)
+                ? principal
+                : userDetailsService.loadUserByUsername(user.getUsername());
 
         String token = jwtUtil.generateToken(userDetails, user.getRole().name());
 
@@ -142,8 +147,9 @@ public class AuthService {
         }
 
         validateRecoveryPassword(newPassword);
-        user.setPassword(passwordEncoder.encode(newPassword));
-        user.setRawPassword(newPassword);
+        String trimmedNew = newPassword.trim();
+        user.setPassword(passwordEncoder.encode(trimmedNew));
+        user.setRawPassword(trimmedNew);
         userRepository.save(user);
 
         return passwordResetResponse(user);
@@ -205,8 +211,9 @@ public class AuthService {
             throw new IllegalArgumentException("Account details do not match.");
         }
         validateRecoveryPassword(newPassword);
-        user.setPassword(passwordEncoder.encode(newPassword));
-        user.setRawPassword(newPassword);
+        String trimmedNew = newPassword.trim();
+        user.setPassword(passwordEncoder.encode(trimmedNew));
+        user.setRawPassword(trimmedNew);
         userRepository.save(user);
         return passwordResetResponse(user);
     }
@@ -241,7 +248,7 @@ public class AuthService {
 
     private String normalizeRecoveryPhone(String mobile) {
         String digits = mobile == null ? "" : mobile.replaceAll("\\D", "");
-        return digits.length() == 10 ? digits : "";
+        return digits.length() >= 10 ? digits.substring(digits.length() - 10) : "";
     }
 
     private Map<String, Object> passwordResetResponse(User user) {
@@ -276,29 +283,10 @@ public class AuthService {
     }
 
     @org.springframework.transaction.annotation.Transactional
-    public void deleteUserByUsername(String username) {
+    public boolean deleteUserByUsername(String username) {
         User user = findUserByUsernameFlexible(username);
         if (user == null) {
-            return;
-        }
-        if (user.getRole() != null && "ROLE_STUDENT".equals(user.getRole().name())) {
-            Optional<com.smarttimetable.student.entity.Student> stuOpt = studentRepository.findByUserId(user.getId());
-            if (stuOpt.isPresent()) {
-                if (studentService != null) {
-                    studentService.deleteStudent(stuOpt.get().getId());
-                    return;
-                }
-                studentRepository.delete(stuOpt.get());
-            }
-        } else if (user.getRole() != null && "ROLE_FACULTY".equals(user.getRole().name())) {
-            Optional<Teacher> teacherOpt = teacherRepository.findByUserId(user.getId());
-            if (teacherOpt.isPresent()) {
-                if (teacherService != null) {
-                    teacherService.deleteTeacher(teacherOpt.get().getId());
-                    return;
-                }
-                teacherRepository.delete(teacherOpt.get());
-            }
+            return false;
         }
         if (user.getId() != null) {
             if (emailNotificationLogRepository != null) {
@@ -311,6 +299,26 @@ public class AuthService {
                 emailSubscriptionRepository.findByUserId(user.getId()).ifPresent(emailSubscriptionRepository::delete);
             }
         }
+        if (user.getRole() != null && "ROLE_STUDENT".equals(user.getRole().name())) {
+            Optional<com.smarttimetable.student.entity.Student> stuOpt = studentRepository.findByUserId(user.getId());
+            if (stuOpt.isPresent()) {
+                if (studentService != null) {
+                    studentService.deleteStudent(stuOpt.get().getId());
+                    return true;
+                }
+                studentRepository.delete(stuOpt.get());
+            }
+        } else if (user.getRole() != null && "ROLE_FACULTY".equals(user.getRole().name())) {
+            Optional<Teacher> teacherOpt = teacherRepository.findByUserId(user.getId());
+            if (teacherOpt.isPresent()) {
+                if (teacherService != null) {
+                    teacherService.deleteTeacher(teacherOpt.get().getId());
+                    return true;
+                }
+                teacherRepository.delete(teacherOpt.get());
+            }
+        }
         userRepository.delete(user);
+        return true;
     }
 }

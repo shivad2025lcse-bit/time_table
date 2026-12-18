@@ -114,8 +114,10 @@ public class UserCredentialsController {
     @PostMapping("/reset")
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     public ResponseEntity<Map<String, String>> adminResetPassword(
-            @RequestBody Map<String, String> payload) {
-        
+            @RequestBody(required = false) Map<String, String> payload) {
+        if (payload == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Request body is required"));
+        }
         String username = payload.get("username");
         String newPassword = payload.get("newPassword");
         
@@ -127,11 +129,12 @@ public class UserCredentialsController {
         User user = userRepository.findByUsername(cleanUser)
                 .orElseGet(() -> userRepository.findAllByUsernameIgnoreCase(cleanUser).stream().findFirst().orElse(null));
         if (user == null) {
-            return ResponseEntity.badRequest().body(Map.of("error", "User not found"));
+            return ResponseEntity.status(404).body(Map.of("error", "User not found"));
         }
         
-        user.setPassword(passwordEncoder.encode(newPassword));
-        user.setRawPassword(newPassword);
+        String cleanPass = newPassword.trim();
+        user.setPassword(passwordEncoder.encode(cleanPass));
+        user.setRawPassword(cleanPass);
         userRepository.save(user);
         
         return ResponseEntity.ok(Map.of("message", "Password reset successfully for " + username));

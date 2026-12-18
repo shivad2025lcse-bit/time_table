@@ -16,7 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -44,7 +44,7 @@ public class RestoreController {
     @Autowired
     private SectionRepository sectionRepository;
 
-    @GetMapping("/restore-data")
+    @PostMapping("/restore-data")
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     @Transactional(rollbackFor = Exception.class)
     public ResponseEntity<String> restoreData() {
@@ -75,7 +75,8 @@ public class RestoreController {
         };
 
         for (String[] t : teachers) {
-            Optional<User> uOpt = userRepository.findByUsername(t[0]);
+            Optional<User> uOpt = userRepository.findByUsername(t[0])
+                    .or(() -> userRepository.findAllByUsernameIgnoreCase(t[0]).stream().findFirst());
             if (uOpt.isPresent() && uOpt.get().getRole() == com.smarttimetable.common.entity.Role.ROLE_FACULTY) {
                 User user = uOpt.get();
                 Teacher teacher = teacherRepository.findByUserId(user.getId())

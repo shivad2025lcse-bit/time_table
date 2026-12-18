@@ -444,6 +444,9 @@ public class ExcelImportService {
             }
             if (record.length() > 0) {
                 List<String> parsed = splitCsvRecord(record.toString());
+                if (!parsed.isEmpty() && rows.isEmpty() && !parsed.get(0).isEmpty() && parsed.get(0).startsWith("\uFEFF")) {
+                    parsed.set(0, parsed.get(0).substring(1).trim());
+                }
                 if (parsed.stream().anyMatch(s -> s != null && !s.trim().isEmpty())) {
                     rows.add(parsed);
                 }
@@ -527,7 +530,7 @@ public class ExcelImportService {
         if (paren.matches()) {
             String sub = paren.group(1).trim();
             String meta = paren.group(2).trim();
-            String[] metaParts = meta.split("\\s*(?:,|\\s-\\s|/)\\s*");
+            String[] metaParts = meta.split("\\s*(?:,|\\s-\\s)\\s*");
             String fac = metaParts.length > 0 ? metaParts[0].trim() : "";
             String venue = metaParts.length > 1 ? metaParts[1].trim() : "";
             if (!fac.isEmpty() && !venue.isEmpty()) return sub + ", " + fac + ", " + venue;
@@ -896,20 +899,23 @@ public class ExcelImportService {
         if (detected == null || detected.isEmpty() || resolutions == null || resolutions.isEmpty()) {
             return detected != null ? detected : Collections.emptyList();
         }
+        List<Teacher> allT = teacherRepository.findAll();
         List<Map<String, Object>> remaining = new ArrayList<>();
         for (Map<String, Object> conflict : detected) {
             if (conflict == null) continue;
-            String cDay = normalizeDayName(String.valueOf(conflict.getOrDefault("day", "")));
+            String cDay = normalizeDayName(conflict.get("day") != null ? conflict.get("day").toString() : "");
             Integer cSlot = parseOptionalSlotNum(conflict.get("slotNumber"));
             String cTeacher = firstNonBlank(
-                    String.valueOf(conflict.getOrDefault("teacherDisplayName", "")),
-                    String.valueOf(conflict.getOrDefault("teacherName", ""))
+                    conflict.get("teacherDisplayName") != null ? conflict.get("teacherDisplayName").toString() : "",
+                    conflict.get("faculty") != null ? conflict.get("faculty").toString() : "",
+                    conflict.get("teacherUsername") != null ? conflict.get("teacherUsername").toString() : "",
+                    conflict.get("teacherName") != null ? conflict.get("teacherName").toString() : ""
             );
             boolean covered = resolutions.stream().anyMatch(r -> {
                 if (r == null) return false;
-                String mode = String.valueOf(r.getOrDefault("mode", "")).trim();
+                String mode = r.get("mode") != null ? r.get("mode").toString().trim() : "";
                 if (!"reassign".equalsIgnoreCase(mode) && !"shared".equalsIgnoreCase(mode)) return false;
-                String rDay = normalizeDayName(String.valueOf(r.getOrDefault("day", "")));
+                String rDay = normalizeDayName(r.get("day") != null ? r.get("day").toString() : "");
                 Integer rSlot = parseOptionalSlotNum(r.get("slotNumber"));
                 if (cDay == null || !cDay.equalsIgnoreCase(rDay) || !Objects.equals(cSlot, rSlot)) return false;
                 String rTeacher = firstNonBlank(
@@ -918,7 +924,6 @@ public class ExcelImportService {
                         r.get("staff") != null ? r.get("staff").toString() : ""
                 );
                 if (rTeacher.isEmpty()) return true;
-                List<Teacher> allT = teacherRepository.findAll();
                 Teacher ct = matchTeacher(cTeacher, allT);
                 Teacher rt = matchTeacher(rTeacher, allT);
                 return (ct != null && rt != null && Objects.equals(ct.getId(), rt.getId()))
@@ -1103,12 +1108,13 @@ public class ExcelImportService {
         if (!hasNew) {
             return 0;
         }
+        String normAy = resolveTargetAcademicYear(academicYear, section);
         List<Map<String, Object>> conflicts = facultyTimetableSyncService.findGridFacultyConflicts(
-                section != null ? section.getSectionName() : "", semester, gridData);
+                section != null ? section.getSectionName() : "", semester, normAy, gridData);
         if (!conflicts.isEmpty()) {
             throw new FacultyTimetableSyncService.FacultyConflictException(conflicts);
         }
-        String normAy = resolveTargetAcademicYear(academicYear, section);
+        syncTimetableResourcesToDb(section, semester, gridData, null);
         List<Teacher> allTeachers = teacherRepository.findAll();
         Map<String, SlotDiffSnapshot> beforeMap = snapshotSectionSlots(findSectionEntriesForSemesterAndAy(section, semester, normAy), allTeachers);
         int savedCount = persistGridEntries(section, semester, normAy, gridData);
@@ -1491,30 +1497,39 @@ public class ExcelImportService {
         if (code.length() > 16) code = code.substring(0, 16);
         final String baseCode = code;
         boolean codeTaken = allSubjects.stream().anyMatch(s -> s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(baseCode));
+        Department effectiveDept = dept;
+        if (effectiveDept == null) {
+            effectiveDept = departmentRepository.findAll().stream().findFirst().orElseGet(() -> {
+                Department d = new Department();
+                d.setCode("GEN");
+                d.setName("General");
+                return departmentRepository.save(d);
+            });
+        }
         if (codeTaken) {
             if (clean.length() <= 16) {
                 for (Subject s : allSubjects) {
-                    if (s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(baseCode)) {
+                    if (s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(baseCode)
+                            && (s.getSubjectName() == null || s.getSubjectName().equalsIgnoreCase(clean))) {
                         return s;
                     }
                 }
-            } else {
-                int suffix = 2;
-                while (true) {
-                    String cand = baseCode.substring(0, Math.min(13, baseCode.length())) + "_" + suffix;
-                    final String targetCand = cand;
-                    if (allSubjects.stream().noneMatch(s -> s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(targetCand))) {
-                        code = cand;
-                        break;
-                    }
-                    suffix++;
+            }
+            int suffix = 2;
+            while (true) {
+                String cand = baseCode.substring(0, Math.min(13, baseCode.length())) + "_" + suffix;
+                final String targetCand = cand;
+                if (allSubjects.stream().noneMatch(s -> s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(targetCand))) {
+                    code = cand;
+                    break;
                 }
+                suffix++;
             }
         }
         Subject created = new Subject();
         created.setSubjectCode(code);
         created.setSubjectName(clean);
-        created.setDepartment(dept);
+        created.setDepartment(effectiveDept);
         created.setSemester(semester);
         created.setType(clean.toUpperCase().contains("LAB") ? SubjectType.LAB : SubjectType.THEORY);
         created = subjectRepository.save(created);
@@ -1537,6 +1552,10 @@ public class ExcelImportService {
     private Laboratory matchLab(String venueText, List<Laboratory> allLabs) {
         if (venueText == null || venueText.trim().isEmpty()) return null;
         String q = venueText.trim().toLowerCase();
+        Laboratory exact = allLabs.stream()
+                .filter(l -> l.getLabName() != null && l.getLabName().trim().toLowerCase().equals(q))
+                .findFirst().orElse(null);
+        if (exact != null || q.length() < 4) return exact;
         return allLabs.stream()
                 .filter(l -> l.getLabName() != null && l.getLabName().toLowerCase().contains(q))
                 .findFirst().orElse(null);
@@ -1544,7 +1563,7 @@ public class ExcelImportService {
 
     public static String canonicalizeVenueName(String raw) {
         if (raw == null) return "";
-        String clean = raw.replaceAll("[_\\[\\]()\\]{}|]+", " ").replaceAll("\\s+", " ").trim();
+        String clean = raw.replaceAll("[_\\[\\](){}|]+", " ").replaceAll("\\s+", " ").trim();
         clean = clean.replaceAll("[.,;:\\s]+$", "").trim();
         if (clean.isEmpty()) return "";
 

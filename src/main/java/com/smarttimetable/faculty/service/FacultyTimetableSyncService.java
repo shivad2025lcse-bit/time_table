@@ -555,7 +555,7 @@ public class FacultyTimetableSyncService {
         List<TimetableEntry> activeEntries = filterActiveSemesterEntries(allEntries);
 
         // Build lookup of active Student TT entries by (SECTION_UPPER|Day|Slot)
-        Map<String, TimetableEntry> activeBySecDaySlot = new LinkedHashMap<>();
+        Map<String, List<TimetableEntry>> activeBySecDaySlot = new LinkedHashMap<>();
         List<TimetableEntry> actorOwnedEntries = new ArrayList<>();
         for (TimetableEntry existing : activeEntries) {
             if (existing.getSection() == null || existing.getSection().getSectionName() == null) continue;
@@ -564,7 +564,7 @@ public class FacultyTimetableSyncService {
             if (day == null || slotNum == null) continue;
             String secName = existing.getSection().getSectionName().trim().replaceAll("\\s+", " ");
             String key = secName.toUpperCase(Locale.ROOT) + "|" + day + "|" + slotNum;
-            activeBySecDaySlot.putIfAbsent(key, existing);
+            activeBySecDaySlot.computeIfAbsent(key, _ -> new ArrayList<>()).add(existing);
 
             boolean ownedByActor = (existing.getTeacher() != null && Objects.equals(existing.getTeacher().getId(), actorTeacher.getId()))
                     || resolveTeachersForEntry(existing, allTeachers).stream()
@@ -578,40 +578,45 @@ public class FacultyTimetableSyncService {
         List<Map<String, Object>> conflicts = new ArrayList<>();
         Set<String> dedupeConflicts = new HashSet<>();
         for (Map.Entry<String, DesiredFacultySlot> dEntry : desiredByKey.entrySet()) {
-            TimetableEntry existing = activeBySecDaySlot.get(dEntry.getKey());
-            if (existing == null) continue;
+            List<TimetableEntry> slotEntries = activeBySecDaySlot.get(dEntry.getKey());
+            if (slotEntries == null || slotEntries.isEmpty()) continue;
 
-            List<Teacher> owners = resolveTeachersForEntry(existing, allTeachers);
-            boolean actorAlreadyOwns = owners.stream().anyMatch(t -> Objects.equals(t.getId(), actorTeacher.getId()))
-                    || (existing.getTeacher() != null && Objects.equals(existing.getTeacher().getId(), actorTeacher.getId()));
-            boolean isPlaceholderFac = existing.getAssignedFaculty() != null
-                    && ("-".equals(existing.getAssignedFaculty().trim()) || "TBA".equalsIgnoreCase(existing.getAssignedFaculty().trim()));
-            Teacher conflictOwner = !owners.isEmpty() ? owners.get(0) : (!isPlaceholderFac ? existing.getTeacher() : null);
-            if (!actorAlreadyOwns && conflictOwner != null) {
-                DesiredFacultySlot want = dEntry.getValue();
-                if (dedupeConflicts.add(dEntry.getKey())) {
-                    Teacher other = conflictOwner;
-                    String otherName = (other.getDisplayName() != null && !other.getDisplayName().isBlank())
-                            ? other.getDisplayName().trim() : other.getName();
-                    String existingSub = existing.getSubject() != null
-                            ? firstNonBlank(existing.getSubject().getSubjectName(), existing.getSubject().getSubjectCode(), "")
-                            : "";
-                    String existingVenue = resolveVenueText(existing);
-                    String details = joinNonBlank(", ", existingSub, existingVenue);
-                    String slotLabel = want.slotNum() == 8 ? "Activity (ACT)" : ("Period " + want.slotNum());
-                    String msg = want.sectionName() + " already has " + otherName
-                            + (details.isEmpty() ? "" : " (" + details + ")")
-                            + " on " + want.day() + " " + slotLabel + ".";
-                    Map<String, Object> cMap = new LinkedHashMap<>();
-                    cMap.put("day", want.day());
-                    cMap.put("period", gridKeyForSlotNumber(want.slotNum()));
-                    cMap.put("slotNumber", want.slotNum());
-                    cMap.put("existingSection", want.sectionName());
-                    cMap.put("faculty", otherName);
-                    cMap.put("existingSubject", existingSub);
-                    cMap.put("existingVenue", existingVenue);
-                    cMap.put("message", msg);
-                    conflicts.add(cMap);
+            for (TimetableEntry existing : slotEntries) {
+                List<Teacher> owners = resolveTeachersForEntry(existing, allTeachers);
+                boolean actorAlreadyOwns = owners.stream().anyMatch(t -> Objects.equals(t.getId(), actorTeacher.getId()))
+                        || (existing.getTeacher() != null && Objects.equals(existing.getTeacher().getId(), actorTeacher.getId()));
+                boolean isPlaceholderFac = existing.getAssignedFaculty() != null
+                        && ("-".equals(existing.getAssignedFaculty().trim())
+                                || "TBA".equalsIgnoreCase(existing.getAssignedFaculty().trim())
+                                || "UNASSIGNED".equalsIgnoreCase(existing.getAssignedFaculty().trim()));
+                Teacher conflictOwner = !owners.isEmpty() ? owners.get(0) : (!isPlaceholderFac ? existing.getTeacher() : null);
+                if (!actorAlreadyOwns && conflictOwner != null) {
+                    DesiredFacultySlot want = dEntry.getValue();
+                    if (dedupeConflicts.add(dEntry.getKey())) {
+                        Teacher other = conflictOwner;
+                        String otherName = (other.getDisplayName() != null && !other.getDisplayName().isBlank())
+                                ? other.getDisplayName().trim() : other.getName();
+                        String existingSub = existing.getSubject() != null
+                                ? firstNonBlank(existing.getSubject().getSubjectName(), existing.getSubject().getSubjectCode(), "")
+                                : "";
+                        String existingVenue = resolveVenueText(existing);
+                        String details = joinNonBlank(", ", existingSub, existingVenue);
+                        String slotLabel = want.slotNum() == 8 ? "Activity (ACT)" : ("Period " + want.slotNum());
+                        String msg = want.sectionName() + " already has " + otherName
+                                + (details.isEmpty() ? "" : " (" + details + ")")
+                                + " on " + want.day() + " " + slotLabel + ".";
+                        Map<String, Object> cMap = new LinkedHashMap<>();
+                        cMap.put("day", want.day());
+                        cMap.put("period", gridKeyForSlotNumber(want.slotNum()));
+                        cMap.put("slotNumber", want.slotNum());
+                        cMap.put("existingSection", want.sectionName());
+                        cMap.put("faculty", otherName);
+                        cMap.put("existingSubject", existingSub);
+                        cMap.put("existingVenue", existingVenue);
+                        cMap.put("message", msg);
+                        conflicts.add(cMap);
+                    }
+                    break;
                 }
             }
         }
@@ -1230,19 +1235,22 @@ public class FacultyTimetableSyncService {
                 if (slotNum == null) continue;
                 String cellVal = cellEntry.getValue();
                 if (cellVal == null || cellVal.trim().isEmpty()) continue;
-                String[] parts = cellVal.split(",");
-                String subText = parts.length > 0 ? parts[0].trim() : "";
-                String facText = parts.length > 1 ? parts[1].trim() : "";
-                if (subText.isEmpty() || subText.equalsIgnoreCase("FREE") || facText.isEmpty()) continue;
+                for (String segment : cellVal.split("\\s*\\|\\s*")) {
+                    if (segment.trim().isEmpty()) continue;
+                    String[] parts = segment.split(",");
+                    String subText = parts.length > 0 ? parts[0].trim() : "";
+                    String facText = parts.length > 1 ? parts[1].trim() : "";
+                    if (subText.isEmpty() || subText.equalsIgnoreCase("FREE") || facText.isEmpty()) continue;
 
-                List<Teacher> requestedTeachers = matchTeachers(facText, allTeachers);
-                for (Teacher reqTeacher : requestedTeachers) {
-                    if (reqTeacher.getId() == null) continue;
-                    TimetableEntry existing = occupiedByTeacherSlot.get(reqTeacher.getId() + "|" + day + "|" + slotNum);
-                    if (existing != null) {
-                        String conflictKey = reqTeacher.getId() + "|" + day + "|" + slotNum;
-                        if (dedupeKeys.add(conflictKey)) {
-                            conflicts.add(buildConflictMap(reqTeacher, facText, day, slotNum, existing));
+                    List<Teacher> requestedTeachers = matchTeachers(facText, allTeachers);
+                    for (Teacher reqTeacher : requestedTeachers) {
+                        if (reqTeacher.getId() == null) continue;
+                        TimetableEntry existing = occupiedByTeacherSlot.get(reqTeacher.getId() + "|" + day + "|" + slotNum);
+                        if (existing != null) {
+                            String conflictKey = reqTeacher.getId() + "|" + day + "|" + slotNum;
+                            if (dedupeKeys.add(conflictKey)) {
+                                conflicts.add(buildConflictMap(reqTeacher, facText, day, slotNum, existing));
+                            }
                         }
                     }
                 }

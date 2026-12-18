@@ -32,7 +32,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Arrays;
 import java.util.List;
@@ -83,7 +82,6 @@ public class DataInitializerService implements CommandLineRunner {
     private PasswordEncoder passwordEncoder;
 
     @Override
-    @Transactional
     public void run(String... args) throws Exception {
         if (userRepository.count() > 0) {
             IndianDegreeUtils.migrateLegacyCourses(courseRepository, sectionRepository, studentRepository);
@@ -184,7 +182,7 @@ public class DataInitializerService implements CommandLineRunner {
         sectionRepository.save(new Section("II IT A", itCourse, 3, 60));
         sectionRepository.save(new Section("II AI&DS A", aidsCourse, 3, 60));
         sectionRepository.save(new Section("II AI&ML A", aimlCourse, 3, 60));
-        Section secMeCse = sectionRepository.save(new Section("II M.E. CSE", meCseCourse, 3, 30));
+        sectionRepository.save(new Section("II M.E. CSE", meCseCourse, 3, 30));
 
         // 8. No default students — roster starts empty; Admin/Faculty can add students from the UI.
 
@@ -235,207 +233,11 @@ public class DataInitializerService implements CommandLineRunner {
         }
 
 
-        // 12. Pre-populate Exact Timetable for II CSE A, B, C, D
-        String yr = "2026-2027";
-        timetableRepository.deleteAll();
-
-        // SECTION II CSE A
+        // 12. Ensure default II CSE sections exist for seed students
         Section secA = sectionRepository.findBySectionName("II CSE A").orElseGet(() -> sectionRepository.save(new Section("II CSE A", cseCourse, 3, 60)));
-        addTT("Monday", 1, "DAA", secA, yr, cseDept);
-        addTT("Monday", 2, "AIML (Practical)", secA, yr, cseDept);
-        addTT("Monday", 3, "AIML (Practical)", secA, yr, cseDept);
-        addTT("Monday", 4, "DM", secA, yr, cseDept);
-        addTT("Monday", 5, "DBMS LAB", secA, yr, cseDept);
-        addTT("Monday", 6, "DBMS LAB", secA, yr, cseDept);
-        addTT("Monday", 7, "DBMS LAB", secA, yr, cseDept);
-        addTT("Tuesday", 1, "DM", secA, yr, cseDept);
-        addTT("Tuesday", 2, "JAVA (Practical)", secA, yr, cseDept);
-        addTT("Tuesday", 3, "JAVA (Practical)", secA, yr, cseDept);
-        addTT("Tuesday", 4, "DBMS", secA, yr, cseDept);
-        addTT("Tuesday", 5, "SS", secA, yr, cseDept);
-        addTT("Tuesday", 6, "DAA LAB", secA, yr, cseDept);
-        addTT("Tuesday", 7, "DAA LAB", secA, yr, cseDept);
-        addTT("Wednesday", 1, "ALT", secA, yr, cseDept);
-        addTT("Wednesday", 2, "ALT", secA, yr, cseDept);
-        addTT("Wednesday", 3, "DBMS", secA, yr, cseDept);
-        addTT("Wednesday", 4, "SE", secA, yr, cseDept);
-        addTT("Wednesday", 5, "DM", secA, yr, cseDept);
-        addTT("Wednesday", 6, "DAA", secA, yr, cseDept);
-        addTT("Wednesday", 7, "JAVA", secA, yr, cseDept);
-        addTT("Thursday", 1, "DBMS", secA, yr, cseDept);
-        addTT("Thursday", 2, "DM", secA, yr, cseDept);
-        addTT("Thursday", 3, "AIML", secA, yr, cseDept);
-        addTT("Thursday", 4, "DAA", secA, yr, cseDept);
-        addTT("Thursday", 5, "SE LAB", secA, yr, cseDept);
-        addTT("Thursday", 6, "SE LAB", secA, yr, cseDept);
-        addTT("Thursday", 7, "DBMS", secA, yr, cseDept);
-        addTT("Friday", 1, "DAA LAB", secA, yr, cseDept);
-        addTT("Friday", 2, "DAA LAB", secA, yr, cseDept);
-        addTT("Friday", 3, "JAVA", secA, yr, cseDept);
-        addTT("Friday", 4, "AIML", secA, yr, cseDept);
-        addTT("Friday", 5, "DM-T", secA, yr, cseDept);
-        addTT("Friday", 6, "LIB", secA, yr, cseDept);
-        addTT("Friday", 7, "JAVA", secA, yr, cseDept);
-        addTT("Saturday", 1, "UHV", secA, yr, cseDept);
-        addTT("Saturday", 2, "CoE", secA, yr, cseDept);
-        addTT("Saturday", 3, "CoE", secA, yr, cseDept);
-        addTT("Saturday", 4, "CoE", secA, yr, cseDept);
-        addTT("Saturday", 5, "AIML (Project)", secA, yr, cseDept);
-        addTT("Saturday", 6, "AIML (Project)", secA, yr, cseDept);
-        addTT("Saturday", 7, "TWM", secA, yr, cseDept);
-
-        // SECTION II CSE B
         Section secB = sectionRepository.findBySectionName("II CSE B").orElseGet(() -> sectionRepository.save(new Section("II CSE B", cseCourse, 3, 60)));
-        addTT("Monday", 1, "SE LAB", secB, yr, cseDept);
-        addTT("Monday", 2, "SE LAB", secB, yr, cseDept);
-        addTT("Monday", 3, "DBMS", secB, yr, cseDept);
-        addTT("Monday", 4, "AIML", secB, yr, cseDept);
-        addTT("Monday", 5, "DAA LAB", secB, yr, cseDept);
-        addTT("Monday", 6, "DAA LAB", secB, yr, cseDept);
-        addTT("Monday", 7, "DM", secB, yr, cseDept);
-        addTT("Tuesday", 1, "DBMS", secB, yr, cseDept);
-        addTT("Tuesday", 2, "AIML (Project)", secB, yr, cseDept);
-        addTT("Tuesday", 3, "AIML (Project)", secB, yr, cseDept);
-        addTT("Tuesday", 4, "DAA", secB, yr, cseDept);
-        addTT("Tuesday", 5, "DM", secB, yr, cseDept);
-        addTT("Tuesday", 6, "SS", secB, yr, cseDept);
-        addTT("Tuesday", 7, "JAVA", secB, yr, cseDept);
-        addTT("Wednesday", 1, "DAA", secB, yr, cseDept);
-        addTT("Wednesday", 2, "DM", secB, yr, cseDept);
-        addTT("Wednesday", 3, "ALT", secB, yr, cseDept);
-        addTT("Wednesday", 4, "ALT", secB, yr, cseDept);
-        addTT("Wednesday", 5, "DBMS LAB", secB, yr, cseDept);
-        addTT("Wednesday", 6, "DBMS LAB", secB, yr, cseDept);
-        addTT("Wednesday", 7, "DBMS LAB", secB, yr, cseDept);
-        addTT("Thursday", 1, "JAVA", secB, yr, cseDept);
-        addTT("Thursday", 2, "AIML (Practical)", secB, yr, cseDept);
-        addTT("Thursday", 3, "AIML (Practical)", secB, yr, cseDept);
-        addTT("Thursday", 4, "SE", secB, yr, cseDept);
-        addTT("Thursday", 5, "DBMS", secB, yr, cseDept);
-        addTT("Thursday", 6, "DAA", secB, yr, cseDept);
-        addTT("Thursday", 7, "LIB", secB, yr, cseDept);
-        addTT("Friday", 1, "DM", secB, yr, cseDept);
-        addTT("Friday", 2, "JAVA (Practical)", secB, yr, cseDept);
-        addTT("Friday", 3, "JAVA (Practical)", secB, yr, cseDept);
-        addTT("Friday", 4, "DBMS", secB, yr, cseDept);
-        addTT("Friday", 5, "DAA LAB", secB, yr, cseDept);
-        addTT("Friday", 6, "DAA LAB", secB, yr, cseDept);
-        addTT("Friday", 7, "AIML", secB, yr, cseDept);
-        addTT("Saturday", 1, "UHV", secB, yr, cseDept);
-        addTT("Saturday", 2, "CoE", secB, yr, cseDept);
-        addTT("Saturday", 3, "CoE", secB, yr, cseDept);
-        addTT("Saturday", 4, "CoE", secB, yr, cseDept);
-        addTT("Saturday", 5, "DM-T", secB, yr, cseDept);
-        addTT("Saturday", 6, "JAVA", secB, yr, cseDept);
-        addTT("Saturday", 7, "TWM", secB, yr, cseDept);
-
-        // SECTION II CSE C
         Section secC = sectionRepository.findBySectionName("II CSE C").orElseGet(() -> sectionRepository.save(new Section("II CSE C", cseCourse, 3, 60)));
-        addTT("Monday", 1, "DAA LAB", secC, yr, cseDept);
-        addTT("Monday", 2, "DAA LAB", secC, yr, cseDept);
-        addTT("Monday", 3, "DBMS", secC, yr, cseDept);
-        addTT("Monday", 4, "DM", secC, yr, cseDept);
-        addTT("Monday", 5, "DAA", secC, yr, cseDept);
-        addTT("Monday", 6, "SE", secC, yr, cseDept);
-        addTT("Monday", 7, "DM-T", secC, yr, cseDept);
-        addTT("Tuesday", 1, "DM", secC, yr, cseDept);
-        addTT("Tuesday", 2, "DM", secC, yr, cseDept);
-        addTT("Tuesday", 3, "ALT", secC, yr, cseDept);
-        addTT("Tuesday", 4, "ALT", secC, yr, cseDept);
-        addTT("Tuesday", 5, "JAVA (Practical)", secC, yr, cseDept);
-        addTT("Tuesday", 6, "JAVA (Practical)", secC, yr, cseDept);
-        addTT("Tuesday", 7, "SS", secC, yr, cseDept);
-        addTT("Wednesday", 1, "SE LAB", secC, yr, cseDept);
-        addTT("Wednesday", 2, "SE LAB", secC, yr, cseDept);
-        addTT("Wednesday", 3, "DM", secC, yr, cseDept);
-        addTT("Wednesday", 4, "AIML", secC, yr, cseDept);
-        addTT("Wednesday", 5, "DAA LAB", secC, yr, cseDept);
-        addTT("Wednesday", 6, "DAA LAB", secC, yr, cseDept);
-        addTT("Wednesday", 7, "DBMS", secC, yr, cseDept);
-        addTT("Thursday", 1, "JAVA", secC, yr, cseDept);
-        addTT("Thursday", 2, "DBMS", secC, yr, cseDept);
-        addTT("Thursday", 3, "DAA", secC, yr, cseDept);
-        addTT("Thursday", 4, "AIML", secC, yr, cseDept);
-        addTT("Thursday", 5, "DBMS", secC, yr, cseDept);
-        addTT("Thursday", 6, "AIML (Project)", secC, yr, cseDept);
-        addTT("Thursday", 7, "AIML (Project)", secC, yr, cseDept);
-        addTT("Friday", 1, "JAVA", secC, yr, cseDept);
-        addTT("Friday", 2, "AIML (Practical)", secC, yr, cseDept);
-        addTT("Friday", 3, "AIML (Practical)", secC, yr, cseDept);
-        addTT("Friday", 4, "DAA", secC, yr, cseDept);
-        addTT("Friday", 5, "DBMS LAB", secC, yr, cseDept);
-        addTT("Friday", 6, "DBMS LAB", secC, yr, cseDept);
-        addTT("Friday", 7, "DBMS LAB", secC, yr, cseDept);
-        addTT("Saturday", 1, "UHV", secC, yr, cseDept);
-        addTT("Saturday", 2, "CoE", secC, yr, cseDept);
-        addTT("Saturday", 3, "CoE", secC, yr, cseDept);
-        addTT("Saturday", 4, "CoE", secC, yr, cseDept);
-        addTT("Saturday", 5, "TWM", secC, yr, cseDept);
-        addTT("Saturday", 6, "JAVA", secC, yr, cseDept);
-        addTT("Saturday", 7, "LIB", secC, yr, cseDept);
-
-        // SECTION II CSE D
         Section secD = sectionRepository.findBySectionName("II CSE D").orElseGet(() -> sectionRepository.save(new Section("II CSE D", cseCourse, 3, 60)));
-        addTT("Monday", 1, "DM", secD, yr, cseDept);
-        addTT("Monday", 2, "DBMS", secD, yr, cseDept);
-        addTT("Monday", 3, "SE LAB", secD, yr, cseDept);
-        addTT("Monday", 4, "SE LAB", secD, yr, cseDept);
-        addTT("Monday", 5, "DAA", secD, yr, cseDept);
-        addTT("Monday", 6, "DM", secD, yr, cseDept);
-        addTT("Monday", 7, "DBMS", secD, yr, cseDept);
-        addTT("Tuesday", 1, "DAA LAB", secD, yr, cseDept);
-        addTT("Tuesday", 2, "DAA LAB", secD, yr, cseDept);
-        addTT("Tuesday", 3, "DM", secD, yr, cseDept);
-        addTT("Tuesday", 4, "JAVA", secD, yr, cseDept);
-        addTT("Tuesday", 5, "SS", secD, yr, cseDept);
-        addTT("Tuesday", 6, "SE", secD, yr, cseDept);
-        addTT("Tuesday", 7, "DAA", secD, yr, cseDept);
-        addTT("Wednesday", 1, "JAVA", secD, yr, cseDept);
-        addTT("Wednesday", 2, "AIML", secD, yr, cseDept);
-        addTT("Wednesday", 3, "JAVA (Practical)", secD, yr, cseDept);
-        addTT("Wednesday", 4, "JAVA (Practical)", secD, yr, cseDept);
-        addTT("Wednesday", 5, "DM", secD, yr, cseDept);
-        addTT("Wednesday", 6, "AIML (Practical)", secD, yr, cseDept);
-        addTT("Wednesday", 7, "AIML (Practical)", secD, yr, cseDept);
-        addTT("Thursday", 1, "AIML", secD, yr, cseDept);
-        addTT("Thursday", 2, "DBMS LAB", secD, yr, cseDept);
-        addTT("Thursday", 3, "DBMS LAB", secD, yr, cseDept);
-        addTT("Thursday", 4, "DBMS LAB", secD, yr, cseDept);
-        addTT("Thursday", 5, "JAVA", secD, yr, cseDept);
-        addTT("Thursday", 6, "DAA LAB", secD, yr, cseDept);
-        addTT("Thursday", 7, "DAA LAB", secD, yr, cseDept);
-        addTT("Friday", 1, "DAA", secD, yr, cseDept);
-        addTT("Friday", 2, "DM", secD, yr, cseDept);
-        addTT("Friday", 3, "ALT", secD, yr, cseDept);
-        addTT("Friday", 4, "ALT", secD, yr, cseDept);
-        addTT("Friday", 5, "DBMS", secD, yr, cseDept);
-        addTT("Friday", 6, "AIML (Project)", secD, yr, cseDept);
-        addTT("Friday", 7, "AIML (Project)", secD, yr, cseDept);
-        addTT("Saturday", 1, "UHV", secD, yr, cseDept);
-        addTT("Saturday", 2, "CoE", secD, yr, cseDept);
-        addTT("Saturday", 3, "CoE", secD, yr, cseDept);
-        addTT("Saturday", 4, "CoE", secD, yr, cseDept);
-        addTT("Saturday", 5, "DBMS", secD, yr, cseDept);
-        addTT("Saturday", 6, "LIB", secD, yr, cseDept);
-        addTT("Saturday", 7, "TWM", secD, yr, cseDept);
-
-        // SECTION II M.E. CSE
-        // PW Slots from the uploaded timetable
-        addTT("Monday", 4, "PW", secMeCse, yr, cseDept);
-        addTT("Monday", 7, "PW", secMeCse, yr, cseDept);
-        addTT("Tuesday", 2, "PW", secMeCse, yr, cseDept);
-        addTT("Tuesday", 7, "PW", secMeCse, yr, cseDept);
-        addTT("Wednesday", 2, "PW", secMeCse, yr, cseDept);
-        addTT("Wednesday", 7, "PW", secMeCse, yr, cseDept);
-        addTT("Thursday", 4, "PW", secMeCse, yr, cseDept);
-        addTT("Thursday", 6, "PW", secMeCse, yr, cseDept);
-        addTT("Friday", 4, "PW", secMeCse, yr, cseDept);
-        addTT("Friday", 6, "PW", secMeCse, yr, cseDept);
-        addTT("Friday", 7, "PW", secMeCse, yr, cseDept);
-        addTT("Saturday", 1, "PW", secMeCse, yr, cseDept);
-        addTT("Saturday", 3, "PW", secMeCse, yr, cseDept);
-        addTT("Saturday", 4, "PW", secMeCse, yr, cseDept);
-        addTT("Saturday", 7, "PW", secMeCse, yr, cseDept);
 
         // Create Student Users
         createTestStudent("studenta", "studentA", "A", "studenta@sece.ac.in", cseDept, cseCourse, secA);
@@ -446,13 +248,8 @@ public class DataInitializerService implements CommandLineRunner {
             System.out.println(">>> SRI ESHWAR COLLEGE TIME TABLE GENERATOR INITIALIZATION COMPLETED!");
         } catch (Exception e) {
             System.err.println(">>> ERROR DURING DATA INITIALIZATION: " + e.getMessage());
-            e.printStackTrace();
             System.err.println(">>> Application is still running. Data initialization can be retried or done manually.");
         }
-    }
-
-    private void addTT(String day, int slotIndex, String subjectName, Section section, String yr, Department dept) {
-        return;
     }
 
     private void createTestStudent(String username, String firstName, String lastName, String email, Department dept, Course course, Section section) {

@@ -1,4 +1,3 @@
-import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import DashboardLayout from './DashboardLayout';
 
@@ -11,7 +10,7 @@ function App() {
         <Route path="/student" element={<DashboardLayout />} />
         <Route path="/faculty" element={<DashboardLayout />} />
         <Route path="/admin" element={<DashboardLayout />} />
-        <Route path="*" element={<DashboardLayout />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     </Router>
   );

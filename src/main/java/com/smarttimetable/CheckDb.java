@@ -4,18 +4,13 @@ import com.smarttimetable.common.entity.User;
 import com.smarttimetable.student.repository.StudentRepository;
 import com.smarttimetable.common.repository.UserRepository;
 import org.springframework.boot.CommandLineRunner;
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
-
+import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
 @Profile("checkdb")
-@SpringBootApplication
+@Configuration
 public class CheckDb {
-    public static void main(String[] args) {
-        SpringApplication.run(CheckDb.class, args).close();
-    }
     @Bean
     public CommandLineRunner run(UserRepository userRepo, StudentRepository studentRepo) {
         return _ -> {

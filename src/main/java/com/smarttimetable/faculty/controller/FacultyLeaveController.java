@@ -332,17 +332,18 @@ public class FacultyLeaveController {
 
     @PostMapping("/approve")
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> approveLeaves(@RequestBody Map<String, Object> payload, Authentication authentication) {
         return handleApprovalDecision(payload, authentication, "APPROVED");
     }
 
     @PostMapping("/reject")
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> rejectLeaves(@RequestBody Map<String, Object> payload, Authentication authentication) {
         return handleApprovalDecision(payload, authentication, "REJECTED");
     }
 
-    @org.springframework.transaction.annotation.Transactional
     private ResponseEntity<?> handleApprovalDecision(
             Map<String, Object> payload,
             Authentication authentication,
@@ -381,7 +382,8 @@ public class FacultyLeaveController {
 
         LocalDateTime now = LocalDateTime.now();
         List<Map<String, Object>> updatedLeaves = new java.util.ArrayList<>();
-        java.util.Map<Teacher, List<LocalDate>> datesByTeacher = new java.util.LinkedHashMap<>();
+        java.util.Map<Long, Teacher> teachersById = new java.util.LinkedHashMap<>();
+        java.util.Map<Long, List<LocalDate>> datesByTeacherId = new java.util.LinkedHashMap<>();
 
         for (FacultyLeave lv : leavesToUpdate) {
             lv.setApprovalStatus(targetStatus);
@@ -390,8 +392,10 @@ public class FacultyLeaveController {
             lv.setApprovalRemarks(remarks);
             FacultyLeave saved = leaveRepository.save(lv);
             updatedLeaves.add(toResponse(saved));
-            if (saved.getTeacher() != null && saved.getDate() != null) {
-                datesByTeacher.computeIfAbsent(saved.getTeacher(), _ -> new java.util.ArrayList<>()).add(saved.getDate());
+            if (saved.getTeacher() != null && saved.getTeacher().getId() != null && saved.getDate() != null) {
+                Long tid = saved.getTeacher().getId();
+                teachersById.putIfAbsent(tid, saved.getTeacher());
+                datesByTeacherId.computeIfAbsent(tid, _ -> new java.util.ArrayList<>()).add(saved.getDate());
             }
         }
 
@@ -409,8 +413,10 @@ public class FacultyLeaveController {
                 String curStatus = sub.getApprovalStatus() != null ? sub.getApprovalStatus().trim().toUpperCase(Locale.ROOT) : "PENDING";
                 boolean isPendingLike = curStatus.isEmpty() || "PENDING".equals(curStatus);
                 if (!explicitMatch && isPendingLike && sub.getDate() != null) {
-                    for (Map.Entry<Teacher, List<LocalDate>> entry : datesByTeacher.entrySet()) {
-                        if (entry.getValue().contains(sub.getDate()) && matchesTeacherName(entry.getKey(), sub.getOriginalFaculty())) {
+                    for (Map.Entry<Long, List<LocalDate>> entry : datesByTeacherId.entrySet()) {
+                        Teacher dtTeacher = teachersById.get(entry.getKey());
+                        if (dtTeacher != null && entry.getValue().contains(sub.getDate())
+                                && matchesTeacherName(dtTeacher, sub.getOriginalFaculty())) {
                             implicitMatch = true;
                             break;
                         }
@@ -477,7 +483,7 @@ public class FacultyLeaveController {
                             periodNotificationRepository.save(subAppNotif);
                         }
                     }
-                    if (periodNotificationRepository != null && explicitMatch && datesByTeacher.isEmpty() && sub.getOriginalFaculty() != null) {
+                    if (periodNotificationRepository != null && explicitMatch && datesByTeacherId.isEmpty() && sub.getOriginalFaculty() != null) {
                         LocalDate d = sub.getDate();
                         saveApprovalNotification(sub.getOriginalFaculty(), d, d, targetStatus, remarks);
                     }
@@ -487,8 +493,9 @@ public class FacultyLeaveController {
 
         // Persist return notification for the applied faculty alone (expires automatically after max leave date)
         if (periodNotificationRepository != null) {
-            for (Map.Entry<Teacher, List<LocalDate>> entry : datesByTeacher.entrySet()) {
-                Teacher t = entry.getKey();
+            for (Map.Entry<Long, List<LocalDate>> entry : datesByTeacherId.entrySet()) {
+                Teacher t = teachersById.get(entry.getKey());
+                if (t == null) continue;
                 List<LocalDate> dList = entry.getValue().stream().sorted().toList();
                 LocalDate minDate = dList.get(0);
                 LocalDate maxDate = dList.get(dList.size() - 1);
@@ -586,6 +593,7 @@ public class FacultyLeaveController {
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> cancelLeave(@PathVariable Long id, Authentication authentication) {
         FacultyLeave leave = leaveRepository.findById(id).orElse(null);
         if (leave == null) {
@@ -596,7 +604,9 @@ public class FacultyLeaveController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Authenticated user not found."));
         }
         if (actor.getRole() == Role.ROLE_FACULTY
-                && (leave.getTeacher().getUser() == null || !leave.getTeacher().getUser().getId().equals(actor.getId()))) {
+                && (leave.getTeacher() == null
+                        || leave.getTeacher().getUser() == null
+                        || !Objects.equals(leave.getTeacher().getUser().getId(), actor.getId()))) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(Map.of("error", "Faculty can only cancel their own leave."));
         }
@@ -723,10 +733,11 @@ public class FacultyLeaveController {
     private Map<String, Object> toResponse(FacultyLeave leave) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("id", leave.getId());
-        response.put("teacherId", leave.getTeacher().getId());
-        response.put("staffName", leave.getTeacher().getDisplayName() != null
-                ? leave.getTeacher().getDisplayName()
-                : leave.getTeacher().getName());
+        Teacher t = leave.getTeacher();
+        response.put("teacherId", t != null ? t.getId() : null);
+        response.put("staffName", t != null
+                ? (t.getDisplayName() != null ? t.getDisplayName() : t.getName())
+                : "");
         response.put("date", leave.getDate());
         response.put("reason", leave.getReason() != null ? leave.getReason() : "");
         response.put("createdBy", leave.getCreatedBy() != null ? leave.getCreatedBy() : "");

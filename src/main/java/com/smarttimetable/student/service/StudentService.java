@@ -43,6 +43,9 @@ public class StudentService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.smarttimetable.student.repository.StudentNotificationRepository studentNotificationRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.smarttimetable.student.repository.QuizRetestRequestRepository quizRetestRequestRepository;
+
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
@@ -51,6 +54,9 @@ public class StudentService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.smarttimetable.advisor.repository.SectionSemesterTimetableRepository sectionSemesterTimetableRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.smarttimetable.admin.service.AcademicCalendarService academicCalendarService;
 
     public List<Student> getAllStudents() {
         return studentRepository.findAll();
@@ -64,10 +70,10 @@ public class StudentService {
         if (username == null || username.isBlank()) return Optional.empty();
         String trimmed = username.trim();
         return userRepository.findByUsername(trimmed)
+                .or(() -> userRepository.findByUsernameIgnoreCase(trimmed))
                 .or(() -> userRepository.findByUsername(trimmed.toLowerCase(java.util.Locale.ROOT)))
                 .flatMap(u -> studentRepository.findByUserId(u.getId()))
-                .or(() -> studentRepository.findByRegisterNumber(trimmed))
-                .or(() -> studentRepository.findByRegisterNumber(trimmed.toUpperCase(java.util.Locale.ROOT)));
+                .or(() -> studentRepository.findByRegisterNumberIgnoreCase(trimmed).stream().findFirst());
     }
     @org.springframework.transaction.annotation.Transactional
     public Student saveStudent(Student student) {
@@ -139,6 +145,9 @@ public class StudentService {
                         : (username + "@sece.ac.in"));
             if (student.getEmail() == null || student.getEmail().isBlank()) {
                 student.setEmail(userEmail);
+            }
+            if (student.getCollegeEmail() == null || student.getCollegeEmail().isBlank()) {
+                student.setCollegeEmail(userEmail);
             }
 
             // Check for orphaned user record from previous deletion before cascade was added
@@ -224,8 +233,9 @@ public class StudentService {
                 String newRegNo = studentDetails.getRegisterNumber().trim();
                 String currentRegNo = existing.getRegisterNumber() != null ? existing.getRegisterNumber().trim() : "";
                 if (!newRegNo.equalsIgnoreCase(currentRegNo)) {
-                    Optional<Student> dup = studentRepository.findByRegisterNumber(newRegNo);
-                    if (dup.isPresent() && !dup.get().getId().equals(existing.getId())) {
+                    boolean dup = studentRepository.findByRegisterNumberIgnoreCase(newRegNo).stream()
+                            .anyMatch(s -> !s.getId().equals(existing.getId()));
+                    if (dup) {
                         throw new IllegalArgumentException("A student with Register Number " + newRegNo + " already exists!");
                     }
                 }
@@ -274,7 +284,13 @@ public class StudentService {
 
             com.smarttimetable.advisor.entity.Section resolvedSec = resolveOrCreateSection(
                     studentDetails.getSection(), existing.getDepartment(), existing.getCourse(), existing.getSemester());
-            if (resolvedSec != null) existing.setSection(resolvedSec);
+            if (resolvedSec != null) {
+                boolean sectionChanged = existing.getSection() == null || !existing.getSection().getId().equals(resolvedSec.getId());
+                if (sectionChanged && resolvedSec.getId() != null && studentRepository.countBySectionId(resolvedSec.getId()) >= 80) {
+                    throw new IllegalStateException("Section has reached its maximum capacity of 80 students.");
+                }
+                existing.setSection(resolvedSec);
+            }
         }
 
         if (existing.getUser() != null) {
@@ -400,7 +416,7 @@ public class StudentService {
         String normAy = com.smarttimetable.common.util.AcademicYearUtils.normalizeAcademicYear(academicYear);
         List<Student> targets = studentRepository.findAllById(studentIds);
         String cleanNote = (note != null && !note.trim().isEmpty()) ? (" - " + note.trim()) : "";
-        String today = java.time.LocalDate.now().toString();
+        String today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString();
         for (Student st : targets) {
             Integer prevSem = st.getSemester();
             st.setSemester(newSemester);
@@ -419,7 +435,7 @@ public class StudentService {
             String changeLabel = (prevSem != null ? ("Sem " + prevSem + " -> " + newSemester) : ("Sem " + newSemester))
                     + (!effectiveTargetAy.isEmpty() ? (" (" + effectiveTargetAy + ")") : "")
                     + " (" + today + ")" + cleanNote;
-            st.setSemesterChangeNote(changeLabel);
+            st.setSemesterChangeNote(changeLabel.length() > 200 ? changeLabel.substring(0, 200) : changeLabel);
         }
         return studentRepository.saveAll(targets);
     }
@@ -493,17 +509,25 @@ public class StudentService {
         }
 
         int finalSem;
+        var activeCalOpt = academicCalendarService != null ? academicCalendarService.getActiveCalendar() : Optional.<com.smarttimetable.admin.entity.AcademicCalendar>empty();
+        Integer sectionStudyYr = resolvedSec != null
+                ? com.smarttimetable.admin.service.AcademicCalendarService.extractStudyYearFromSection(resolvedSec.getSectionName())
+                : null;
+        boolean calIsOdd = activeCalOpt.isPresent() && "ODD".equalsIgnoreCase(activeCalOpt.get().getSemesterType());
+        int calAlignedSem = (sectionStudyYr != null && sectionStudyYr >= 1 && sectionStudyYr <= 4)
+                ? (calIsOdd ? (sectionStudyYr * 2 - 1) : (sectionStudyYr * 2))
+                : (calIsOdd ? 1 : 2);
         if (isLateral) {
-            // Lateral entry students join directly in 2nd year (Sem 3 or 4) — align to existing classmates in that class when available
+            // Lateral entry students join directly in 2nd year (Sem 3 or 4) — align to existing classmates or active calendar semester
             if (classSem != null && classSem >= 3) {
                 finalSem = (explicitSem != null && explicitSem >= 3 && explicitSem.equals(classSem)) ? explicitSem : classSem;
             } else if (explicitSem != null && explicitSem >= 3) {
                 finalSem = explicitSem;
             } else {
-                finalSem = 3;
+                finalSem = calIsOdd ? 3 : (activeCalOpt.isPresent() ? 4 : 3);
             }
         } else {
-            finalSem = explicitSem != null ? explicitSem : (classSem != null ? classSem : 1);
+            finalSem = explicitSem != null ? explicitSem : (classSem != null ? classSem : (activeCalOpt.isPresent() ? calAlignedSem : 1));
         }
         student.setSemester(finalSem);
 
@@ -585,6 +609,12 @@ public class StudentService {
         if (student == null) return;
 
         // Remove dependent quiz and notification records so deletion succeeds cleanly
+        if (quizRetestRequestRepository != null) {
+            var retests = quizRetestRequestRepository.findByStudentIdOrderByRequestedAtDesc(id);
+            if (retests != null && !retests.isEmpty()) {
+                quizRetestRequestRepository.deleteAll(retests);
+            }
+        }
         var submissions = quizSubmissionRepository.findByStudentId(id);
         if (submissions != null && !submissions.isEmpty()) {
             quizSubmissionRepository.deleteAll(submissions);

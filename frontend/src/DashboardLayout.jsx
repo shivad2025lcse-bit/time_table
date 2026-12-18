@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
-import "./index.css";
 
 const EXPECTED_LEGACY_VER = "100";
 
@@ -168,7 +167,7 @@ export default function DashboardLayout() {
         const scripts = ["/js/theme.js", "/js/app.js", "/js/timetable.js", `/js/frontend_app.js?v=${EXPECTED_LEGACY_VER}`, "/js/charts.js", "/js/reports.js", "/js/quiz.js?v=8", "/js/temp_timetable.js?v=1"];
         scripts.forEach(src => {
             const script = document.createElement("script");
-            script.src = src + (src.includes("?") ? "&" : "?") + "t=" + new Date().getTime();
+            script.src = src;
             script.async = false;
             document.body.appendChild(script);
         });
@@ -179,7 +178,7 @@ export default function DashboardLayout() {
         if (existingAppScript && !existingAppScript.src.includes("?v=" + EXPECTED_LEGACY_VER)) {
             window.location.reload();
         }
-    });
+    }, [location.pathname]);
 
     useEffect(() => {
         // When the React route changes, wait for DOM update and then trigger legacy rendering scripts
@@ -1298,7 +1297,7 @@ export default function DashboardLayout() {
                                                             {!isAdmin && (
                                                                 <button id="addStudentBtn" className="btn btn-sm btn-success" style={{ whiteSpace: 'nowrap' }} onClick={() => window.toggleAddStudentForm()} ><i className="fa-solid fa-user-plus me-1"></i> Add Student</button>
                                                             )}
-                                                            <button type="button" className="btn btn-sm btn-outline-info" onClick={() => window.downloadStudentExcel && window.downloadStudentExcel()} style={{ whiteSpace: 'nowrap' }}>
+                                                            <button type="button" id="rosterDownloadExcelBtn" className="btn btn-sm btn-outline-info" onClick={() => window.downloadStudentExcel && window.downloadStudentExcel()} style={{ whiteSpace: 'nowrap' }}>
                                                                 <i className="fa-solid fa-file-arrow-down me-1"></i> Download Excel
                                                             </button>
                                                             <input type="file" id="importStudentExcelInput" accept=".xlsx, .xls, .csv" style={{ display: "none" }} onChange={(e) => window.importStudentExcel && window.importStudentExcel(e)} />
@@ -2662,6 +2661,7 @@ export default function DashboardLayout() {
                                                                         <select id="acadCalHolidayTypeSelect" className="form-select form-select-sm bg-dark text-white border-secondary" defaultValue="HOLIDAY">
                                                                             <option value="HOLIDAY">Holiday (Exclude)</option>
                                                                             <option value="WORKING">Compensated Working (Include)</option>
+                                                                            <option value="YEAR_START">Opening Date (Classes Start)</option>
                                                                         </select>
                                                                     </div>
                                                                     <div className="col-md-1">
@@ -3745,10 +3745,13 @@ export default function DashboardLayout() {
 
                                                 <div className="input-group input-group-sm mb-4 mx-auto" style={{ maxWidth: "300px" }}>
                                                     <input type="text" id="shareAppLinkInput" className="form-control bg-dark text-white border-secondary" readOnly />
-                                                    <button className="btn btn-outline-secondary" type="button" onClick={() => {
-                                                        const link = document.getElementById('shareAppLinkInput').value;
-                                                        navigator.clipboard.writeText(link);
-                                                        alert('Link copied!');
+                                                    <button className="btn btn-outline-secondary" type="button" aria-label="Copy share link" onClick={() => {
+                                                        const link = document.getElementById('shareAppLinkInput')?.value || '';
+                                                        if (navigator.clipboard?.writeText) {
+                                                            navigator.clipboard.writeText(link).then(() => alert('Link copied!')).catch(() => alert('Copy link: ' + link));
+                                                        } else {
+                                                            alert('Copy link: ' + link);
+                                                        }
                                                     }}>
                                                         <i className="fa-solid fa-copy"></i>
                                                     </button>
@@ -4218,7 +4221,7 @@ export default function DashboardLayout() {
                                                                     <div className="form-check form-switch m-0 px-2 py-1 rounded border border-secondary bg-dark d-flex align-items-center gap-2">
                                                                         <input className="form-check-input m-0" type="checkbox" role="switch" id="adminGlobalQuizSwitch" onChange={(e) => window.toggleGlobalQuizAccess?.(e.target.checked)} />
                                                                         <label className="form-check-label small fw-semibold text-white m-0" htmlFor="adminGlobalQuizSwitch" style={{ cursor: "pointer" }}>
-                                                                            Global Lock
+                                                                            Global Quiz Access
                                                                         </label>
                                                                     </div>
                                                                     <button type="button" className="btn btn-sm btn-success fw-semibold" onClick={() => window.setAllClassesQuizAccess?.(true)}>

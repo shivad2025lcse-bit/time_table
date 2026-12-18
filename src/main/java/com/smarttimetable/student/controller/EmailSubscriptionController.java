@@ -36,6 +36,8 @@ public class EmailSubscriptionController {
             User user = requireUser(authentication);
             String email = request.get("email") != null ? request.get("email").toString() : "";
             return ResponseEntity.ok(subscriptionService.registerOrSendOtp(user, email));
+        } catch (SecurityException ex) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", ex.getMessage()));
         } catch (IllegalStateException ex) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of("error", ex.getMessage()));
         } catch (Exception ex) {
@@ -50,6 +52,8 @@ public class EmailSubscriptionController {
             User user = requireUser(authentication);
             String otp = request.get("otp") != null ? request.get("otp").toString() : "";
             return ResponseEntity.ok(subscriptionService.verifyOtp(user, otp));
+        } catch (SecurityException ex) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", ex.getMessage()));
         } catch (IllegalStateException ex) {
             return ResponseEntity.status(HttpStatus.LOCKED).body(Map.of("error", ex.getMessage()));
         } catch (Exception ex) {
@@ -104,9 +108,11 @@ public class EmailSubscriptionController {
 
     private User requireUser(Authentication authentication) {
         if (authentication == null || authentication.getName() == null) {
-            throw new IllegalStateException("Authenticated user not found.");
+            throw new SecurityException("Authenticated user not found.");
         }
-        return userRepository.findByUsername(authentication.getName())
-                .orElseThrow(() -> new IllegalStateException("Authenticated user not found."));
+        String name = authentication.getName();
+        return userRepository.findByUsername(name)
+                .or(() -> userRepository.findByUsernameIgnoreCase(name))
+                .orElseThrow(() -> new SecurityException("Authenticated user not found."));
     }
 }

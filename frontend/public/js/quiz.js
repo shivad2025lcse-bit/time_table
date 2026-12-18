@@ -1259,7 +1259,19 @@ function _authHeaders(extra = {}) {
 function _teacherId() {
     // Try to get from session storage set by faculty login flow
     return localStorage.getItem('sece_teacher_id') ||
-           sessionStorage.getItem('sece_teacher_id') || '1';
+           sessionStorage.getItem('sece_teacher_id') || '';
+}
+function _parseQuizOptions(rawOpts) {
+    if (Array.isArray(rawOpts)) return rawOpts.map(o => String(o || '').trim()).filter(Boolean);
+    const s = String(rawOpts || '').trim();
+    if (!s) return [];
+    if (s.startsWith('[')) {
+        try {
+            const parsed = JSON.parse(s);
+            if (Array.isArray(parsed)) return parsed.map(o => String(o || '').trim()).filter(Boolean);
+        } catch (_) { }
+    }
+    return s.split(',').map(o => o.trim()).filter(Boolean);
 }
 
 /**
@@ -1816,7 +1828,15 @@ window.quizHandleCreate = async (e) => {
         alert('Please select a target class section before publishing.');
         return;
     }
-    const teacherId = parseInt(document.getElementById('fqTeacherId').value) || 1;
+    let teacherId = parseInt(document.getElementById('fqTeacherId').value, 10) || 0;
+    if (!teacherId) {
+        const infoT = await _resolveTeacherInfo();
+        teacherId = infoT?.id || 0;
+    }
+    if (!teacherId) {
+        alert('Could not identify your faculty account. Please re-login as faculty.');
+        return;
+    }
     const subjectName = document.getElementById('fqSubject')?.value.trim() || '';
     const topic = document.getElementById('fqTopic')?.value.trim() || '';
     const difficulty = document.getElementById('fqDifficulty')?.value || 'Medium';
@@ -2544,14 +2564,18 @@ window.openStudentQuizModal = async () => {
         listEl.innerHTML = '<p class="text-danger">Failed to load quizzes. Please try again.</p>';
     }
 
-    new bootstrap.Modal(document.getElementById('studentQuizModal')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('studentQuizModal')).show();
 };
 
 // ── Student: Start Quiz (Interactive Runner + Timer + Firewall) ───────────────
 window.quizStudentStart = async (quizId) => {
     try {
         const info  = await _resolveStudentInfo();
-        const secId = (info && info.sectionId) ? info.sectionId : 1;
+        if (!info || !info.sectionId) {
+            alert('Could not resolve your student class section. Please re-login as a student.');
+            return;
+        }
+        const secId = info.sectionId;
         const res   = await fetch('/api/quizzes/section/' + secId, { headers: _authHeaders() });
         if (!res.ok) {
             const errJson = await res.json().catch(() => ({}));
@@ -2610,6 +2634,9 @@ window.quizStudentStart = async (quizId) => {
                 renderTimer();
             } else {
                 _clearStudentQuizTimer();
+                if (_quizActive && typeof window.quizStudentSubmit === 'function') {
+                    window.quizStudentSubmit(null, true);
+                }
             }
         }, 1000);
 
@@ -2619,7 +2646,7 @@ window.quizStudentStart = async (quizId) => {
         const escHtml = v => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         qBody.innerHTML = quiz.questions.map((q, idx) => {
             const opts = q.type === 'MCQ'
-                ? (q.options || '').split(',').map(o => o.trim()).filter(o => o)
+                ? _parseQuizOptions(q.options)
                 : [];
             const diffBadge = q.difficulty || quiz.difficulty || 'Medium';
 
@@ -2669,15 +2696,15 @@ window.quizStudentStart = async (quizId) => {
 };
 
 // ── Student: Submit Quiz ─────────────────────────────────────────────────────
-window.quizStudentSubmit = async (e) => {
-    e.preventDefault();
+window.quizStudentSubmit = async (e, isAutoTimeout = false) => {
+    if (e && e.preventDefault) e.preventDefault();
     if (!_currentQuizData) return;
 
     const unanswered = _currentQuizData.questions.filter(q => {
         if (q.type === 'MCQ') return !document.querySelector(`[name="sq_q_${q.id}"]:checked`);
         return !document.getElementById(`sq_desc_${q.id}`)?.value.trim();
     });
-    if (unanswered.length > 0 && !confirm(`You still have ${unanswered.length} unanswered question(s). Submit anyway?`)) {
+    if (!isAutoTimeout && unanswered.length > 0 && !confirm(`You still have ${unanswered.length} unanswered question(s). Submit anyway?`)) {
         return;
     }
 
@@ -2738,9 +2765,9 @@ window.quizStudentSubmit = async (e) => {
             const reviewHtml = (sub.answers || []).map((a, idx) => {
                 const q = a.question || {};
                 return `<div class="p-2 px-3 rounded mb-2 small cc-sub-strip" style="border:1px solid ${a.isCorrect ? '#10b981' : '#ef4444'};">
-                    <div class="fw-bold text-white">Q${idx + 1}. ${q.questionText || ''}</div>
-                    <div class="mt-1">Your answer: <span class="${a.isCorrect ? 'text-success' : 'text-danger'} fw-bold">${a.answerText || '(Blank)'}</span>
-                    ${!a.isCorrect && q.correctAnswer ? ` &bull; Correct: <span class="text-success fw-bold">${q.correctAnswer}</span>` : ''}</div>
+                    <div class="fw-bold text-white">Q${idx + 1}. ${_escapeWeakHtml(q.questionText || '')}</div>
+                    <div class="mt-1">Your answer: <span class="${a.isCorrect ? 'text-success' : 'text-danger'} fw-bold">${_escapeWeakHtml(a.answerText || '(Blank)')}</span>
+                    ${!a.isCorrect && q.correctAnswer ? ` &bull; Correct: <span class="text-success fw-bold">${_escapeWeakHtml(q.correctAnswer)}</span>` : ''}</div>
                 </div>`;
             }).join('');
 
@@ -2991,7 +3018,7 @@ function _showSuccess(msg) {
     const el = document.createElement('div');
     el.className = 'alert alert-success position-fixed bottom-0 end-0 m-3 shadow-lg';
     el.style.cssText = 'z-index:9999;max-width:360px;';
-    el.innerHTML = `<i class="fa-solid fa-check-circle me-2"></i>${msg}`;
+    el.innerHTML = `<i class="fa-solid fa-check-circle me-2"></i>${_escapeWeakHtml(msg)}`;
     document.body.appendChild(el);
     setTimeout(() => el.remove(), 4000);
 }
@@ -3039,7 +3066,7 @@ window.openStudentQuizHistoryModal = async () => {
     const listEl = document.getElementById('sqHistoryList');
     listEl.innerHTML = '<div class="text-center py-4 text-muted">Loading history...</div>';
     
-    new bootstrap.Modal(document.getElementById('studentQuizHistoryModal')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('studentQuizHistoryModal')).show();
 
     const info = await _resolveStudentInfo();
     if (!info) {
@@ -3361,12 +3388,12 @@ window.quizDeleteSelected = async () => {
     if (!sel) return;
     const quizId = sel.value;
     if (!quizId) {
-        showToast('Error', 'Please select a quiz to delete.');
+        window.showToast?.('Error', 'Please select a quiz to delete.', 'error');
         return;
     }
-    
+
     const quizName = sel.options[sel.selectedIndex].text;
-    
+
     if (!confirm('Are you sure you want to permanently delete the quiz "' + quizName + '" and ALL its results? This action cannot be undone.')) {
         return;
     }
@@ -3374,17 +3401,18 @@ window.quizDeleteSelected = async () => {
     try {
         const res = await fetch('/api/quizzes/' + quizId, { method: 'DELETE', headers: _authHeaders() });
         if (res.ok) {
-            showToast('Success', 'Quiz deleted successfully.');
-            // Refresh the faculty list
+            window.showToast?.('Success', 'Quiz deleted successfully.');
             window.quizLoadFacultyList();
-            document.getElementById('fqResultsBody').innerHTML = '';
-            document.getElementById('fqDeleteQuizBtn').style.display = 'none';
+            const resBody = document.getElementById('fqResultsBody');
+            if (resBody) resBody.innerHTML = '';
+            const delBtn = document.getElementById('fqDeleteQuizBtn');
+            if (delBtn) delBtn.style.display = 'none';
         } else {
-            showToast('Error', 'Failed to delete quiz.');
+            window.showToast?.('Error', 'Failed to delete quiz.', 'error');
         }
     } catch (e) {
         console.error('Delete quiz error:', e);
-        showToast('Error', 'Network error while deleting quiz.');
+        window.showToast?.('Error', 'Network error while deleting quiz.', 'error');
     }
 };
 

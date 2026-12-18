@@ -6,9 +6,11 @@ import org.apache.pdfbox.rendering.PDFRenderer;
 import javax.imageio.ImageIO;
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -24,6 +26,27 @@ final class ScannedCalendarMatrixExtractor {
 
     private static final Pattern YEAR_PAIR = Pattern.compile("\\b(20\\d{2})\\s*[-–/]\\s*(20\\d{2})\\b");
 
+    private static final class MatrixGrid {
+        final BufferedImage img;
+        final int[] vLines;
+        final List<int[]> monthCols;
+        final int[] rowLines;
+        final int hdrBotIdx;
+        final int numDataRows;
+        final YearMonth startYm;
+
+        MatrixGrid(BufferedImage img, int[] vLines, List<int[]> monthCols, int[] rowLines,
+                   int hdrBotIdx, int numDataRows, YearMonth startYm) {
+            this.img = img;
+            this.vLines = vLines;
+            this.monthCols = monthCols;
+            this.rowLines = rowLines;
+            this.hdrBotIdx = hdrBotIdx;
+            this.numDataRows = numDataRows;
+            this.startYm = startYm;
+        }
+    }
+
     private ScannedCalendarMatrixExtractor() {
     }
 
@@ -32,12 +55,48 @@ final class ScannedCalendarMatrixExtractor {
         try {
             BufferedImage img = loadFirstPageImage(fileBytes, contentType);
             if (img == null) return null;
-            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
             ImageIO.write(img, "png", baos);
             return baos.toByteArray();
         } catch (Exception e) {
             return null;
         }
+    }
+
+    static Map<String, Object> extractMatrixSummary(
+            byte[] fileBytes,
+            String contentType,
+            LocalDate startDateHint,
+            String academicYearHint,
+            String semesterHint) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        List<Map<String, Object>> all = new ArrayList<>();
+        LocalDate minDate = null;
+        LocalDate maxDate = null;
+        if (fileBytes == null || fileBytes.length == 0) {
+            out.put("holidays", all);
+            return out;
+        }
+        boolean isPdf = (contentType != null && contentType.toLowerCase(Locale.ENGLISH).contains("pdf"))
+                || isPdfMagic(fileBytes);
+        try {
+            List<BufferedImage> pages = loadPageImages(fileBytes, isPdf, 4);
+            for (BufferedImage pageImg : pages) {
+                MatrixGrid grid = detectGrid(pageImg, startDateHint, academicYearHint, semesterHint);
+                if (grid == null) continue;
+                LocalDate ms = grid.startYm.atDay(1);
+                LocalDate me = grid.startYm.plusMonths(grid.monthCols.size() - 1).atEndOfMonth();
+                if (minDate == null || ms.isBefore(minDate)) minDate = ms;
+                if (maxDate == null || me.isAfter(maxDate)) maxDate = me;
+                all.addAll(extractFromGrid(grid));
+            }
+        } catch (Exception ignored) {
+            // Best-effort visual extraction; text/AI extractors remain active
+        }
+        out.put("holidays", all);
+        if (minDate != null) out.put("matrixStartDate", minDate.toString());
+        if (maxDate != null) out.put("matrixEndDate", maxDate.toString());
+        return out;
     }
 
     static List<Map<String, Object>> extractHolidays(
@@ -46,30 +105,75 @@ final class ScannedCalendarMatrixExtractor {
             LocalDate startDateHint,
             String academicYearHint,
             String semesterHint) {
-        if (fileBytes == null || fileBytes.length == 0) return List.of();
-        List<Map<String, Object>> all = new ArrayList<>();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> list = (List<Map<String, Object>>) extractMatrixSummary(
+                fileBytes, contentType, startDateHint, academicYearHint, semesterHint).get("holidays");
+        return list != null ? list : List.of();
+    }
+
+    static Map<String, Object> extractOcrRegions(
+            byte[] fileBytes,
+            String contentType,
+            LocalDate startDateHint,
+            String academicYearHint,
+            String semesterHint) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        List<Map<String, Object>> cells = new ArrayList<>();
+        if (fileBytes == null || fileBytes.length == 0) {
+            out.put("cells", cells);
+            return out;
+        }
         boolean isPdf = (contentType != null && contentType.toLowerCase(Locale.ENGLISH).contains("pdf"))
                 || isPdfMagic(fileBytes);
         try {
-            if (isPdf) {
-                try (PDDocument doc = PDDocument.load(fileBytes)) {
-                    PDFRenderer renderer = new PDFRenderer(doc);
-                    int pages = Math.min(doc.getNumberOfPages(), 4);
-                    for (int p = 0; p < pages; p++) {
-                        BufferedImage pageImg = renderer.renderImageWithDPI(p, 200f);
-                        all.addAll(extractFromImage(pageImg, startDateHint, academicYearHint, semesterHint));
+            List<BufferedImage> pages = loadPageImages(fileBytes, isPdf, 2);
+            if (!pages.isEmpty()) {
+                BufferedImage first = deskew(pages.get(0));
+                int w = first.getWidth();
+                int h = first.getHeight();
+                MatrixGrid grid = detectGrid(first, startDateHint, academicYearHint, semesterHint);
+                if (grid != null) {
+                    LocalDate ms = grid.startYm.atDay(1);
+                    LocalDate me = grid.startYm.plusMonths(grid.monthCols.size() - 1).atEndOfMonth();
+                    out.put("matrixStartDate", ms.toString());
+                    out.put("matrixEndDate", me.toString());
+                    int hdrY2 = Math.min(h - 1, Math.max(40, grid.rowLines[grid.hdrBotIdx]));
+                    String hdrUrl = cropToDataUrl(grid.img, 0, 0, w - 1, hdrY2, false, 1.8);
+                    if (hdrUrl != null) {
+                        cells.add(buildOcrCell("header", "HEADER", null, null, null, hdrUrl));
                     }
-                }
-            } else {
-                BufferedImage img = ImageIO.read(new ByteArrayInputStream(fileBytes));
-                if (img != null) {
-                    all.addAll(extractFromImage(img, startDateHint, academicYearHint, semesterHint));
+                    int ftrY1 = Math.max(0, grid.rowLines[grid.rowLines.length - 1]);
+                    if (h - ftrY1 > 20) {
+                        String ftrUrl = cropToDataUrl(grid.img, 0, ftrY1, w - 1, Math.min(h - 1, ftrY1 + (int) (h * 0.10)), false, 1.8);
+                        if (ftrUrl != null) {
+                            cells.add(buildOcrCell("footer", "FOOTER", null, null, null, ftrUrl));
+                        }
+                    }
+                    cells.addAll(extractColoredCellCrops(grid));
                 }
             }
         } catch (Exception ignored) {
-            // Best-effort visual extraction; text/AI extractors remain active
+            // Optional cell-level OCR enhancement
         }
-        return all;
+        out.put("cells", cells);
+        return out;
+    }
+
+    private static List<BufferedImage> loadPageImages(byte[] fileBytes, boolean isPdf, int maxPages) throws Exception {
+        List<BufferedImage> pages = new ArrayList<>();
+        if (isPdf) {
+            try (PDDocument doc = PDDocument.load(fileBytes)) {
+                PDFRenderer renderer = new PDFRenderer(doc);
+                int count = Math.min(doc.getNumberOfPages(), maxPages);
+                for (int p = 0; p < count; p++) {
+                    pages.add(renderer.renderImageWithDPI(p, 200f));
+                }
+            }
+        } else {
+            BufferedImage img = ImageIO.read(new ByteArrayInputStream(fileBytes));
+            if (img != null) pages.add(img);
+        }
+        return pages;
     }
 
     private static BufferedImage loadFirstPageImage(byte[] fileBytes, String contentType) throws Exception {
@@ -93,19 +197,25 @@ final class ScannedCalendarMatrixExtractor {
             LocalDate startDateHint,
             String academicYearHint,
             String semesterHint) {
+        MatrixGrid grid = detectGrid(rawImg, startDateHint, academicYearHint, semesterHint);
+        return grid != null ? extractFromGrid(grid) : List.of();
+    }
+
+    private static MatrixGrid detectGrid(
+            BufferedImage rawImg,
+            LocalDate startDateHint,
+            String academicYearHint,
+            String semesterHint) {
         if (rawImg == null || rawImg.getWidth() < 400 || rawImg.getHeight() < 400) {
-            return List.of();
+            return null;
         }
-        // Normalize resolution scale proportionally if caller uploaded lower/higher DPI image
         BufferedImage img = deskew(rawImg);
         int w = img.getWidth();
-        int h = img.getHeight();
         int[] vLines = findGridVLines(img);
         if (vLines.length < 6) {
-            return List.of();
+            return null;
         }
 
-        // Day column is vLines[0]..vLines[1]; each month column pair starts with a narrow day-number column
         int minNarrowW = Math.max(18, (int) Math.round(w * 0.012));
         int maxNarrowW = Math.max(40, (int) Math.round(w * 0.030));
         int minColSpacing = Math.max(85, (int) Math.round(w * 0.060));
@@ -119,7 +229,7 @@ final class ScannedCalendarMatrixExtractor {
             }
         }
         if (monthCols.size() < 2) {
-            return List.of();
+            return null;
         }
         for (int k = 0; k < monthCols.size(); k++) {
             monthCols.get(k)[2] = (k + 1 < monthCols.size()) ? monthCols.get(k + 1)[0] : vLines[vLines.length - 1];
@@ -127,22 +237,20 @@ final class ScannedCalendarMatrixExtractor {
 
         int[] rowLines = detectRowLines(img, vLines, monthCols);
         if (rowLines.length < 30) {
-            return List.of();
+            return null;
         }
         int hdrBotIdx = 0;
         if (rowLines.length >= 38) {
             hdrBotIdx = 1;
         } else if (rowLines.length >= 31 && (rowLines[1] - rowLines[0]) < (rowLines[2] - rowLines[1]) * 1.15) {
-            // Check whether row 0 is likely a month header strip (~25-35px) before Mon..Mon(35)
             int dataIf1 = rowLines.length - 2;
-            if (dataIf1 >= 34 && dataIf1 <= 36) hdrBotIdx = 1;
+            if (dataIf1 >= 34) hdrBotIdx = 1;
         }
         int numDataRows = rowLines.length - 1 - hdrBotIdx;
         if (numDataRows < 28) {
-            return List.of();
+            return null;
         }
 
-        // Measure first & last inked row in each month's narrow date-number column
         int[] obsOffset = new int[monthCols.size()];
         int[] obsLen = new int[monthCols.size()];
         int scanRows = Math.min(numDataRows, 36);
@@ -174,42 +282,33 @@ final class ScannedCalendarMatrixExtractor {
 
         YearMonth startYm = matchBestStartMonth(monthCols.size(), obsOffset, obsLen, startDateHint, academicYearHint, semesterHint);
         if (startYm == null) {
-            return List.of();
+            return null;
         }
+        return new MatrixGrid(img, vLines, monthCols, rowLines, hdrBotIdx, numDataRows, startYm);
+    }
 
+    private static List<Map<String, Object>> extractFromGrid(MatrixGrid grid) {
         List<Map<String, Object>> results = new ArrayList<>();
         Set<LocalDate> greenDatesAll = new HashSet<>();
+        BufferedImage img = grid.img;
+        int w = img.getWidth();
 
         // Pass 1: Detect green-shaded holiday cells for each month
-        for (int m = 0; m < monthCols.size(); m++) {
-            YearMonth ym = startYm.plusMonths(m);
-            int[] mc = monthCols.get(m);
+        for (int m = 0; m < grid.monthCols.size(); m++) {
+            YearMonth ym = grid.startYm.plusMonths(m);
+            int[] mc = grid.monthCols.get(m);
             int evLeft = mc[1];
             int evRight = mc[2];
             int offset = ym.atDay(1).getDayOfWeek().getValue() - 1;
             for (int day = 1; day <= ym.lengthOfMonth(); day++) {
-                int rIdx = hdrBotIdx + offset + (day - 1);
-                if (rIdx + 1 >= rowLines.length) break;
-                int ry1 = rowLines[rIdx] + 3;
-                int ry2 = rowLines[rIdx + 1] - 3;
+                int rIdx = grid.hdrBotIdx + offset + (day - 1);
+                if (rIdx + 1 >= grid.rowLines.length) break;
+                int ry1 = grid.rowLines[rIdx] + 3;
+                int ry2 = grid.rowLines[rIdx + 1] - 3;
                 int rx1 = evLeft + 4;
                 int rx2 = evRight - 4;
                 if (ry2 <= ry1 || rx2 <= rx1) continue;
-                int total = 0;
-                int green = 0;
-                for (int y = ry1; y <= ry2; y += 2) {
-                    for (int x = rx1; x <= rx2; x += 2) {
-                        int rgb = img.getRGB(x, y);
-                        int r = (rgb >> 16) & 255;
-                        int g = (rgb >> 8) & 255;
-                        int b = rgb & 255;
-                        total++;
-                        if (g > r + 12 && g > b + 12 && g > 60 && r < 205) {
-                            green++;
-                        }
-                    }
-                }
-                if (total > 0 && (double) green / total > 0.25) {
+                if (isCellDominantlyColor(img, rx1, ry1, rx2, ry2, true)) {
                     LocalDate dt = ym.atDay(day);
                     greenDatesAll.add(dt);
                     results.add(buildHolidayEntry(dt, "Academic Calendar Holiday"));
@@ -218,9 +317,9 @@ final class ScannedCalendarMatrixExtractor {
         }
 
         // Pass 2: Detect vertical rotated white-cutout vacation boxes (e.g. "Winter Vacation from 25.12.2026 to 03.01.2027")
-        for (int m = 0; m < monthCols.size(); m++) {
-            YearMonth ym = startYm.plusMonths(m);
-            int[] mc = monthCols.get(m);
+        for (int m = 0; m < grid.monthCols.size(); m++) {
+            YearMonth ym = grid.startYm.plusMonths(m);
+            int[] mc = grid.monthCols.get(m);
             int evLeft = mc[1];
             int evRight = mc[2];
             int evW = evRight - evLeft;
@@ -229,33 +328,17 @@ final class ScannedCalendarMatrixExtractor {
             int minCutoutW = Math.max(28, w / 65);
             int searchEnd = Math.min(evRight - 25, evLeft + Math.max(110, (int) (evW * 0.48)));
 
-            for (int r = 0; r < numDataRows; r++) {
-                if (r % 7 != 6) continue; // Sunday gray band
-                int rIdx = hdrBotIdx + r;
-                if (rIdx + 1 >= rowLines.length) break;
-                int midY = (rowLines[rIdx] + rowLines[rIdx + 1]) / 2;
+            for (int r = 0; r < grid.numDataRows; r++) {
+                if (r % 7 != 6) continue;
+                int rIdx = grid.hdrBotIdx + r;
+                if (rIdx + 1 >= grid.rowLines.length) break;
+                int midY = (grid.rowLines[rIdx] + grid.rowLines[rIdx + 1]) / 2;
 
-                // Find longest bright-white cutout run inside the left portion of the event cell on a Sunday row
-                int bestStart = -1, bestEnd = -1;
-                int curStart = -1;
-                for (int x = evLeft + 8; x <= searchEnd; x++) {
-                    if (luminance(img.getRGB(x, midY)) > 225) {
-                        if (curStart < 0) curStart = x;
-                    } else {
-                        if (curStart >= 0 && (x - 1 - curStart) > (bestEnd - bestStart)) {
-                            bestStart = curStart;
-                            bestEnd = x - 1;
-                        }
-                        curStart = -1;
-                    }
-                }
-                if (curStart >= 0 && (searchEnd - curStart) > (bestEnd - bestStart)) {
-                    bestStart = curStart;
-                    bestEnd = searchEnd;
-                }
-                if (bestStart < 0 || (bestEnd - bestStart + 1) < minCutoutW) continue;
+                int[] cutoutSpan = findSundayWhiteCutoutSpan(img, evLeft + 8, searchEnd, midY, minCutoutW);
+                if (cutoutSpan == null) continue;
+                int bestStart = cutoutSpan[0];
+                int bestEnd = cutoutSpan[1];
 
-                // Verify the remainder of the Sunday row to the right is shaded gray (not an unshaded white row)
                 int grayRight = 0;
                 int totR = 0;
                 for (int x = Math.min(evRight - 10, bestEnd + 12); x <= evRight - 12; x++) {
@@ -268,13 +351,13 @@ final class ScannedCalendarMatrixExtractor {
                     int checkX2 = bestEnd - 6;
                     int rTop = r;
                     while (rTop > offset) {
-                        int yb = rowLines[hdrBotIdx + rTop];
+                        int yb = grid.rowLines[grid.hdrBotIdx + rTop];
                         if (hasSolidHBorder(img, yb, checkX1, checkX2, 0.72)) break;
                         rTop--;
                     }
                     int rBot = r;
-                    while (rBot + 1 < Math.min(numDataRows, offset + ym.lengthOfMonth() + 4)) {
-                        int yb = rowLines[hdrBotIdx + rBot + 1];
+                    while (rBot + 1 < Math.min(grid.numDataRows, offset + ym.lengthOfMonth() + 4)) {
+                        int yb = grid.rowLines[grid.hdrBotIdx + rBot + 1];
                         if (hasSolidHBorder(img, yb, checkX1, checkX2, 0.72)) break;
                         rBot++;
                     }
@@ -282,7 +365,7 @@ final class ScannedCalendarMatrixExtractor {
                         int d = rr - offset + 1;
                         if (d >= 1 && d <= ym.lengthOfMonth()) {
                             results.add(buildHolidayEntry(ym.atDay(d), "Vacation / Declared Holiday"));
-                        } else if (d > ym.lengthOfMonth() && m + 1 < monthCols.size()) {
+                        } else if (d > ym.lengthOfMonth() && m + 1 < grid.monthCols.size()) {
                             YearMonth nextYm = ym.plusMonths(1);
                             int nextDay = d - ym.lengthOfMonth();
                             if (nextDay >= 1 && nextDay <= 7) {
@@ -298,8 +381,286 @@ final class ScannedCalendarMatrixExtractor {
                 }
             }
         }
-
         return results;
+    }
+
+    private static List<Map<String, Object>> extractColoredCellCrops(MatrixGrid grid) {
+        List<Map<String, Object>> crops = new ArrayList<>();
+        BufferedImage img = grid.img;
+        int w = img.getWidth();
+        Set<LocalDate> greenDatesAll = new HashSet<>();
+        int cellSeq = 0;
+
+        for (int m = 0; m < grid.monthCols.size(); m++) {
+            YearMonth ym = grid.startYm.plusMonths(m);
+            int[] mc = grid.monthCols.get(m);
+            int evLeft = mc[1];
+            int evRight = mc[2];
+            int offset = ym.atDay(1).getDayOfWeek().getValue() - 1;
+            for (int day = 1; day <= ym.lengthOfMonth(); day++) {
+                int rIdx = grid.hdrBotIdx + offset + (day - 1);
+                if (rIdx + 1 >= grid.rowLines.length) break;
+                int ry1 = grid.rowLines[rIdx] + 2;
+                int ry2 = grid.rowLines[rIdx + 1] - 2;
+                int rx1 = evLeft + 3;
+                int rx2 = evRight - 3;
+                if (ry2 <= ry1 || rx2 <= rx1) continue;
+
+                boolean isGreen = isCellDominantlyColor(img, rx1, ry1, rx2, ry2, true);
+                boolean isYellow = !isGreen && isCellDominantlyColor(img, rx1, ry1, rx2, ry2, false);
+                if (!isGreen && !isYellow) continue;
+
+                LocalDate dt = ym.atDay(day);
+                if (isGreen) greenDatesAll.add(dt);
+                String dataUrl = cropToDataUrl(img, rx1, ry1, rx2, ry2, false, 2.5);
+                if (dataUrl != null) {
+                    crops.add(buildOcrCell(
+                            "cell_" + (++cellSeq),
+                            isGreen ? "HOLIDAY" : "YELLOW",
+                            dt.toString(),
+                            dt.toString(),
+                            dt.getDayOfWeek().name(),
+                            dataUrl));
+                }
+            }
+        }
+
+        // Also capture vertical rotated vacation cutout boxes for upright OCR
+        for (int m = 0; m < grid.monthCols.size(); m++) {
+            YearMonth ym = grid.startYm.plusMonths(m);
+            int[] mc = grid.monthCols.get(m);
+            int evLeft = mc[1];
+            int evRight = mc[2];
+            int evW = evRight - evLeft;
+            if (evW < 80) continue;
+            int offset = ym.atDay(1).getDayOfWeek().getValue() - 1;
+            int minCutoutW = Math.max(28, w / 65);
+            int searchEnd = Math.min(evRight - 25, evLeft + Math.max(110, (int) (evW * 0.48)));
+
+            for (int r = 0; r < grid.numDataRows; r++) {
+                if (r % 7 != 6) continue;
+                int rIdx = grid.hdrBotIdx + r;
+                if (rIdx + 1 >= grid.rowLines.length) break;
+                int midY = (grid.rowLines[rIdx] + grid.rowLines[rIdx + 1]) / 2;
+                int[] cutoutSpan = findSundayWhiteCutoutSpan(img, evLeft + 8, searchEnd, midY, minCutoutW);
+                if (cutoutSpan == null) continue;
+                int bestStart = cutoutSpan[0];
+                int bestEnd = cutoutSpan[1];
+
+                int grayRight = 0;
+                int totR = 0;
+                for (int x = Math.min(evRight - 10, bestEnd + 12); x <= evRight - 12; x++) {
+                    totR++;
+                    int lum = luminance(img.getRGB(x, midY));
+                    if (lum >= 135 && lum <= 205) grayRight++;
+                }
+                if (totR > 15 && (double) grayRight / totR > 0.50) {
+                    int checkX1 = bestStart + 6;
+                    int checkX2 = bestEnd - 6;
+                    int rTop = r;
+                    while (rTop > offset) {
+                        int yb = grid.rowLines[grid.hdrBotIdx + rTop];
+                        if (hasSolidHBorder(img, yb, checkX1, checkX2, 0.72)) break;
+                        rTop--;
+                    }
+                    int rBot = r;
+                    while (rBot + 1 < Math.min(grid.numDataRows, offset + ym.lengthOfMonth() + 4)) {
+                        int yb = grid.rowLines[grid.hdrBotIdx + rBot + 1];
+                        if (hasSolidHBorder(img, yb, checkX1, checkX2, 0.72)) break;
+                        rBot++;
+                    }
+                    LocalDate firstDt = null;
+                    LocalDate lastDt = null;
+                    for (int rr = rTop; rr <= rBot; rr++) {
+                        int d = rr - offset + 1;
+                        if (d >= 1 && d <= ym.lengthOfMonth()) {
+                            LocalDate cur = ym.atDay(d);
+                            if (firstDt == null) firstDt = cur;
+                            lastDt = cur;
+                        } else if (d > ym.lengthOfMonth() && m + 1 < grid.monthCols.size()) {
+                            YearMonth nextYm = ym.plusMonths(1);
+                            int nextDay = d - ym.lengthOfMonth();
+                            if (nextDay >= 1 && nextDay <= 7) {
+                                LocalDate nextDt = nextYm.atDay(nextDay);
+                                if (nextDt.getDayOfWeek() == DayOfWeek.SUNDAY || greenDatesAll.contains(nextDt)) {
+                                    lastDt = nextDt;
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (firstDt != null && lastDt != null) {
+                        int cy1 = grid.rowLines[grid.hdrBotIdx + rTop] + 3;
+                        int cy2 = grid.rowLines[grid.hdrBotIdx + rBot + 1] - 3;
+                        String vacUrl = cropToDataUrl(img, bestStart + 2, cy1, bestEnd - 2, cy2, true, 2.2);
+                        if (vacUrl != null) {
+                            crops.add(buildOcrCell(
+                                    "cell_" + (++cellSeq),
+                                    "VACATION",
+                                    firstDt.toString(),
+                                    lastDt.toString(),
+                                    firstDt.getDayOfWeek().name(),
+                                    vacUrl));
+                        }
+                    }
+                }
+            }
+        }
+        return crops;
+    }
+
+    private static boolean isCellDominantlyColor(BufferedImage img, int rx1, int ry1, int rx2, int ry2, boolean greenMode) {
+        int total = 0;
+        int hits = 0;
+        for (int y = ry1 + 1; y <= ry2 - 1; y += 2) {
+            for (int x = rx1 + 1; x <= rx2 - 1; x += 2) {
+                int rgb = img.getRGB(x, y);
+                int r = (rgb >> 16) & 255;
+                int g = (rgb >> 8) & 255;
+                int b = rgb & 255;
+                total++;
+                if (greenMode) {
+                    if (g > r + 12 && g > b + 12 && g > 55 && r < 205) hits++;
+                } else {
+                    if (r >= 175 && g >= 160 && b <= 155 && (r - b) >= 42 && (g - b) >= 35 && r >= g - 25) hits++;
+                }
+            }
+        }
+        return total > 0 && (double) hits / total > (greenMode ? 0.25 : 0.22);
+    }
+
+    private static int[] findSundayWhiteCutoutSpan(BufferedImage img, int xStart, int xEnd, int midY, int minCutoutW) {
+        int bestStart = -1, bestEnd = -1, bestLen = 0;
+        int curStart = -1;
+        for (int x = xStart; x <= xEnd; x++) {
+            if (luminance(img.getRGB(x, midY)) > 225) {
+                if (curStart < 0) curStart = x;
+            } else {
+                if (curStart >= 0 && (x - curStart) > bestLen) {
+                    bestStart = curStart;
+                    bestEnd = x - 1;
+                    bestLen = x - curStart;
+                }
+                curStart = -1;
+            }
+        }
+        if (curStart >= 0 && (xEnd - curStart + 1) > bestLen) {
+            bestStart = curStart;
+            bestEnd = xEnd;
+            bestLen = xEnd - curStart + 1;
+        }
+        return (bestStart >= 0 && bestLen >= minCutoutW) ? new int[]{bestStart, bestEnd} : null;
+    }
+
+    private static String cropToDataUrl(
+            BufferedImage src, int x1, int y1, int x2, int y2, boolean rotateCw90, double scaleFactor) {
+        int cx1 = Math.max(0, x1);
+        int cy1 = Math.max(0, y1);
+        int cx2 = Math.min(src.getWidth() - 1, x2);
+        int cy2 = Math.min(src.getHeight() - 1, y2);
+        int cw = cx2 - cx1 + 1;
+        int ch = cy2 - cy1 + 1;
+        if (cw < 8 || ch < 8) return null;
+
+        BufferedImage sub = src.getSubimage(cx1, cy1, cw, ch);
+        if (rotateCw90) {
+            BufferedImage rot = new BufferedImage(ch, cw, BufferedImage.TYPE_INT_RGB);
+            Graphics2D rg = rot.createGraphics();
+            rg.setColor(Color.WHITE);
+            rg.fillRect(0, 0, ch, cw);
+            rg.translate(ch, 0);
+            rg.rotate(Math.PI / 2.0);
+            rg.drawImage(sub, 0, 0, null);
+            rg.dispose();
+            sub = rot;
+            cw = sub.getWidth();
+            ch = sub.getHeight();
+        }
+
+        // Normalize contrast so green/yellow/dark shaded backgrounds become pure white behind dark ink
+        int[] hist = new int[256];
+        int totalPx = cw * ch;
+        for (int y = 0; y < ch; y++) {
+            for (int x = 0; x < cw; x++) {
+                int lum = luminance(sub.getRGB(x, y));
+                hist[Math.max(0, Math.min(255, lum))]++;
+            }
+        }
+        int bgLum = percentileFromHist(hist, totalPx, 0.72);
+        int fgLum = percentileFromHist(hist, totalPx, 0.08);
+        int highLum = percentileFromHist(hist, totalPx, 0.92);
+        int medLum = percentileFromHist(hist, totalPx, 0.50);
+        boolean brightInkOnDarkBg = (medLum < 85 && (highLum - medLum) > (medLum - fgLum) + 20);
+
+        BufferedImage norm = new BufferedImage(cw, ch, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < ch; y++) {
+            for (int x = 0; x < cw; x++) {
+                int lum = luminance(sub.getRGB(x, y));
+                int v;
+                if (brightInkOnDarkBg) {
+                    int lowCut = Math.max(lum, medLum + 10);
+                    double ratio = highLum > medLum + 15
+                            ? (double) (lowCut - (medLum + 10)) / Math.max(25, highLum - medLum)
+                            : 0.0;
+                    v = 255 - (int) Math.round(Math.max(0.0, Math.min(1.0, ratio)) * 255.0);
+                } else {
+                    int darkCut = Math.max(15, (int) Math.round(bgLum * 0.62));
+                    int lightCut = Math.max(darkCut + 18, (int) Math.round(bgLum * 0.86));
+                    if (lum >= lightCut) {
+                        v = 255;
+                    } else if (lum <= darkCut) {
+                        v = 0;
+                    } else {
+                        v = (int) Math.round(((double) (lum - darkCut) / (lightCut - darkCut)) * 255.0);
+                    }
+                }
+                int grayRgb = (v << 16) | (v << 8) | v;
+                norm.setRGB(x, y, grayRgb);
+            }
+        }
+
+        int pad = 16;
+        int outW = Math.max(24, (int) Math.round(cw * scaleFactor)) + pad * 2;
+        int outH = Math.max(24, (int) Math.round(ch * scaleFactor)) + pad * 2;
+        BufferedImage scaled = new BufferedImage(outW, outH, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = scaled.createGraphics();
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, outW, outH);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        g.drawImage(norm, pad, pad, outW - pad * 2, outH - pad * 2, null);
+        g.dispose();
+
+        try {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            ImageIO.write(scaled, "png", baos);
+            return "data:image/png;base64," + Base64.getEncoder().encodeToString(baos.toByteArray());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static int percentileFromHist(int[] hist, int total, double q) {
+        int target = (int) Math.round(total * q);
+        int acc = 0;
+        for (int i = 0; i < 256; i++) {
+            acc += hist[i];
+            if (acc >= target) return i;
+        }
+        return 255;
+    }
+
+    private static Map<String, Object> buildOcrCell(
+            String id, String kind, String date, String endDate, String dow, String imageDataUrl) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", id);
+        m.put("kind", kind);
+        if (date != null) m.put("date", date);
+        if (endDate != null) m.put("endDate", endDate);
+        if (dow != null) m.put("dow", dow);
+        m.put("imageDataUrl", imageDataUrl);
+        return m;
     }
 
     private static Map<String, Object> buildHolidayEntry(LocalDate date, String label) {

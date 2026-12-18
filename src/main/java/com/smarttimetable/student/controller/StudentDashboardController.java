@@ -60,7 +60,9 @@ public class StudentDashboardController {
         }
 
         String username = authentication.getName();
-        User user = userRepository.findByUsername(username).orElse(null);
+        User user = userRepository.findByUsername(username)
+                .or(() -> userRepository.findByUsernameIgnoreCase(username))
+                .orElse(null);
         if (user == null) {
             return ResponseEntity.status(401).body(Map.of("error", "User not found"));
         }
@@ -111,7 +113,7 @@ public class StudentDashboardController {
                         || AcademicYearUtils.academicYearMatches(e.getAcademicYear(), effectiveAyFilter))
                 .collect(Collectors.toList());
         List<TimetableEntry> todayEntries = sectionEntries.stream()
-                .filter(e -> e.getDay().equalsIgnoreCase(dayFormatted))
+                .filter(e -> e.getDay() != null && e.getDay().equalsIgnoreCase(dayFormatted))
                 .collect(Collectors.toList());
 
         Map<String, Object> response = new HashMap<>();
@@ -194,9 +196,17 @@ public class StudentDashboardController {
             if (layoutPayload.get("headers") != null) response.put("headers", layoutPayload.get("headers"));
         }
 
-        if (today.getDayOfWeek().name().equals("SUNDAY")) {
+        boolean isCalendarHoliday = today.getDayOfWeek().name().equals("SUNDAY")
+                || Boolean.TRUE.equals(effectiveToday.get("isHoliday"));
+        if (effectiveToday.get("holidayReason") != null) {
+            response.put("holidayReason", effectiveToday.get("holidayReason"));
+        }
+        if (isCalendarHoliday) {
+            String hReason = effectiveToday.get("holidayReason") != null
+                    ? String.valueOf(effectiveToday.get("holidayReason"))
+                    : "HOLIDAY";
             response.put("status", "HOLIDAY");
-            response.put("message", "HOLIDAY. No classes scheduled today.");
+            response.put("message", hReason + ". No classes scheduled today.");
             response.put("todayTimetable", Collections.emptyList());
             return ResponseEntity.ok(response);
         }
@@ -236,8 +246,10 @@ public class StudentDashboardController {
 
                 if ((currentTime.isAfter(start) || currentTime.equals(start)) && currentTime.isBefore(end)) {
                     currentPeriod = extractPeriodDetails(slot, todayEntries, effByPeriod);
-                    status = currentPeriod.get("subject") == null || currentPeriod.get("subject").equals("FREE") 
-                        ? "NO_CLASS" 
+                    String subjStr = currentPeriod.get("subject") != null ? String.valueOf(currentPeriod.get("subject")).trim() : "";
+                    String tempStatus = currentPeriod.get("tempStatus") != null ? String.valueOf(currentPeriod.get("tempStatus")).trim() : "";
+                    status = (subjStr.isEmpty() || "FREE".equalsIgnoreCase(subjStr) || "CANCELLED".equalsIgnoreCase(tempStatus))
+                        ? "NO_CLASS"
                         : "CURRENT_PERIOD";
                     
                     if (i + 1 < allSlots.size()) {
@@ -336,7 +348,11 @@ public class StudentDashboardController {
                 return LocalTime.parse(cleaned, fmt);
             } else {
                 DateTimeFormatter fmt24 = DateTimeFormatter.ofPattern("H:mm", Locale.US);
-                return LocalTime.parse(cleaned, fmt24);
+                LocalTime t = LocalTime.parse(cleaned, fmt24);
+                if (t.getHour() >= 1 && t.getHour() <= 6) {
+                    return t.plusHours(12);
+                }
+                return t;
             }
         } catch (DateTimeParseException e) {
             return LocalTime.MIN;
@@ -516,7 +532,7 @@ public class StudentDashboardController {
     private LocalTime[] parseCollegeTimeRange(String rawRange) {
         if (rawRange == null || rawRange.isBlank()) return null;
         String norm = rawRange.trim().replaceAll("\\s+to\\s+", " - ");
-        String[] parts = norm.split("\\s*[-]\\s*");
+        String[] parts = norm.split("\\s*[-–—]\\s*");
         if (parts.length < 2) return null;
         LocalTime start = parseCollegeClockTime(parts[0]);
         LocalTime end = parseCollegeClockTime(parts[1]);
@@ -557,8 +573,16 @@ public class StudentDashboardController {
             m.put("subject", w.breakStatus().replace("_", " "));
             return m;
         }
+        if (w.matchedSlot() == null && w.slotNumber() == null) {
+            Map<String, Object> empty = new HashMap<>();
+            empty.put("name", w.label() != null ? w.label() : "Period");
+            empty.put("startTime", w.start().format(DateTimeFormatter.ofPattern("hh:mm a", Locale.US)));
+            empty.put("endTime", w.end().format(DateTimeFormatter.ofPattern("hh:mm a", Locale.US)));
+            empty.put("subject", "FREE");
+            return empty;
+        }
         TimeSlot synthSlot = w.matchedSlot() != null ? w.matchedSlot()
-                : new TimeSlot(w.slotNumber() != null ? w.slotNumber() : 1,
+                : new TimeSlot(w.slotNumber(),
                         w.start().format(DateTimeFormatter.ofPattern("HH:mm")),
                         w.end().format(DateTimeFormatter.ofPattern("HH:mm")));
         TimeSlot copySlot = new TimeSlot(synthSlot.getSlotNumber(),

@@ -224,6 +224,8 @@ public class TemporaryTimetableController {
             User actor = requireUser(authentication);
             tempService.deleteChange(id, actor);
             return ResponseEntity.ok(Map.of("deletedId", id));
+        } catch (SecurityException ex) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(errorBody(ex));
         } catch (IllegalStateException ex) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(errorBody(ex));
         } catch (Exception ex) {
@@ -233,9 +235,11 @@ public class TemporaryTimetableController {
 
     private User requireUser(Authentication authentication) {
         if (authentication == null || authentication.getName() == null) {
-            throw new IllegalStateException("Authentication required.");
+            throw new SecurityException("Authentication required.");
         }
-        return userRepository.findByUsername(authentication.getName())
-                .orElseThrow(() -> new IllegalStateException("Authenticated user not found."));
+        String name = authentication.getName();
+        return userRepository.findByUsername(name)
+                .or(() -> userRepository.findAllByUsernameIgnoreCase(name).stream().findFirst())
+                .orElseThrow(() -> new SecurityException("Authenticated user not found."));
     }
 }

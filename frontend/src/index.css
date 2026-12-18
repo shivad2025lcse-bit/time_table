@@ -735,9 +735,6 @@
             color: var(--sece-muted);
             line-height: 1.35;
         }
-        .login-brand-footer {
-            text-align: center;
-        }
         .login-right-panel {
             display: flex;
             flex-direction: column;
@@ -888,8 +885,7 @@
         body.student-view #classAdvisorBtn,
         body.student-view #substitutionBtn,
         body.student-view #adminResourcesModal,
-        body.student-view #manageRosterModal,
-         #manageRosterBtn {
+        body.student-view #manageRosterModal {
             display: none !important;
         }
         body.student-view #studentDayNotificationBtn {
@@ -933,7 +929,7 @@
 .marquee-l2r-content {
   display: inline-block;
   white-space: nowrap;
-  animation: scroll-right-to-left 35s linear infinite;
+  animation: scroll-left-to-right 35s linear infinite;
   min-width: 100%;
   padding-left: 40px;
 }
@@ -1317,7 +1313,7 @@ body[data-theme="light"] .tooltip .tooltip-inner {
 }
 
 .app-sidebar.closed-desktop {
-    margin-left: -260px;
+    margin-left: -276px;
 }
 
 .sidebar-overlay {

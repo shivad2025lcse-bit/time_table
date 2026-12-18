@@ -29,7 +29,9 @@ function applyTheme(theme) {
                 if (ch.options?.scales?.y?.ticks) ch.options.scales.y.ticks.color = txtCol;
                 if (ch.options?.scales?.y?.grid) ch.options.scales.y.grid.color = gridCol;
                 ch.update('none');
-            } catch (e) { }
+            } catch {
+                // Ignore disposed Chart.js instances during route transition
+            }
         });
     }
 }

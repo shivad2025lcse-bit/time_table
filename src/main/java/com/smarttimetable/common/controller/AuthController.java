@@ -39,8 +39,8 @@ public class AuthController {
     @Autowired
     private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
-    @org.springframework.web.bind.annotation.GetMapping("/restore-tests")
-    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @PostMapping("/restore-tests")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     public String restoreTests() {
         String[] tests = {"studenta", "studentb", "studentc", "studentd", "25cs315", "25cs316"};
         for(String t : tests) {
@@ -147,8 +147,15 @@ public class AuthController {
 
     @DeleteMapping("/user/{username}")
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
-    public ResponseEntity<Void> deleteUser(@PathVariable String username) {
-        authService.deleteUserByUsername(username);
+    public ResponseEntity<?> deleteUser(@PathVariable String username, Authentication authentication) {
+        if (authentication != null && authentication.getName() != null
+                && authentication.getName().trim().equalsIgnoreCase(username != null ? username.trim() : "")) {
+            return ResponseEntity.badRequest().body(Map.of("message", "You cannot delete your own active admin account."));
+        }
+        boolean deleted = authService.deleteUserByUsername(username);
+        if (!deleted) {
+            return ResponseEntity.notFound().build();
+        }
         return ResponseEntity.ok().build();
     }
 }

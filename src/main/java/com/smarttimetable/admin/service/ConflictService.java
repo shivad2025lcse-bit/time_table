@@ -83,7 +83,9 @@ public class ConflictService {
             String slotKey = termPrefix + normDay + "_" + e.getTimeSlot().getId();
 
             String af = e.getAssignedFaculty() != null ? e.getAssignedFaculty().trim() : "";
-            boolean realTeacher = e.getTeacher() != null && !"-".equals(af) && !"TBA".equalsIgnoreCase(af);
+            boolean realTeacher = e.getTeacher() != null
+                    && !"-".equals(af) && !"TBA".equalsIgnoreCase(af)
+                    && !"FREE".equalsIgnoreCase(af) && !"UNASSIGNED".equalsIgnoreCase(af);
 
             if (realTeacher) {
                 String key = "T_" + e.getTeacher().getId() + "_" + slotKey;

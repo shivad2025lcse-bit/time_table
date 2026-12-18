@@ -92,7 +92,7 @@ final class QuizKnowledgeBase {
         }
 
         // Angle 3, 4, 5 (Medium): Underlying Mechanism, Practical Scenario Selection, Comparison/Trade-off
-        if (allowMedium || isMixed) {
+        if (allowMedium) {
             for (int i = 0; i < n; i++) {
                 ConceptFact f = concepts.get(i);
                 int[] d = pickDistinctDistractors(i + 3, i, n);

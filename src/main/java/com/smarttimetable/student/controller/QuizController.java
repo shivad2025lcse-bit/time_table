@@ -172,9 +172,8 @@ public class QuizController {
             String provider = request.get("provider") != null ? request.get("provider").toString() : "AUTO";
             String apiKey = request.get("apiKey") != null ? request.get("apiKey").toString() : "";
             String model = request.get("model") != null ? request.get("model").toString() : "";
-            @SuppressWarnings("unchecked")
-            List<String> excludeQuestions = request.get("excludeQuestions") instanceof List
-                    ? (List<String>) request.get("excludeQuestions")
+            List<String> excludeQuestions = request.get("excludeQuestions") instanceof List<?> rawExclude
+                    ? rawExclude.stream().filter(java.util.Objects::nonNull).map(String::valueOf).toList()
                     : java.util.Collections.emptyList();
             Long sectionId = null;
             Object rawSec = request.get("sectionId");
@@ -223,8 +222,19 @@ public class QuizController {
                 qm.put("durationMinutes", q.getDurationMinutes());
                 qm.put("passingPercentage", q.getPassingPercentage());
                 qm.put("createdAt", q.getCreatedAt());
-                qm.put("section", q.getSection());
-                qm.put("teacher", q.getTeacher());
+                Map<String, Object> secInfo = new java.util.LinkedHashMap<>();
+                if (q.getSection() != null) {
+                    secInfo.put("id", q.getSection().getId());
+                    secInfo.put("sectionName", q.getSection().getSectionName());
+                }
+                qm.put("section", q.getSection() != null ? secInfo : null);
+                Map<String, Object> teacherInfo = new java.util.LinkedHashMap<>();
+                if (q.getTeacher() != null) {
+                    teacherInfo.put("id", q.getTeacher().getId());
+                    teacherInfo.put("name", q.getTeacher().getName());
+                    teacherInfo.put("displayName", q.getTeacher().getDisplayName());
+                }
+                qm.put("teacher", q.getTeacher() != null ? teacherInfo : null);
                 List<Map<String, Object>> qs = new ArrayList<>();
                 if (q.getQuestions() != null) {
                     for (QuizQuestion qq : q.getQuestions()) {
@@ -251,9 +261,9 @@ public class QuizController {
 
     private Student resolveStudentActor(Authentication authentication) {
         if (authentication == null || authentication.getName() == null) return null;
-        return studentRepository.findAll().stream()
-                .filter(s -> s.getUser() != null && authentication.getName().equalsIgnoreCase(s.getUser().getUsername()))
-                .findFirst().orElse(null);
+        return userRepository.findByUsernameIgnoreCase(authentication.getName())
+                .flatMap(u -> studentRepository.findByUserId(u.getId()))
+                .orElse(null);
     }
 
     @GetMapping("/teacher/{teacherId}")
@@ -278,10 +288,16 @@ public class QuizController {
                 targetStudentId = me.getId();
                 Quiz quiz = quizRepository.findById(quizId).orElse(null);
                 Long secId = (quiz != null && quiz.getSection() != null) ? quiz.getSection().getId() : null;
+                if (secId != null && (me.getSection() == null || !secId.equals(me.getSection().getId()))) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                            .body("Students can only submit quizzes assigned to their own class.");
+                }
                 if (!quizVisibilityService.isQuizVisibleForSection(secId)) {
                     return ResponseEntity.status(HttpStatus.FORBIDDEN)
                             .body("Quiz access is currently disabled for your class.");
                 }
+            } else if (targetStudentId == null) {
+                return ResponseEntity.badRequest().body("Error: studentId is required.");
             }
             List<StudentAnswer> answers = new ArrayList<>();
             for (QuizSubmitRequest.AnswerDto dto : request.answers) {

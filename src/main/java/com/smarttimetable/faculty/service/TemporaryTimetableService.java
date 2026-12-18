@@ -255,7 +255,7 @@ public class TemporaryTimetableService {
                     actor != null ? actor.getUsername() : "SYSTEM",
                     describeChangeSummary(c));
             if (c.getStatus() == TemporaryChangeStatus.PUBLISHED) {
-                emailNotificationService.dispatchTemporaryChangeEmailsAsync(c.getId(), "TEMP_CHANGE_PUBLISHED", c.getRevision());
+                dispatchEmailsAfterCommit(c.getId(), "TEMP_CHANGE_PUBLISHED", c.getRevision());
             }
             out.add(toDto(c));
         }
@@ -280,8 +280,9 @@ public class TemporaryTimetableService {
                     : (req.containsKey("changeDate") ? req.get("changeDate") : null);
             LocalDate sd = rawSd != null ? parseDate(rawSd) : c.getStartDate();
             Object rawEd = req.containsKey("endDate") ? req.get("endDate") : null;
-            LocalDate ed = rawEd != null ? parseDate(rawEd) : (req.containsKey("endDate") ? null : (c.getEndDate() != null ? c.getEndDate() : sd));
-            if (ed == null && !req.containsKey("endDate")) ed = sd;
+            String rawEdStr = rawEd != null ? str(rawEd) : "";
+            LocalDate ed = !rawEdStr.isEmpty() ? parseDate(rawEdStr) : (req.containsKey("endDate") ? sd : (c.getEndDate() != null ? c.getEndDate() : sd));
+            if (ed == null) ed = sd;
             if (sd == null || ed == null || ed.isBefore(sd)) {
                 throw new IllegalArgumentException("Invalid start/end dates.");
             }
@@ -335,7 +336,7 @@ public class TemporaryTimetableService {
                 describeChangeSummary(saved));
 
         if (wasPublished) {
-            emailNotificationService.dispatchTemporaryChangeEmailsAsync(saved.getId(), "TEMP_CHANGE_MODIFIED", saved.getRevision());
+            dispatchEmailsAfterCommit(saved.getId(), "TEMP_CHANGE_MODIFIED", saved.getRevision());
         }
         return toDto(saved);
     }
@@ -345,8 +346,13 @@ public class TemporaryTimetableService {
         expirePastPublishedChanges(collegeToday());
         TemporaryTimetableChange c = changeRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Temporary timetable change not found: " + id));
-        if (c.getStatus() == TemporaryChangeStatus.CANCELLED || c.getStatus() == TemporaryChangeStatus.EXPIRED) {
-            throw new IllegalStateException("Cannot publish a cancelled or expired change.");
+        if (c.getStatus() == TemporaryChangeStatus.CANCELLED
+                || c.getStatus() == TemporaryChangeStatus.EXPIRED
+                || c.getStatus() == TemporaryChangeStatus.REJECTED) {
+            throw new IllegalStateException("Cannot publish a cancelled, rejected, or expired change.");
+        }
+        if (c.getStatus() == TemporaryChangeStatus.PUBLISHED) {
+            return toDto(c);
         }
         if (c.getEndDate().isBefore(collegeToday())) {
             throw new IllegalArgumentException("Cannot publish a temporary change whose end date has already passed.");
@@ -361,7 +367,7 @@ public class TemporaryTimetableService {
         recordAudit(saved.getId(), saved.getSectionName(), "PUBLISHED",
                 actor != null ? actor.getUsername() : "ADMIN",
                 describeChangeSummary(saved));
-        emailNotificationService.dispatchTemporaryChangeEmailsAsync(saved.getId(), "TEMP_CHANGE_PUBLISHED", saved.getRevision());
+        dispatchEmailsAfterCommit(saved.getId(), "TEMP_CHANGE_PUBLISHED", saved.getRevision());
         return toDto(saved);
     }
 
@@ -387,7 +393,7 @@ public class TemporaryTimetableService {
                 actor != null ? actor.getUsername() : "ADMIN",
                 "Cancelled change for " + saved.getSectionName() + " P" + saved.getPeriodNumber() + " (" + saved.getStartDate() + ")");
         if (wasPublished) {
-            emailNotificationService.dispatchTemporaryChangeEmailsAsync(saved.getId(), "TEMP_CHANGE_CANCELLED", saved.getRevision());
+            dispatchEmailsAfterCommit(saved.getId(), "TEMP_CHANGE_CANCELLED", saved.getRevision());
         }
         return toDto(saved);
     }
@@ -461,6 +467,11 @@ public class TemporaryTimetableService {
                 candidate.getPeriodNumber(), candidate.getStartDate(), candidate.getEndDate()
         );
 
+        List<TimetableEntry> activeEntries = ( !cancelsClass && (!replFacNorm.isEmpty() || !str(candidate.getUpdatedVenueName()).isEmpty()) )
+                ? (facultyTimetableSyncService != null
+                        ? facultyTimetableSyncService.filterActiveSemesterEntries(timetableRepository.findAll())
+                        : timetableRepository.findAll())
+                : List.of();
         if (!cancelsClass && !replFacNorm.isEmpty()) {
             for (TemporaryTimetableChange other : samePeriodPublished) {
                 if (Objects.equals(other.getId(), candidate.getId())) continue;
@@ -476,15 +487,12 @@ public class TemporaryTimetableService {
                 }
             }
 
-            List<TimetableEntry> activeEntries = facultyTimetableSyncService != null
-                    ? facultyTimetableSyncService.filterActiveSemesterEntries(timetableRepository.findAll())
-                    : timetableRepository.findAll();
             LocalDate cursor = candidate.getStartDate();
             int guard = 0;
             while (!cursor.isAfter(candidate.getEndDate()) && guard++ < 366) {
                 String dayName = toDayName(cursor);
                 boolean holiday = academicCalendarService != null
-                        ? academicCalendarService.isHolidayDate(cursor)
+                        ? academicCalendarService.isHolidayDateForSection(cursor, candidate.getSectionName())
                         : "Sunday".equalsIgnoreCase(dayName);
                 if (!holiday) {
                     for (TimetableEntry entry : activeEntries) {
@@ -530,15 +538,12 @@ public class TemporaryTimetableService {
                 }
             }
 
-            List<TimetableEntry> activeEntries = facultyTimetableSyncService != null
-                    ? facultyTimetableSyncService.filterActiveSemesterEntries(timetableRepository.findAll())
-                    : timetableRepository.findAll();
             LocalDate cursor = candidate.getStartDate();
             int guard = 0;
             while (!cursor.isAfter(candidate.getEndDate()) && guard++ < 366) {
                 String dayName = toDayName(cursor);
                 boolean holiday = academicCalendarService != null
-                        ? academicCalendarService.isHolidayDate(cursor)
+                        ? academicCalendarService.isHolidayDateForSection(cursor, candidate.getSectionName())
                         : "Sunday".equalsIgnoreCase(dayName);
                 if (!holiday) {
                     for (TimetableEntry entry : activeEntries) {
@@ -612,11 +617,23 @@ public class TemporaryTimetableService {
         }
 
         List<Map<String, Object>> slots = new ArrayList<>();
-        if (!"Sunday".equalsIgnoreCase(dayName)) {
+        boolean isHol = "Sunday".equalsIgnoreCase(dayName);
+        String holidayReason = isHol ? "Sunday Holiday" : "Working Day";
+        if (academicCalendarService != null) {
+            var activeCal = academicCalendarService.getActiveCalendar().orElse(null);
+            if (activeCal != null) {
+                Map<String, Object> calEval = academicCalendarService.evaluateWorkingDayForSection(
+                        activeCal, date, section.getSectionName());
+                isHol = !Boolean.TRUE.equals(calEval.get("workingDay"));
+                holidayReason = String.valueOf(calEval.getOrDefault("reason", isHol ? "Holiday" : "Working Day"));
+            }
+        }
+        if (!isHol || !tempByPeriod.isEmpty()) {
             for (int p = 1; p <= maxPeriod; p++) {
-                TimetableEntry perm = permByPeriod.get(p);
+                TimetableEntry perm = isHol ? null : permByPeriod.get(p);
                 TemporaryTimetableChange temp = tempByPeriod.get(p);
                 if (p > 7 && perm == null && temp == null) continue;
+                if (perm == null && temp == null && isHol) continue;
                 slots.add(buildEffectiveSlotDto(p, perm, temp));
             }
         }
@@ -628,10 +645,8 @@ public class TemporaryTimetableService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("date", date.toString());
         result.put("dayOfWeek", dayName);
-        boolean isHol = academicCalendarService != null
-                ? academicCalendarService.isHolidayDate(date)
-                : "Sunday".equalsIgnoreCase(dayName);
         result.put("isHoliday", isHol);
+        result.put("holidayReason", holidayReason);
         result.put("sectionId", section.getId());
         result.put("sectionName", section.getSectionName());
         result.put("semester", effectiveSem);
@@ -643,6 +658,9 @@ public class TemporaryTimetableService {
 
     @Transactional
     public Map<String, Object> getEffectiveFacultyTimetable(Teacher teacher, LocalDate targetDate) {
+        if (teacher == null) {
+            throw new IllegalArgumentException("Valid teacher profile is required.");
+        }
         LocalDate date = targetDate != null ? targetDate : collegeToday();
         expirePastPublishedChanges(collegeToday());
 
@@ -662,7 +680,7 @@ public class TemporaryTimetableService {
         for (TimetableEntry perm : allPerm) {
             if (!dayName.equalsIgnoreCase(perm.getDay()) || perm.getTimeSlot() == null || perm.getSection() == null) continue;
             boolean matchesTeacher = (perm.getTeacher() != null && Objects.equals(perm.getTeacher().getId(), teacher.getId()))
-                    || normalizeName(resolvePermFacultyName(perm)).equals(facNorm);
+                    || (!facNorm.isEmpty() && normalizeName(resolvePermFacultyName(perm)).equals(facNorm));
             if (!matchesTeacher) continue;
 
             Integer period = perm.getTimeSlot().getSlotNumber();
@@ -676,9 +694,18 @@ public class TemporaryTimetableService {
             Map<String, Object> dto = buildEffectiveSlotDto(period, perm, matchingTemp);
             dto.put("sectionId", secId);
             dto.put("sectionName", perm.getSection().getSectionName());
-            dto.put("facultyInvolvement", matchingTemp != null && !normalizeName(matchingTemp.getReplacementFacultyName()).isEmpty()
-                    && !normalizeName(matchingTemp.getReplacementFacultyName()).equals(facNorm)
-                    ? "REPLACED_OUT" : "ASSIGNED");
+            String involvement = "ASSIGNED";
+            if (matchingTemp != null) {
+                if (matchingTemp.getChangeType() == TemporaryChangeType.PERIOD_CANCELLATION) {
+                    involvement = "CANCELLED";
+                } else if (matchingTemp.getChangeType() == TemporaryChangeType.FREE_PERIOD) {
+                    involvement = "FREE";
+                } else if (!normalizeName(matchingTemp.getReplacementFacultyName()).isEmpty()
+                        && !normalizeName(matchingTemp.getReplacementFacultyName()).equals(facNorm)) {
+                    involvement = "REPLACED_OUT";
+                }
+            }
+            dto.put("facultyInvolvement", involvement);
             slots.add(dto);
         }
 
@@ -704,9 +731,9 @@ public class TemporaryTimetableService {
         List<Map<String, Object>> relevantChanges = changeRepository.findAllByOrderByStartDateDescPeriodNumberAscIdDesc().stream()
                 .filter(tc -> {
                     boolean orig = (tc.getOriginalFaculty() != null && Objects.equals(tc.getOriginalFaculty().getId(), teacher.getId()))
-                            || normalizeName(tc.getOriginalFacultyName()).equals(facNorm);
+                            || (!facNorm.isEmpty() && normalizeName(tc.getOriginalFacultyName()).equals(facNorm));
                     boolean repl = (tc.getReplacementFaculty() != null && Objects.equals(tc.getReplacementFaculty().getId(), teacher.getId()))
-                            || normalizeName(tc.getReplacementFacultyName()).equals(facNorm);
+                            || (!facNorm.isEmpty() && normalizeName(tc.getReplacementFacultyName()).equals(facNorm));
                     return orig || repl;
                 })
                 .map(this::toDto)
@@ -1057,7 +1084,7 @@ public class TemporaryTimetableService {
         String secName = str(req.get("sectionName"));
         if (sections.isEmpty() && !secName.isEmpty()) {
             sectionRepository.findAll().stream()
-                    .filter(s -> s.getSectionName().equalsIgnoreCase(secName))
+                    .filter(s -> s.getSectionName() != null && s.getSectionName().equalsIgnoreCase(secName))
                     .findFirst().ifPresent(sections::add);
         }
         return sections;
@@ -1164,8 +1191,28 @@ public class TemporaryTimetableService {
         };
     }
 
+    private void dispatchEmailsAfterCommit(Long changeId, String eventType, Integer revision) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            emailNotificationService.dispatchTemporaryChangeEmailsAsync(changeId, eventType, revision);
+                        }
+                    });
+        } else {
+            emailNotificationService.dispatchTemporaryChangeEmailsAsync(changeId, eventType, revision);
+        }
+    }
+
     private String normalizeName(String v) {
-        return str(v).replaceAll("\\s+", " ").toLowerCase();
+        String s = str(v)
+                .replaceAll("(?i)^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s*", "")
+                .replaceAll("(?i),?\\s*\\b(?:AP|ASP|Prof|Asst|Assoc)\\b.*$", "")
+                .replaceAll("\\s+", " ")
+                .trim()
+                .toLowerCase();
+        return s;
     }
 
     private String normalizeVenue(String v) {

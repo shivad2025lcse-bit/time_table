@@ -118,7 +118,7 @@ public class DashboardService {
         List<Classroom> classrooms = classroomRepository.findAll();
         for (Classroom c : classrooms) {
             long count = entries.stream()
-                    .filter(e -> e.getClassroom() != null && Objects.equals(e.getClassroom().getId(), c.getId()))
+                    .filter(e -> e != null && e.getClassroom() != null && Objects.equals(e.getClassroom().getId(), c.getId()))
                     .count();
             roomUtilMap.put(c.getRoomNumber(), count);
         }

@@ -161,8 +161,9 @@ public class TimetableOperationsController {
         @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
         public ResponseEntity<?> saveSubstitution(@RequestBody Substitution sub, Authentication authentication) {
                 if (sub.getDate() == null || sub.getSectionName() == null || sub.getSectionName().isBlank()
-                                || sub.getDay() == null || sub.getDay().isBlank() || sub.getPeriodIndex() == null) {
-                        return ResponseEntity.badRequest().body(Map.of("error", "Date, day, sectionName, and periodIndex are required."));
+                                || sub.getDay() == null || sub.getDay().isBlank() || sub.getPeriodIndex() == null
+                                || sub.getPeriodIndex() < 0 || sub.getPeriodIndex() > 6) {
+                        return ResponseEntity.badRequest().body(Map.of("error", "Date, day, sectionName, and valid periodIndex (0..6) are required."));
                 }
                 String holidayReason = service.resolveInterchangeHolidayReason(sub.getDate(), sub.getSectionName());
                 if (holidayReason != null) {
@@ -207,6 +208,9 @@ public class TimetableOperationsController {
                 Substitution sub = substitutionRepository.findById(id).orElse(null);
                 if (sub == null) {
                         return ResponseEntity.notFound().build();
+                }
+                if ("APPROVED".equalsIgnoreCase(sub.getApprovalStatus())) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "This substitution request is already approved."));
                 }
                 String adminName = authentication != null ? authentication.getName() : "admin";
                 String remarks = body != null && body.get("remarks") != null ? body.get("remarks").toString().trim() : "";
@@ -260,6 +264,9 @@ public class TimetableOperationsController {
                 if (sub == null) {
                         return ResponseEntity.notFound().build();
                 }
+                if ("APPROVED".equalsIgnoreCase(sub.getApprovalStatus())) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "This substitution request is already approved."));
+                }
                 String adminName = authentication != null ? authentication.getName() : "admin";
                 String remarks = body != null && body.get("remarks") != null ? body.get("remarks").toString().trim() : "";
                 sub.setApprovalStatus("REJECTED");
@@ -276,6 +283,9 @@ public class TimetableOperationsController {
                 Substitution sub = substitutionRepository.findById(id).orElse(null);
                 if (sub == null) {
                         return ResponseEntity.notFound().build();
+                }
+                if ("APPROVED".equalsIgnoreCase(sub.getApprovalStatus())) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "This substitution request is already approved."));
                 }
                 if (isFacultyRoleOnly(authentication)
                                 && !matchesTeacher(resolveFacultyActor(authentication), sub.getOriginalFaculty())) {
@@ -438,10 +448,7 @@ public class TimetableOperationsController {
         }
 
         private String normalizeFacultyName(String raw) {
-                if (raw == null) return "";
-                return raw.trim().toLowerCase()
-                                .replaceAll("^(dr|mr|mrs|ms|prof)\\.?\\s+", "")
-                                .replaceAll("\\s+", " ");
+                return stripHonorifics(raw).toLowerCase().replaceAll("\\s+", " ").trim();
         }
 
         private boolean matchesFacultyFilter(Teacher targetTeacher, String fallbackName, String candidate) {
@@ -450,7 +457,7 @@ public class TimetableOperationsController {
                 if (fallbackName == null || fallbackName.isBlank()) return false;
                 String a = normalizeFacultyName(fallbackName);
                 String b = normalizeFacultyName(candidate);
-                return !a.isEmpty() && !b.isEmpty() && (a.equals(b) || a.contains(b) || b.contains(a));
+                return !a.isEmpty() && !b.isEmpty() && a.equals(b);
         }
 
         // Coverage
@@ -476,9 +483,20 @@ public class TimetableOperationsController {
                                                 .body(Map.of("error", "Faculty can only submit OPEN or REQUESTED coverage entries."));
                         }
                         String actorName = "REQUESTED".equals(status) ? req.getRequestedBy() : req.getAbsentStaff();
-                        if (req.getId() != null && !"REQUESTED".equals(status)) {
-                                CoverageRequest dbReq = coverageRequestRepository.findById(req.getId()).orElse(null);
-                                if (dbReq != null) actorName = dbReq.getAbsentStaff();
+                        CoverageRequest dbReq = req.getId() != null
+                                        ? coverageRequestRepository.findById(req.getId()).orElse(null)
+                                        : null;
+                        if (dbReq != null) {
+                                if (!"REQUESTED".equals(status)) {
+                                        actorName = dbReq.getAbsentStaff();
+                                } else {
+                                        // Volunteers can only claim an existing request; preserve requester's slot/staff metadata
+                                        req.setAbsentStaff(dbReq.getAbsentStaff());
+                                        req.setDay(dbReq.getDay());
+                                        req.setSubjectName(dbReq.getSubjectName());
+                                        req.setVenueName(dbReq.getVenueName());
+                                        req.setReason(dbReq.getReason());
+                                }
                         }
                         if (!matchesTeacher(self, actorName)) {
                                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
@@ -540,6 +558,14 @@ public class TimetableOperationsController {
                 }
                 if (req.getRequestedBy() == null || req.getRequestedBy().isBlank()) {
                         return ResponseEntity.badRequest().body(Map.of("error", "No requesting substitute faculty found on this coverage period."));
+                }
+                Substitution existingApprovedSub = service.findApprovedSubstitutionForSlot(
+                                req.getDate(), req.getSectionName(), req.getPeriodIndex());
+                if (existingApprovedSub != null) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                                        "error", "Period " + ((req.getPeriodIndex() != null ? req.getPeriodIndex() : 0) + 1)
+                                                        + " (" + req.getSectionName() + ") is already approved for "
+                                                        + (existingApprovedSub.getSubstituteFaculty() != null ? existingApprovedSub.getSubstituteFaculty() : "another faculty") + "."));
                 }
                 String adminName = authentication != null ? authentication.getName() : "admin";
                 String remarks = body != null && body.get("remarks") != null ? body.get("remarks").toString().trim() : "";
@@ -649,11 +675,14 @@ public class TimetableOperationsController {
         @PreAuthorize("hasAuthority('ROLE_ADMIN')")
         public ResponseEntity<?> rejectCoverageRequest(
                         @PathVariable Long id,
-                        @RequestBody(required = false) Map<String, Object> body,
-                        Authentication authentication) {
+                        @RequestBody(required = false) Map<String, Object> body) {
                 CoverageRequest req = coverageRequestRepository.findById(id).orElse(null);
                 if (req == null) {
                         return ResponseEntity.notFound().build();
+                }
+                if ("ACCEPTED".equalsIgnoreCase(req.getStatus())) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT)
+                                        .body(Map.of("error", "Accepted coverage request cannot be rejected once substitution is approved."));
                 }
                 String prevRequester = req.getRequestedBy();
                 String remarks = body != null && body.get("remarks") != null ? body.get("remarks").toString().trim() : "";
@@ -704,9 +733,13 @@ public class TimetableOperationsController {
 
         @PutMapping("/custom-subjects/{id}")
         @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
-        public CustomSubject updateCustomSubject(@PathVariable Long id, @RequestBody CustomSubject sub) {
+        public ResponseEntity<?> updateCustomSubject(@PathVariable Long id, @RequestBody CustomSubject sub) {
+                boolean exists = service.getAllCustomSubjects().stream().anyMatch(s -> id.equals(s.getId()));
+                if (!exists) return ResponseEntity.notFound().build();
                 sub.setId(id);
-                return service.saveCustomSubject(sub);
+                CustomSubject saved = service.saveCustomSubject(sub);
+                if (saved == null) return ResponseEntity.badRequest().body(Map.of("error", "Subject short name or code is required."));
+                return ResponseEntity.ok(saved);
         }
 
         @DeleteMapping("/custom-subjects/{id}")
@@ -730,9 +763,13 @@ public class TimetableOperationsController {
 
         @PutMapping("/custom-venues/{id}")
         @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
-        public CustomVenue updateCustomVenue(@PathVariable Long id, @RequestBody CustomVenue venue) {
+        public ResponseEntity<?> updateCustomVenue(@PathVariable Long id, @RequestBody CustomVenue venue) {
+                boolean exists = service.getAllCustomVenues().stream().anyMatch(v -> id.equals(v.getId()));
+                if (!exists) return ResponseEntity.notFound().build();
                 venue.setId(id);
-                return service.saveCustomVenue(venue);
+                CustomVenue saved = service.saveCustomVenue(venue);
+                if (saved == null) return ResponseEntity.badRequest().body(Map.of("error", "Valid venue name is required."));
+                return ResponseEntity.ok(saved);
         }
 
         @DeleteMapping("/custom-venues/{id}")
@@ -773,7 +810,25 @@ public class TimetableOperationsController {
 
         @DeleteMapping("/period-notifications/{id}")
         @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
-        public ResponseEntity<Void> deletePeriodNotification(@PathVariable Long id) {
+        public ResponseEntity<?> deletePeriodNotification(@PathVariable Long id, Authentication authentication) {
+                PeriodNotification existing = periodNotificationRepository != null
+                                ? periodNotificationRepository.findById(id).orElse(null) : null;
+                if (existing == null) {
+                        return ResponseEntity.notFound().build();
+                }
+                if (isFacultyRoleOnly(authentication)) {
+                        String src = existing.getSource() != null ? existing.getSource().trim().toLowerCase() : "";
+                        if ("leave_approved".equals(src) || "leave_rejected".equals(src)
+                                        || "sub_approved".equals(src) || "sub_rejected".equals(src)) {
+                                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                                                .body(Map.of("error", "Only Admin can remove approval/rejection alerts."));
+                        }
+                        Teacher self = resolveFacultyActor(authentication);
+                        if (self == null || (!matchesTeacher(self, existing.getStaff()) && !matchesTeacher(self, existing.getOriginalFaculty()))) {
+                                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                                                .body(Map.of("error", "Faculty can only delete their own notifications."));
+                        }
+                }
                 service.deletePeriodNotification(id);
                 return ResponseEntity.noContent().build();
         }
@@ -808,7 +863,7 @@ public class TimetableOperationsController {
                         return ResponseEntity.status(403)
                                         .body(java.util.Map.of("error", "Faculty can only edit their own timetable."));
                 }
-                String dataJson = payload.getOrDefault("dataJson", "{}");
+                String dataJson = payload != null && payload.get("dataJson") != null ? payload.get("dataJson") : "{}";
                 try {
                         Map<String, Object> result = facultyTimetableSyncService.saveAndSyncFacultyTimetable(username, dataJson, actor);
                         return ResponseEntity.ok(result);
@@ -829,6 +884,7 @@ public class TimetableOperationsController {
         }
 
         @GetMapping("/tt-suggestions")
+        @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
         public ResponseEntity<java.util.Map<String, Object>> getLiveSuggestions() {
                 return ResponseEntity.ok(service.getLiveSuggestions());
         }
@@ -890,9 +946,12 @@ public class TimetableOperationsController {
         @PutMapping("/download-tt-setting")
         @PreAuthorize("hasAuthority('ROLE_ADMIN')")
         public ResponseEntity<Map<String, Object>> updateDownloadTtSetting(
-                        @RequestBody Map<String, Object> body,
+                        @RequestBody(required = false) Map<String, Object> body,
                         Authentication authentication) {
-                boolean enabled = body != null && Boolean.parseBoolean(String.valueOf(body.get("enabled")));
+                if (body == null || !body.containsKey("enabled") || body.get("enabled") == null) {
+                        return ResponseEntity.badRequest().body(Map.of("error", "Boolean 'enabled' field is required."));
+                }
+                boolean enabled = Boolean.parseBoolean(String.valueOf(body.get("enabled")));
                 String actor = authentication != null ? authentication.getName() : "admin";
                 return ResponseEntity.ok(quizVisibilityService.setDownloadTtEnabled(enabled, actor));
         }
@@ -924,7 +983,11 @@ public class TimetableOperationsController {
                         }
                 } else {
                         actor = teacherId != null ? teacherRepository.findById(teacherId).orElse(null) : resolveFacultyActor(authentication);
-                        if (actor == null && teacherId == null) {
+                        if (actor == null) {
+                                if (teacherId != null) {
+                                        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                                                        .body(Map.of("error", "Faculty not found for teacherId=" + teacherId));
+                                }
                                 return ResponseEntity.ok(Map.of(
                                                 "date", targetDate.toString(),
                                                 "dayOfWeek", targetDate.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH),

@@ -71,22 +71,8 @@ public class TimetableGeneratorService {
         }
         long startTimeMs = System.currentTimeMillis();
 
-        // 1. Fetch target sections and clear only those sections' existing entries
+        // 1. Fetch & validate target resources BEFORE deleting any existing entries
         List<Section> sections = fetchSections(request);
-        if (request.getSectionId() != null) {
-            timetableRepository.deleteBySectionId(request.getSectionId());
-        } else if (!sections.isEmpty()) {
-            Set<Long> targetSecIds = sections.stream().map(Section::getId).filter(Objects::nonNull).collect(Collectors.toSet());
-            List<TimetableEntry> toDelete = timetableRepository.findAll().stream()
-                    .filter(e -> e.getSection() != null && targetSecIds.contains(e.getSection().getId())
-                            && (request.getAcademicYear() == null || Objects.equals(e.getAcademicYear(), request.getAcademicYear())))
-                    .collect(Collectors.toList());
-            if (!toDelete.isEmpty()) timetableRepository.deleteAll(toDelete);
-        } else if (request.getAcademicYear() != null) {
-            timetableRepository.deleteByAcademicYear(request.getAcademicYear());
-        }
-
-        // 2. Fetch resources
         List<Subject> subjects = fetchSubjects(request);
         List<Teacher> teachers = teacherRepository.findAll();
         List<Classroom> classrooms = classroomRepository.findAll();
@@ -99,6 +85,19 @@ public class TimetableGeneratorService {
             errResp.setSuccess(false);
             errResp.setMessage("Insufficient data to generate timetable. Ensure sections, subjects, and time slots exist.");
             return errResp;
+        }
+
+        // 2. Clear only matching scope entries (preserving unrelated semesters/academic years)
+        if (request.getSectionId() != null || !sections.isEmpty()) {
+            Set<Long> targetSecIds = sections.stream().map(Section::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+            List<TimetableEntry> toDelete = timetableRepository.findAll().stream()
+                    .filter(e -> e.getSection() != null && targetSecIds.contains(e.getSection().getId())
+                            && (request.getAcademicYear() == null || Objects.equals(e.getAcademicYear(), request.getAcademicYear()))
+                            && (request.getSemester() == null || e.getSemester() == null || Objects.equals(e.getSemester(), request.getSemester())))
+                    .collect(Collectors.toList());
+            if (!toDelete.isEmpty()) timetableRepository.deleteAll(toDelete);
+        } else if (request.getAcademicYear() != null) {
+            timetableRepository.deleteByAcademicYear(request.getAcademicYear());
         }
 
         // Build Availability lookup: teacherId_day_slotId -> available (boolean)
@@ -124,8 +123,16 @@ public class TimetableGeneratorService {
                     && !Objects.equals(existingEntry.getAcademicYear(), request.getAcademicYear())) {
                 continue;
             }
+            if (request.getSemester() != null && existingEntry.getSemester() != null
+                    && (existingEntry.getSemester() % 2) != (request.getSemester() % 2)) {
+                continue;
+            }
             String slotKey = existingEntry.getDay() + "_" + existingEntry.getTimeSlot().getId();
-            if (existingEntry.getTeacher() != null) teacherBusy.add(existingEntry.getTeacher().getId() + "_" + slotKey);
+            String af = existingEntry.getAssignedFaculty() != null ? existingEntry.getAssignedFaculty().trim() : "";
+            boolean realFac = existingEntry.getTeacher() != null
+                    && !"-".equals(af) && !"TBA".equalsIgnoreCase(af)
+                    && !"FREE".equalsIgnoreCase(af) && !"UNASSIGNED".equalsIgnoreCase(af);
+            if (realFac) teacherBusy.add(existingEntry.getTeacher().getId() + "_" + slotKey);
             if (existingEntry.getClassroom() != null) roomBusy.add(existingEntry.getClassroom().getId() + "_" + slotKey);
             if (existingEntry.getLaboratory() != null) labBusy.add(existingEntry.getLaboratory().getId() + "_" + slotKey);
             if (existingEntry.getSection() != null) sectionBusy.add(existingEntry.getSection().getId() + "_" + slotKey);
@@ -471,7 +478,11 @@ public class TimetableGeneratorService {
         }
 
         if (entry.getAssignedVenue() != null && !entry.getAssignedVenue().trim().isEmpty()) {
-            dto.setRoomNumber(entry.getAssignedVenue().trim());
+            if (entry.getLaboratory() != null && (dto.getLabName() == null || dto.getLabName().isBlank())) {
+                dto.setLabName(entry.getAssignedVenue().trim());
+            } else if (entry.getLaboratory() == null) {
+                dto.setRoomNumber(entry.getAssignedVenue().trim());
+            }
         }
 
         if (entry.getSection() != null) {

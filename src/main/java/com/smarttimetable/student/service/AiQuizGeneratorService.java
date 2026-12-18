@@ -495,16 +495,27 @@ public class AiQuizGeneratorService {
                 final List<String> opts = rawOpts.size() > 4
                         ? new ArrayList<>(rawOpts.subList(0, 4))
                         : rawOpts;
-                String correctRaw = sanitizeOption(qNode.path("correctAnswer").asText(""));
-                // Reject ambiguous items where correctAnswer does not resolve cleanly to one distinct choice
-                String matchedCorrect = opts.stream()
-                        .filter(o -> o.equalsIgnoreCase(correctRaw))
-                        .findFirst()
-                        .orElseGet(() -> opts.stream()
-                                .filter(o -> !correctRaw.isEmpty() && (o.toLowerCase(Locale.ROOT).contains(correctRaw.toLowerCase(Locale.ROOT))
-                                        || correctRaw.toLowerCase(Locale.ROOT).contains(o.toLowerCase(Locale.ROOT))))
-                                .findFirst()
-                                .orElse(""));
+                String rawCorrectText = qNode.path("correctAnswer").asText("").trim();
+                String correctRaw = sanitizeOption(rawCorrectText);
+                String matchedCorrect = "";
+                if (rawCorrectText.matches("^[A-Da-d]$")) {
+                    int idx = Character.toUpperCase(rawCorrectText.charAt(0)) - 'A';
+                    if (idx >= 0 && idx < opts.size()) matchedCorrect = opts.get(idx);
+                } else if (rawCorrectText.matches("^[1-4]$")) {
+                    int idx = Integer.parseInt(rawCorrectText) - 1;
+                    if (idx >= 0 && idx < opts.size()) matchedCorrect = opts.get(idx);
+                }
+                if (matchedCorrect.isEmpty()) {
+                    // Reject ambiguous items where correctAnswer does not resolve cleanly to one distinct choice
+                    matchedCorrect = opts.stream()
+                            .filter(o -> o.equalsIgnoreCase(correctRaw))
+                            .findFirst()
+                            .orElseGet(() -> opts.stream()
+                                    .filter(o -> !correctRaw.isEmpty() && (o.toLowerCase(Locale.ROOT).contains(correctRaw.toLowerCase(Locale.ROOT))
+                                            || correctRaw.toLowerCase(Locale.ROOT).contains(o.toLowerCase(Locale.ROOT))))
+                                    .findFirst()
+                                    .orElse(""));
+                }
                 if (matchedCorrect.isEmpty() || !hasDistinctNonEmptyOptions(opts)) continue;
                 if (!exclusionIndex.tryAccept(questionText, concept, matchedCorrect)) continue;
 
@@ -906,8 +917,8 @@ public class AiQuizGeneratorService {
                             && Objects.equals(sectionId, pq.getQuiz().getSection().getId());
                     String qTopic = pq.getQuiz() != null && pq.getQuiz().getTopic() != null ? pq.getQuiz().getTopic().toLowerCase(Locale.ROOT) : "";
                     String qConcept = pq.getTopicConcept() != null ? pq.getTopicConcept().toLowerCase(Locale.ROOT) : "";
-                    boolean sameTopic = !topicLow.isEmpty() && (qTopic.contains(topicLow) || topicLow.contains(qTopic)
-                            || qConcept.contains(topicLow));
+                    boolean sameTopic = !topicLow.isEmpty() && ((!qTopic.isEmpty() && (qTopic.contains(topicLow) || topicLow.contains(qTopic)))
+                            || (!qConcept.isEmpty() && qConcept.contains(topicLow)));
                     if (sameSec || sameTopic) {
                         index.seedExisting(pq.getQuestionText(), pq.getTopicConcept(), pq.getCorrectAnswer());
                     }

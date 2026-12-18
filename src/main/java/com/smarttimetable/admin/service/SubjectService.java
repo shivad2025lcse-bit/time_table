@@ -6,6 +6,7 @@ import com.smarttimetable.admin.repository.DepartmentRepository;
 import com.smarttimetable.admin.repository.SubjectRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -27,6 +28,7 @@ public class SubjectService {
         return subjectRepository.findById(id);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public Subject saveSubject(Subject subject) {
         if (subject == null) {
             throw new IllegalArgumentException("Subject payload must not be null.");
@@ -36,6 +38,10 @@ public class SubjectService {
         }
         if (subject.getSubjectName() != null) {
             subject.setSubjectName(subject.getSubjectName().trim());
+        }
+        if (subject.getId() == null && (subject.getSubjectCode() == null || subject.getSubjectCode().isBlank()
+                || subject.getSubjectName() == null || subject.getSubjectName().isBlank())) {
+            throw new IllegalArgumentException("Subject code and subject name are required.");
         }
         if (subject.getWeeklyHours() == null) {
             subject.setWeeklyHours(4);
@@ -52,10 +58,10 @@ public class SubjectService {
             });
             subject.setDepartment(defaultDept);
         } else if (subject.getDepartment().getId() == null) {
-            String code = subject.getDepartment().getCode();
-            String name = subject.getDepartment().getName();
-            Department resolved = (code != null ? departmentRepository.findByCode(code) : Optional.<Department>empty())
-                    .or(() -> name != null ? departmentRepository.findByName(name) : Optional.empty())
+            String code = subject.getDepartment().getCode() != null ? subject.getDepartment().getCode().trim() : null;
+            String name = subject.getDepartment().getName() != null ? subject.getDepartment().getName().trim() : null;
+            Department resolved = (code != null && !code.isEmpty() ? departmentRepository.findByCode(code) : Optional.<Department>empty())
+                    .or(() -> name != null && !name.isEmpty() ? departmentRepository.findByName(name) : Optional.empty())
                     .orElseGet(() -> {
                         Department d = new Department();
                         String c = code != null && !code.isBlank() ? code.trim().toUpperCase() : "CSE";

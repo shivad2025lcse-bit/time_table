@@ -238,8 +238,12 @@ public class AiTimetableParserService {
 
     private String callGeminiVision(byte[] imageBytes, String mimeType) throws Exception {
         String base64Image = Base64.getEncoder().encodeToString(imageBytes);
-        RestTemplate restTemplate = new RestTemplate();
-        String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=" + geminiApiKey;
+        org.springframework.http.client.SimpleClientHttpRequestFactory reqFactory =
+                new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        reqFactory.setConnectTimeout(15000);
+        reqFactory.setReadTimeout(45000);
+        RestTemplate restTemplate = new RestTemplate(reqFactory);
+        String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent";
 
         Map<String, Object> inlineData = new HashMap<>();
         inlineData.put("mimeType", mimeType);
@@ -275,12 +279,17 @@ public class AiTimetableParserService {
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        if (geminiApiKey != null && !geminiApiKey.isBlank()) {
+            headers.set("x-goog-api-key", geminiApiKey.trim());
+        }
         HttpEntity<Map<String, Object>> request = new HttpEntity<>(requestBody, headers);
 
-        @SuppressWarnings("rawtypes")
-        ResponseEntity<Map> response = restTemplate.postForEntity(url, request, Map.class);
+        ResponseEntity<Map<String, Object>> response = restTemplate.exchange(
+                url,
+                HttpMethod.POST,
+                request,
+                new org.springframework.core.ParameterizedTypeReference<Map<String, Object>>() {});
         if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-            @SuppressWarnings("unchecked")
             Map<String, Object> body = response.getBody();
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> candidates = (List<Map<String, Object>>) body.get("candidates");
@@ -291,9 +300,7 @@ public class AiTimetableParserService {
                 List<Map<String, Object>> resParts = content != null ? (List<Map<String, Object>>) content.get("parts") : null;
                 if (resParts != null && !resParts.isEmpty() && resParts.get(0).get("text") != null) {
                     String jsonText = String.valueOf(resParts.get(0).get("text")).trim();
-                    if (jsonText.startsWith("```json")) jsonText = jsonText.substring(7);
-                    if (jsonText.startsWith("```")) jsonText = jsonText.substring(3);
-                    if (jsonText.endsWith("```")) jsonText = jsonText.substring(0, jsonText.length() - 3);
+                    jsonText = jsonText.replaceAll("(?i)^```(?:json)?\\s*", "").replaceAll("```\\s*$", "");
                     return jsonText.trim();
                 }
             }
@@ -735,16 +742,21 @@ public class AiTimetableParserService {
 
         // 8. Extract ordered columns & timings from PDF headers + vertical spans
         extractPdfDynamicColumns(tokens, geom.horizLines, geom.vertLines, dayColRightX, tableRightX, firstRowTopY, lastRowBotY, colLeft, colRight, res);
+        Set<String> seenCatalogKeys = new HashSet<>();
         for (Map.Entry<String, String[]> re : refLookup.entrySet()) {
             String k = re.getKey();
             String[] v = re.getValue();
-            if (k == null || v == null) continue;
+            if (k == null || v == null || v.length < 4 || k.endsWith(" lab")) continue;
+            String baseShort = k.replaceAll("\\s*\\((?:practical|project)\\)$", "").trim().toUpperCase(Locale.ROOT);
+            String code = v[2] != null ? v[2].trim() : "";
+            String dedupKey = baseShort + "__" + code;
+            if (!seenCatalogKeys.add(dedupKey)) continue;
             Map<String, String> cItem = new LinkedHashMap<>();
-            cItem.put("shortName", k.toUpperCase(Locale.ROOT));
-            cItem.put("subjectCode", v.length > 2 && v[2] != null ? v[2] : "");
-            cItem.put("title", v.length > 3 && v[3] != null ? v[3] : "");
-            cItem.put("faculty", v.length > 0 ? v[0] : "");
-            cItem.put("venue", v.length > 1 ? v[1] : "");
+            cItem.put("shortName", baseShort);
+            cItem.put("subjectCode", code);
+            cItem.put("title", v[3] != null ? v[3] : "");
+            cItem.put("faculty", v[0] != null ? v[0] : "");
+            cItem.put("venue", v[1] != null ? v[1] : "");
             res.courseCatalog.add(cItem);
         }
         return res;
@@ -804,7 +816,6 @@ public class AiTimetableParserService {
                 "(\\d{1,2})[.:](\\d{2})\\s*(?:a\\.?m\\.?|p\\.?m\\.?)?\\s*(?:-|to|–|—|\\s)+\\s*(\\d{1,2})[.:](\\d{2})\\s*(?:a\\.?m\\.?|p\\.?m\\.?)?",
                 java.util.regex.Pattern.CASE_INSENSITIVE);
 
-        int pNum = 0;
         boolean teaUsed = false, lunchUsed = false, actUsed = false;
         for (int i = 0; i < bounds.size() - 1; i++) {
             float bx0 = bounds.get(i), bx1 = bounds.get(i + 1);
@@ -852,10 +863,10 @@ public class AiTimetableParserService {
             if (matchedP >= 0 && !combinedText.contains("tea break")
                     && !combinedText.contains("lunch break")
                     && !combinedText.contains("activity")) {
-                pNum++;
-                String pKey = "P" + pNum;
+                int periodNo = matchedP + 1;
+                String pKey = "P" + periodNo;
                 colMap.put("key", pKey);
-                colMap.put("label", "Period " + pNum);
+                colMap.put("label", "Period " + periodNo);
                 colMap.put("isBreak", false);
                 colMap.put("defTime", timeStr);
                 res.columns.add(colMap);
@@ -1345,7 +1356,7 @@ public class AiTimetableParserService {
 
     private Map<String, String> enrichCell(String raw, Map<String, String[]> refLookup, Map<String, String> meta) {
         String clean = raw.replaceAll("\\s+", " ").trim();
-        String[] parts = clean.split("[,|/]+");
+        String[] parts = clean.split("[,|]+");
         String sub = parts.length > 0 ? parts[0].trim() : clean;
         String faculty = parts.length > 1 ? parts[1].trim() : "";
         String venue = parts.length > 2 ? parts[2].trim() : "";

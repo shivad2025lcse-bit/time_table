@@ -125,9 +125,13 @@ public class TimetableOperationsService {
                             && s.getSectionName().trim().replaceAll("\\s+", " ").equalsIgnoreCase(targetSec))
                     .findFirst().orElse(null);
             if (existing != null) {
-                boolean isAlreadyApproved = "APPROVED".equalsIgnoreCase(existing.getApprovalStatus());
+                boolean isAlreadyApproved = existing.getApprovalStatus() == null
+                        || "APPROVED".equalsIgnoreCase(existing.getApprovalStatus());
                 boolean incomingApproved = "APPROVED".equalsIgnoreCase(sub.getApprovalStatus());
-                if (isAlreadyApproved && !incomingApproved) {
+                if (isAlreadyApproved && (!incomingApproved || (sub.getId() == null
+                        && existing.getSubstituteFaculty() != null
+                        && sub.getSubstituteFaculty() != null
+                        && !existing.getSubstituteFaculty().trim().equalsIgnoreCase(sub.getSubstituteFaculty().trim())))) {
                     throw new IllegalStateException("This slot already has an approved substitution.");
                 }
                 existing.setDay(sub.getDay());
@@ -221,7 +225,8 @@ public class TimetableOperationsService {
     }
 
     public CoverageRequest saveCoverageRequest(CoverageRequest req) {
-        if (req != null && req.getDate() != null
+        if (req == null) return null;
+        if (req.getDate() != null
                 && req.getSectionName() != null && req.getPeriodIndex() != null) {
             String targetSec = normalizeCoverageKeyPart(req.getSectionName());
             String newStatus = req.getStatus() != null ? req.getStatus().trim().toUpperCase() : "OPEN";
@@ -378,6 +383,7 @@ public class TimetableOperationsService {
         String codeKey = sub.getSubjectCode() != null ? sub.getSubjectCode().trim() : "";
         String shortKey = sub.getShortName() != null ? sub.getShortName().trim() : codeKey;
         if (shortKey.isEmpty() && !codeKey.isEmpty()) shortKey = codeKey;
+        if (shortKey.isEmpty() && codeKey.isEmpty()) return null;
         sub.setShortName(shortKey);
         sub.setSubjectCode(codeKey.isEmpty() ? shortKey : codeKey);
 
@@ -728,14 +734,6 @@ public class TimetableOperationsService {
                     if (cleanSeg.isEmpty()) continue;
                     List<Teacher> matchedDb = facultyTimetableSyncService.matchTeachers(cleanSeg, allTeachers);
                     if (!matchedDb.isEmpty()) {
-                        for (Teacher mt : matchedDb) {
-                            String mtName = (mt.getDisplayName() != null && !mt.getDisplayName().isBlank())
-                                    ? mt.getDisplayName().trim()
-                                    : ((mt.getFirstName() != null ? mt.getFirstName() : "") + " "
-                                            + (mt.getLastName() != null ? mt.getLastName() : "")).trim();
-                            String mtKey = canonicalSuggestionStaffKey(mtName);
-                            if (!mtKey.isEmpty() && staffMap.containsKey(mtKey)) continue;
-                        }
                         continue;
                     }
                     String segKey = canonicalSuggestionStaffKey(cleanSeg);
@@ -1180,8 +1178,8 @@ public class TimetableOperationsService {
         String globalHolidayReason = (mySlots.isEmpty() && holidaySkippedCount[0] == 0)
                 ? resolveInterchangeHolidayReason(date)
                 : null;
-        boolean allSlotsHoliday = (mySlots.isEmpty() && holidaySkippedCount[0] > 0)
-                || (mySlots.isEmpty() && globalHolidayReason != null);
+        boolean allSlotsHoliday = mySlots.isEmpty() && endedMySlotsCount[0] == 0
+                && (holidaySkippedCount[0] > 0 || globalHolidayReason != null);
         String finalHolidayReason = holidaySkippedCount[0] > 0 ? lastSectionHolidayReason[0] : globalHolidayReason;
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("date", date.toString());
@@ -1313,6 +1311,13 @@ public class TimetableOperationsService {
             }
         }
 
+        if (findApprovedSubstitutionForSlot(date, canonicalSecName, requesterPeriodIndex) != null
+                || findAcceptedCoverageForSlot(date, canonicalSecName, requesterPeriodIndex) != null
+                || findApprovedSubstitutionForSlot(date, canonicalSecName, targetPeriodIndex) != null
+                || findAcceptedCoverageForSlot(date, canonicalSecName, targetPeriodIndex) != null) {
+            throw new IllegalStateException("One of the selected periods already has an approved substitution or coverage on " + date + ".");
+        }
+
         boolean duplicatePending = interchangeRepo.findByDateOrderByCreatedAtDescIdDesc(date).stream()
                 .filter(r -> "PENDING".equalsIgnoreCase(r.getStatus()))
                 .filter(r -> secNorm.equals(normalizeCoverageKeyPart(r.getSectionName())))
@@ -1419,6 +1424,17 @@ public class TimetableOperationsService {
             PeriodInterchangeRequest saved = interchangeRepo.save(req);
             saveInterchangeNotification(req, false);
             return Map.of("request", saved, "substitutions", List.of());
+        }
+        if (req.getRequesterPeriodIndex() == null || req.getTargetPeriodIndex() == null) {
+            throw new IllegalArgumentException("Interchange request has invalid period indices.");
+        }
+        String holReason = resolveInterchangeHolidayReason(req.getDate(), req.getSectionName());
+        if (holReason != null) {
+            throw new IllegalStateException("Cannot accept period interchange on Academic Calendar holiday (" + holReason + ").");
+        }
+        if (findApprovedSubstitutionForSlot(req.getDate(), req.getSectionName(), req.getRequesterPeriodIndex()) != null
+                || findApprovedSubstitutionForSlot(req.getDate(), req.getSectionName(), req.getTargetPeriodIndex()) != null) {
+            throw new IllegalStateException("One of the selected periods already has an approved substitution on " + req.getDate() + ".");
         }
 
         String secNormCheck = normalizeCoverageKeyPart(req.getSectionName());

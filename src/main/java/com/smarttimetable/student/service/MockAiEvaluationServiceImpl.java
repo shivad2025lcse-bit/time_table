@@ -3,11 +3,14 @@ package com.smarttimetable.student.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smarttimetable.student.entity.StudentAnswer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
@@ -20,11 +23,20 @@ import java.util.stream.Collectors;
 @Service
 public class MockAiEvaluationServiceImpl implements AiEvaluationService {
 
+    private static final Logger log = LoggerFactory.getLogger(MockAiEvaluationServiceImpl.class);
+
     @Value("${gemini.api.key:}")
     private String geminiApiKey;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate = createRestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private static RestTemplate createRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5000);
+        factory.setReadTimeout(10000);
+        return new RestTemplate(factory);
+    }
 
     private static final Map<String, String> CONCEPT_PATTERNS = new LinkedHashMap<>();
     static {
@@ -134,7 +146,7 @@ public class MockAiEvaluationServiceImpl implements AiEvaluationService {
                 .collect(Collectors.joining(" | ")), 700);
 
         try {
-            String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent";
+            String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent";
 
             String prompt = "A student failed a quiz on these weak items:\n" + compactTopics + "\n\n"
                     + "Reply in plain text using EXACTLY 3 short lines (under 420 characters total, no markdown):\n"
@@ -161,7 +173,7 @@ public class MockAiEvaluationServiceImpl implements AiEvaluationService {
             }
             return fallbackSummary;
         } catch (Exception e) {
-            System.err.println("Gemini API failed for evaluation, using compact topic summary.");
+            log.warn("Gemini API failed for evaluation, using compact topic summary: {}", e.getMessage());
             return fallbackSummary;
         }
     }

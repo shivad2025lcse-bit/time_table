@@ -185,9 +185,14 @@ public class EmailNotificationService {
         return res;
     }
 
+    @org.springframework.context.annotation.Lazy
+    @org.springframework.beans.factory.annotation.Autowired
+    private EmailNotificationService selfProxy;
+
     public void dispatchTemporaryChangeEmailsAsync(Long changeId, String eventType, Integer revision) {
         if (changeId == null) return;
-        Runnable task = () -> executeAsyncDispatch(changeId, eventType, revision);
+        EmailNotificationService target = selfProxy != null ? selfProxy : this;
+        Runnable task = () -> target.executeAsyncDispatch(changeId, eventType, revision);
         if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
                     new org.springframework.transaction.support.TransactionSynchronization() {

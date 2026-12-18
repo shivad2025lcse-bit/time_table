@@ -13,6 +13,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.Base64;
 import java.util.List;
@@ -59,7 +60,7 @@ public class AcademicCalendarController {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(mediaType);
         headers.setContentDisposition(ContentDisposition.inline()
-                .filename(cal.getFileName() != null ? cal.getFileName() : ("academic-calendar-" + id))
+                .filename(cal.getFileName() != null ? cal.getFileName() : ("academic-calendar-" + id), StandardCharsets.UTF_8)
                 .build());
         return ResponseEntity.ok().headers(headers).body(cal.getFileData());
     }
@@ -95,6 +96,31 @@ public class AcademicCalendarController {
         }
     }
 
+    @GetMapping("/{id}/prepare-ocr")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<?> prepareOcrRegionsById(@PathVariable Long id) {
+        Map<String, Object> regions = calendarService.prepareOcrRegionsById(id);
+        return ResponseEntity.ok(regions);
+    }
+
+    @PostMapping("/prepare-ocr")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<?> prepareOcrRegionsUpload(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "academicYear", required = false) String academicYear,
+            @RequestParam(value = "semesterType", required = false) String semesterType,
+            @RequestParam(value = "startDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate) {
+        try {
+            if (file == null || file.isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Calendar file is required."));
+            }
+            return ResponseEntity.ok(calendarService.prepareOcrRegions(
+                    file.getBytes(), file.getContentType(), startDate, academicYear, semesterType));
+        } catch (Exception ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage() != null ? ex.getMessage() : "OCR cell preparation failed."));
+        }
+    }
+
     @PostMapping
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     public ResponseEntity<?> uploadCalendar(
@@ -109,13 +135,14 @@ public class AcademicCalendarController {
             @RequestParam(value = "sundayHoliday", required = false, defaultValue = "true") boolean sundayHoliday,
             @RequestParam(value = "holidaysJson", required = false) String holidaysJson,
             @RequestParam(value = "extractedText", required = false) String extractedText,
+            @RequestParam(value = "cellAnnotationsJson", required = false) String cellAnnotationsJson,
             Authentication authentication) {
         try {
             String uploadedBy = authentication != null ? authentication.getName() : "admin";
             AcademicCalendar saved = calendarService.createOrUploadCalendar(
                     file, title, academicYear, semesterType,
                     startDate, endDate, firstThirdSatHoliday, allSaturdaysHoliday, sundayHoliday,
-                    holidaysJson, extractedText, uploadedBy);
+                    holidaysJson, extractedText, cellAnnotationsJson, uploadedBy);
             return ResponseEntity.ok(calendarService.toDto(saved));
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
@@ -159,7 +186,10 @@ public class AcademicCalendarController {
             String extractedText = body != null && body.get("extractedText") != null
                     ? String.valueOf(body.get("extractedText"))
                     : null;
-            return calendarService.reextractFromStoredFile(id, extractedText)
+            String cellAnnotationsJson = body != null && body.get("cellAnnotationsJson") != null
+                    ? String.valueOf(body.get("cellAnnotationsJson"))
+                    : null;
+            return calendarService.reextractFromStoredFile(id, extractedText, cellAnnotationsJson)
                     .<ResponseEntity<?>>map(cal -> ResponseEntity.ok(calendarService.toDto(cal)))
                     .orElseGet(() -> ResponseEntity.notFound().build());
         } catch (Exception ex) {

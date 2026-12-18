@@ -156,7 +156,9 @@ public class ClassDocumentController {
                 .anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"));
 
         if (isStudent) {
-            User user = userRepository.findByUsername(authentication.getName()).orElse(null);
+            User user = userRepository.findByUsername(authentication.getName())
+                    .or(() -> userRepository.findAllByUsernameIgnoreCase(authentication.getName()).stream().findFirst())
+                    .orElse(null);
             if (user == null) return ResponseEntity.ok(Collections.emptyList());
             Student student = studentRepository.findByUserId(user.getId()).orElse(null);
             if (student == null || student.getSection() == null || student.getSection().getSectionName() == null) {
@@ -186,7 +188,9 @@ public class ClassDocumentController {
 
         boolean isStudent = hasAuthority(authentication, "ROLE_STUDENT");
         if (isStudent && !ALL_CLASSES_SECTION.equalsIgnoreCase(doc.getSectionName())) {
-            User user = userRepository.findByUsername(authentication.getName()).orElse(null);
+            User user = userRepository.findByUsername(authentication.getName())
+                    .or(() -> userRepository.findAllByUsernameIgnoreCase(authentication.getName()).stream().findFirst())
+                    .orElse(null);
             Student student = (user != null) ? studentRepository.findByUserId(user.getId()).orElse(null) : null;
             String studentSec = (student != null && student.getSection() != null && student.getSection().getSectionName() != null)
                     ? student.getSection().getSectionName().trim().replaceAll("\\s+", " ")
@@ -203,8 +207,12 @@ public class ClassDocumentController {
                 parsedType = MediaType.parseMediaType(doc.getContentType());
             }
         } catch (Exception ignored) {}
+        if (doc.getFileData() == null || doc.getFileData().length == 0) {
+            return ResponseEntity.notFound().build();
+        }
         headers.setContentType(parsedType);
-        headers.setContentDisposition(ContentDisposition.inline().filename(doc.getFileName()).build());
+        String safeName = (doc.getFileName() != null && !doc.getFileName().isBlank()) ? doc.getFileName() : ("document-" + id);
+        headers.setContentDisposition(ContentDisposition.inline().filename(safeName, java.nio.charset.StandardCharsets.UTF_8).build());
         return ResponseEntity.ok().headers(headers).body(doc.getFileData());
     }
 
@@ -224,6 +232,7 @@ public class ClassDocumentController {
 
     @DeleteMapping("/section")
     @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ROLE_FACULTY')")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> deleteDocumentsBySection(
             @RequestParam("sectionName") String sectionName,
             Authentication authentication) {

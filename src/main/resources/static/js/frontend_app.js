@@ -506,46 +506,6 @@ function logoutUser() {
     window.location.href = '/login';
 }
 
-// =========================
-// ACCOUNT SETTINGS: change username / password after login
-// =========================
-function openAccountSettingsModal() {
-    const username = localStorage.getItem('sece_logged_in_user') || '';
-    const role = currentUserRole;
-    document.getElementById('asCurrentUsername').innerText = username || '-';
-    document.getElementById('asUsernameHint').innerText =
-        role === 'ADMIN' ? 'Admin username is fixed and cannot be changed.' :
-            'Username is fixed from the enrolled/staff name. Only the password can be changed.';
-    const u = document.getElementById('asNewUsername');
-    if (u) { u.value = ''; u.disabled = true; u.placeholder = 'Username cannot be changed'; }
-    document.getElementById('accountSettingsForm').reset();
-    new bootstrap.Modal(document.getElementById('accountSettingsModal')).show();
-}
-
-function handleAccountSettingsSubmit(e) {
-    e.preventDefault();
-    const username = localStorage.getItem('sece_logged_in_user');
-    const role = currentUserRole;
-    if (!username || !role) { alert('Please log in first.'); return; }
-
-    const newPassword = document.getElementById('asNewPassword').value;
-    const confirmPassword = document.getElementById('asConfirmPassword').value;
-    if (!newPassword || !confirmPassword) { alert('Enter and confirm your new password.'); return; }
-    if (!isLowercaseAlnum(newPassword) || !isLowercaseAlnum(confirmPassword)) {
-        alert('Password can contain only lowercase letters and numbers.');
-        return;
-    }
-    if (newPassword.length < 4) { alert('Password must be at least 4 characters.'); return; }
-    if (newPassword !== confirmPassword) { alert('New passwords do not match.'); return; }
-
-    localStorage.setItem('sece_password_' + username, newPassword);
-    const modalEl = document.getElementById('accountSettingsModal');
-    const modal = bootstrap.Modal.getInstance(modalEl);
-    if (modal) modal.hide();
-    document.getElementById('accountSettingsForm').reset();
-    showToast('Password Updated', 'Your new password has been saved successfully.');
-}
-
 function updateForgotPasswordHint() {
     const role = document.getElementById('fpUserType')?.value || 'STUDENT';
     const config = AUTH_CONFIG[role] || AUTH_CONFIG.FACULTY;
@@ -10508,8 +10468,7 @@ async function initSubstitutionModal() {
             } else {
                 document.getElementById('notifRegisterForm').reset();
             }
-            const modal = new bootstrap.Modal(document.getElementById('notificationModal'));
-            modal.show();
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('notificationModal')).show();
         }
 
         // Handle Notification Registration Submit
@@ -10528,10 +10487,9 @@ async function initSubstitutionModal() {
             renderNotificationStatus();
 
             const modalEl = document.getElementById('notificationModal');
-            const modal = bootstrap.Modal.getInstance(modalEl);
-            modal.hide();
+            bootstrap.Modal.getInstance(modalEl)?.hide();
 
-            showToast('Registration Saved!', `${name} will get alerts at ${email} & ${phone}. Saved -” visible next time you log in.`);
+            showToast('Registration Saved!', `${name} will get alerts at ${email} & ${phone}. Saved \u2014 visible next time you log in.`);
         }
 
         // Render the "My Notifications" status panel + bell button label
@@ -10554,8 +10512,8 @@ async function initSubstitutionModal() {
                 if (record.prefs?.changeAlert) activePrefs.push('period-change alerts');
                 if (record.prefs?.wednesdayALT) activePrefs.push('Wednesday ALT reminder');
                 panel.className = 'alert alert-success py-2 px-3 border-0 rounded-3 mb-3 shadow-sm small';
-                panel.innerHTML = `<i class="fa-solid fa-bell-on me-2"></i>
-            <strong>Notifications ON</strong> for ${record.name} -” ${record.email} / ${record.phone}.
+                panel.innerHTML = `<i class="fa-solid fa-bell me-2"></i>
+            <strong>Notifications ON</strong> for ${escapeHtml(record.name)} \u2014 ${escapeHtml(record.email)} / ${escapeHtml(record.phone)}.
             ${activePrefs.length ? 'Subscribed: ' + activePrefs.join(', ') + '.' : ''}
             <a href="#" class="ms-2" onclick="event.preventDefault(); openNotificationModal();">Update</a>`;
             } else {
@@ -11760,7 +11718,7 @@ async function initSubstitutionModal() {
                     if (!actualFaculty || actualFaculty === '-') actualFaculty = 'Unknown/Vacant Faculty';
 
                     let facDisplay = '';
-                    const staffLogin = n.staff && typeof buildGeneratedUsername === 'function' ? buildGeneratedUsername(n.staff) : '';
+                    const staffLogin = n.staff && typeof buildGeneratedUsername === 'function' ? buildGeneratedUsername('FACULTY', n.staff) : '';
                     const staffDisp = n.staff ? `${n.staff} <br><small class="text-muted" style="font-size:0.7rem;">(ID: ${staffLogin})</small>` : '-';
 
                     if (actualFaculty === 'Unknown/Vacant Faculty') {
@@ -11911,8 +11869,6 @@ async function initSubstitutionModal() {
             window.handleRoleLogin = handleRoleLogin;
             window.fillSavedLogin = _fillSavedLogin;
             window.logoutUser = logoutUser;
-            window.openAccountSettingsModal = openAccountSettingsModal;
-            window.handleAccountSettingsSubmit = handleAccountSettingsSubmit;
             window.updateForgotPasswordHint = updateForgotPasswordHint;
             window.invalidateRecoveryVerification = invalidateRecoveryVerification;
             window.togglePasswordVisibility = function (inputId, button) {
@@ -13285,7 +13241,8 @@ async function initSubstitutionModal() {
                 const countEl = document.getElementById('rosterCount');
                 if (countEl) countEl.innerText = visibleStudents.length;
 
-                const dlBtn = document.querySelector('#manageRosterModal button[onclick*="downloadStudentExcel"]');
+                const dlBtn = document.getElementById('rosterDownloadExcelBtn')
+                    || document.querySelector('#manageRosterModal button[onclick*="downloadStudentExcel"]');
                 if (dlBtn) {
                     dlBtn.title = hasFilter
                         ? `Download Excel for ${label} (${visibleStudents.length} students)`
@@ -13806,10 +13763,11 @@ async function initSubstitutionModal() {
                     const res = await fetch('/api/students', { headers });
                     if (res.ok) {
                         const students = await res.json();
+                        const unameLow = String(username || '').trim().toLowerCase();
                         const me = students.find(s =>
-                            (s.user && s.user.username === username) ||
-                            s.username === username ||
-                            String(s.registerNumber || '').toLowerCase() === username
+                            (s.user && String(s.user.username || '').trim().toLowerCase() === unameLow) ||
+                            String(s.username || '').trim().toLowerCase() === unameLow ||
+                            String(s.registerNumber || '').trim().toLowerCase() === unameLow
                         );
                         if (me && me.section) sectionId = me.section.id;
                     }
@@ -14166,8 +14124,8 @@ async function initSubstitutionModal() {
                         if (window.renderCredentialsList && document.getElementById('viewCredentialsModal')?.classList.contains('show')) {
                             await window.renderCredentialsList();
                         }
-                        if (currentUserRole === 'STUDENT' && typeof window.loadStudentDashboard === 'function') {
-                            window.loadStudentDashboard();
+                        if (currentUserRole === 'STUDENT' && typeof window.fetchStudentDynamicDashboard === 'function') {
+                            window.fetchStudentDynamicDashboard();
                         }
                         setTimeout(() => {
                             const modalEl = document.getElementById('editStudentModal');
@@ -14200,8 +14158,11 @@ async function initSubstitutionModal() {
                     }
                 } catch (err) {
                     console.error(err);
-                    alertBox.classList.add('alert-danger');
-                    alertBox.innerText = 'Error connecting to backend.';
+                    if (alertBox) {
+                        alertBox.classList.remove('d-none', 'alert-success');
+                        alertBox.classList.add('alert-danger');
+                        alertBox.innerText = 'Error connecting to backend.';
+                    }
                 }
             };
 
@@ -15859,10 +15820,12 @@ async function initSubstitutionModal() {
                             document.getElementById("dynCurrentSubject").innerText = data.message;
                             document.getElementById("dynCurrentSubject").classList.replace("text-warning", "text-danger");
                         }
-                        if (document.getElementById("dynCurrentFaculty")) document.getElementById("dynCurrentFaculty").parentElement.style.display = "none";
-                        if (document.getElementById("dynCurrentRoom")) document.getElementById("dynCurrentRoom").parentElement.style.display = "none";
+                        if (document.getElementById("dynCurrentFaculty")?.parentElement) document.getElementById("dynCurrentFaculty").parentElement.style.display = "none";
+                        if (document.getElementById("dynCurrentRoom")?.parentElement) document.getElementById("dynCurrentRoom").parentElement.style.display = "none";
                         return;
                     }
+                    if (document.getElementById("dynCurrentFaculty")?.parentElement) document.getElementById("dynCurrentFaculty").parentElement.style.display = "";
+                    if (document.getElementById("dynCurrentRoom")?.parentElement) document.getElementById("dynCurrentRoom").parentElement.style.display = "";
 
                     window.currentStudentSemester = data.student?.semester || data.semester || null;
                     window.currentStudentAcademicYear = data.student?.academicYear || data.academicYear || '';
@@ -15950,8 +15913,10 @@ async function initSubstitutionModal() {
                         }
                     } else if (data.status === "CURRENT_PERIOD") {
                         if (detailsBox) detailsBox.classList.remove("d-none");
-                        if (nameBox) nameBox.innerText = data.currentPeriod.name;
-                        if (timeBox) timeBox.innerText = `${data.currentPeriod.startTime} - ${data.currentPeriod.endTime}`;
+                        if (nameBox) nameBox.innerText = data.currentPeriod?.name || "Free Hour";
+                        if (data.currentPeriod && timeBox) {
+                            timeBox.innerText = `${data.currentPeriod.startTime} - ${data.currentPeriod.endTime}`;
+                        }
                         if (document.getElementById("dynCurrentSubject")) {
                             document.getElementById("dynCurrentSubject").innerText = data.currentPeriod.subject;
                             document.getElementById("dynCurrentSubject").className = "fw-bold mb-3 text-warning";
@@ -15964,8 +15929,10 @@ async function initSubstitutionModal() {
                             statusText.innerText = "FREE HOUR";
                             statusText.className = "fw-bold mb-0 text-info";
                         }
-                        if (nameBox) nameBox.innerText = data.currentPeriod.name;
-                        if (timeBox) timeBox.innerText = `${data.currentPeriod.startTime} - ${data.currentPeriod.endTime}`;
+                        if (nameBox) nameBox.innerText = data.currentPeriod?.name || "Free Hour";
+                        if (data.currentPeriod && timeBox) {
+                            timeBox.innerText = `${data.currentPeriod.startTime} - ${data.currentPeriod.endTime}`;
+                        }
                     } else {
                         // Breaks (TEA_BREAK, LUNCH_BREAK, ACTIVITY)
                         if (statusBox) statusBox.classList.remove("d-none");
@@ -16786,7 +16753,7 @@ async function initSubstitutionModal() {
                 });
                 _syncSectionTimetableAndRefreshFaculty(sectionKey, syncGrid);
                 showToast('Success', 'Class timetable saved successfully!', 'success');
-                bootstrap.Modal.getInstance(document.getElementById('manageClassTtModal')).hide();
+                bootstrap.Modal.getInstance(document.getElementById('manageClassTtModal'))?.hide();
 
                 if (typeof renderTimetableGrid === 'function') {
                     renderTimetableGrid();
@@ -16810,7 +16777,11 @@ async function initSubstitutionModal() {
                 }
                 try {
                     const params = new URLSearchParams({ currentPassword, newPassword });
-                    const res = await apiFetch('/api/auth/change-password?' + params.toString(), { method: 'POST' });
+                    const res = await apiFetch('/api/auth/change-password', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: params.toString()
+                    });
                     const data = await res.json().catch(() => ({}));
                     if (res && res.ok) {
                         const curRoleNow = typeof getEffectiveRole === 'function' ? getEffectiveRole() : (window.currentUserRole || currentUserRole);
@@ -16893,7 +16864,7 @@ async function initSubstitutionModal() {
 
                 const modalEl = document.getElementById('facultyProfileModal');
                 if (modalEl) {
-                    new bootstrap.Modal(modalEl).show();
+                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
                 }
             };
 
@@ -25065,6 +25036,23 @@ async function initSubstitutionModal() {
         };
 
         const holidays = Array.isArray(calendar.holidays) ? calendar.holidays : [];
+        if (targetYear != null) {
+            let yrOpening = null;
+            for (const entry of holidays) {
+                if (String(entry?.type || '').toUpperCase() !== 'YEAR_START') continue;
+                const yrs = _normalizeCalendarEntryYears(entry?.years);
+                if (yrs.includes(targetYear) && entry?.date) {
+                    const ds = String(entry.date).trim();
+                    if (!yrOpening || ds > yrOpening) yrOpening = ds;
+                }
+            }
+            if (yrOpening && dStr < yrOpening) {
+                return {
+                    workingDay: false,
+                    reason: `Before ${_formatCalendarYearsTag([targetYear])} Classes Commencement (${yrOpening})`
+                };
+            }
+        }
         const matchesEntry = (entry) => {
             const s = String(entry?.date || '').trim();
             if (!s) return false;
@@ -25076,7 +25064,10 @@ async function initSubstitutionModal() {
         if (workingOverride) {
             return { workingDay: true, reason: workingOverride.label || 'Compensated Working Day' };
         }
-        const holidayMatch = holidays.find(h => String(h?.type || 'HOLIDAY').toUpperCase() !== 'WORKING' && entryMatchesYear(h) && matchesEntry(h));
+        const holidayMatch = holidays.find(h => {
+            const t = String(h?.type || 'HOLIDAY').toUpperCase();
+            return t !== 'WORKING' && t !== 'YEAR_START' && entryMatchesYear(h) && matchesEntry(h);
+        });
         if (holidayMatch) {
             const yrTag = _formatCalendarYearsTag(holidayMatch.years);
             const rawLbl = String(holidayMatch.label || 'Declared Holiday').trim();
@@ -27309,23 +27300,15 @@ async function initSubstitutionModal() {
     function _renderAcademicCalendarDraftHolidays() {
         const host = document.getElementById('acadCalPendingHolidaysList');
         if (!host) return;
-        if (!Array.isArray(_acadCalDraftHolidays) || _acadCalDraftHolidays.length === 0) {
-            host.innerHTML = '<div class="text-muted small">No custom festival / pooja / vacation dates added yet. (Sundays &amp; checked Saturday rules still apply automatically.)</div>';
+        // Avoid dumping extracted holidays as a messy badge wall; active calendar entries are shown in the structured table below.
+        if (_acadCalActiveRecord?.id || !Array.isArray(_acadCalDraftHolidays) || _acadCalDraftHolidays.length === 0) {
+            host.innerHTML = '';
             return;
         }
-        host.innerHTML = `<div class="d-flex flex-wrap gap-2">${_acadCalDraftHolidays.map((h, idx) => {
-            const isWorking = String(h.type || 'HOLIDAY').toUpperCase() === 'WORKING';
-            const rangeText = h.endDate && h.endDate !== h.date ? `${h.date} to ${h.endDate}` : h.date;
-            const yrTag = _formatCalendarYearsTag(h.years) || 'All Years';
-            const badgeCls = isWorking ? 'bg-success' : 'bg-danger';
-            return `<span class="badge ${badgeCls} d-inline-flex align-items-center gap-2 py-1 px-2">
-                <span>${isWorking ? 'WORK' : 'HOLIDAY'}: ${escapeHtml(rangeText)} (${escapeHtml(h.label || 'Holiday')} &bull; ${escapeHtml(yrTag)})</span>
-                <button type="button" class="btn-close btn-close-white" style="font-size:0.55rem;" onclick="window.removeAcademicCalendarHolidayEntry(${idx})" title="Remove"></button>
-            </span>`;
-        }).join('')}</div>`;
+        host.innerHTML = `<div class="text-info small mb-1">${_acadCalDraftHolidays.length} custom holiday / working override(s) queued for upload (manageable in the structured table once saved).</div>`;
     }
 
-    window.addAcademicCalendarHolidayEntry = function () {
+    window.addAcademicCalendarHolidayEntry = async function () {
         if (currentUserRole !== 'ADMIN') return;
         const fromVal = document.getElementById('acadCalHolidayFromInput')?.value || '';
         const toVal = document.getElementById('acadCalHolidayToInput')?.value || fromVal;
@@ -27341,19 +27324,28 @@ async function initSubstitutionModal() {
         _acadCalDraftHolidays.push({
             date: fromVal,
             endDate,
-            label: labelVal || (typeVal === 'WORKING' ? 'Compensated Working Day' : 'Declared Holiday'),
+            label: labelVal || (typeVal === 'WORKING' ? 'Compensated Working Day' : (typeVal === 'YEAR_START' ? 'Classes Commencement / Opening Date' : 'Declared Holiday')),
             type: typeVal,
             years
         });
         _acadCalDraftHolidays.sort((a, b) => String(a.date).localeCompare(String(b.date)));
         const lblEl = document.getElementById('acadCalHolidayLabelInput');
         if (lblEl) lblEl.value = '';
+        if (_acadCalActiveRecord?.id && typeof window.saveActiveAcademicCalendarChanges === 'function') {
+            await window.saveActiveAcademicCalendarChanges();
+            return;
+        }
         _renderAcademicCalendarDraftHolidays();
     };
 
-    window.removeAcademicCalendarHolidayEntry = function (idx) {
+    window.removeAcademicCalendarHolidayEntry = async function (idx) {
         if (currentUserRole !== 'ADMIN') return;
+        if (idx < 0 || idx >= _acadCalDraftHolidays.length) return;
         _acadCalDraftHolidays.splice(idx, 1);
+        if (_acadCalActiveRecord?.id && typeof window.saveActiveAcademicCalendarChanges === 'function') {
+            await window.saveActiveAcademicCalendarChanges();
+            return;
+        }
         _renderAcademicCalendarDraftHolidays();
     };
 
@@ -27425,16 +27417,28 @@ async function initSubstitutionModal() {
             const satRule = activeCal.allSaturdaysHoliday
                 ? 'All Saturdays Holiday'
                 : (activeCal.firstThirdSatHoliday !== false ? '1st & 3rd Saturdays Holiday' : 'Saturdays Working');
+            const yrStarts = (activeCal.yearStartDates && typeof activeCal.yearStartDates === 'object') ? activeCal.yearStartDates : {};
+            const yrStartChips = Object.entries(yrStarts)
+                .sort((a, b) => Number(a[0]) - Number(b[0]))
+                .map(([y, dt]) => `<span class="badge bg-primary ms-1">${escapeHtml(_formatCalendarYearsTag([Number(y)]) || ('Year ' + y))} Opens ${escapeHtml(dt)}</span>`)
+                .join('');
+            const loggedStuSec = (window._activeSectionKey || (document.getElementById('dynStudentProfile')?.innerText) || '');
+            const stuYrFromProfile = currentUserRole === 'STUDENT'
+                ? (_extractStudyYearFromSectionFront(loggedStuSec)
+                    || (window.currentStudentSemester ? Math.min(4, Math.max(1, Math.ceil(Number(window.currentStudentSemester) / 2))) : null))
+                : null;
             if (metaEl) {
                 metaEl.innerHTML = `<div class="alert alert-info py-2 px-3 mb-0 d-flex flex-wrap justify-content-between align-items-center gap-2 small">
                     <div>
                         <strong class="text-dark"><i class="fa-solid fa-calendar-check me-2"></i>${escapeHtml(activeCal.title || 'Academic Calendar')}</strong>
                         ${activeCal.academicYear ? `<span class="badge bg-primary ms-2">${escapeHtml(activeCal.academicYear)}</span>` : ''}
                         ${activeCal.semesterType ? `<span class="badge bg-warning text-dark ms-1">${escapeHtml(activeCal.semesterType)} SEM</span>` : ''}
+                        ${stuYrFromProfile ? `<span class="badge bg-success ms-1">${escapeHtml(_formatCalendarYearsTag([stuYrFromProfile]))} View</span>` : ''}
                         <div class="text-dark mt-1">
                             Active Range: <strong>${escapeHtml(activeCal.startDate || 'Open')}</strong> to <strong>${escapeHtml(activeCal.endDate || 'Open')}</strong>
                             &bull; Rules: <strong>${escapeHtml(satRule)}</strong>${activeCal.sundayHoliday !== false ? ', Sundays Holiday' : ''}
                         </div>
+                        ${yrStartChips ? `<div class="mt-1">${yrStartChips}</div>` : ''}
                     </div>
                     <span class="badge bg-success">Active Calendar</span>
                 </div>`;
@@ -27467,30 +27471,47 @@ async function initSubstitutionModal() {
                 }
             }
 
-            const holList = Array.isArray(activeCal.holidays) ? activeCal.holidays : [];
+            const rawHolList = Array.isArray(activeCal.holidays) ? activeCal.holidays : [];
+            const stuYrFilter = currentUserRole === 'STUDENT'
+                ? (_extractStudyYearFromSectionFront(window._activeSectionKey || (document.getElementById('dynStudentProfile')?.innerText) || '')
+                    || (window.currentStudentSemester ? Math.min(4, Math.max(1, Math.ceil(Number(window.currentStudentSemester) / 2))) : null))
+                : null;
+            const holList = stuYrFilter
+                ? rawHolList.filter(h => {
+                    const yrs = _normalizeCalendarEntryYears(h.years);
+                    return !yrs.length || yrs.includes(stuYrFilter);
+                })
+                : rawHolList;
             if (holidaysEl) {
                 holidaysEl.innerHTML = holList.length > 0
-                    ? `<h6 class="text-info fw-bold mb-2"><i class="fa-solid fa-calendar-minus me-1"></i>Declared Holidays &amp; Compensated Working Days</h6>
+                    ? `<h6 class="text-info fw-bold mb-2"><i class="fa-solid fa-calendar-minus me-1"></i>Declared Holidays, Year Opening Dates &amp; Working Overrides</h6>
                        <div class="table-responsive" style="max-height:240px;overflow-y:auto;">
                            <table class="table table-dark table-striped table-sm small mb-0">
                                <thead><tr><th>Date(s)</th><th>Event / Holiday</th><th>Applicable Years</th><th>Coverage History Rule</th>${currentUserRole === 'ADMIN' ? '<th class="text-end">Admin Plan Action</th>' : ''}</tr></thead>
-                               <tbody>${holList.map(h => {
-                                   const isW = String(h.type || '').toUpperCase() === 'WORKING';
+                               <tbody>${holList.map((h) => {
+                                   const origIdx = rawHolList.indexOf(h);
+                                   const entryType = String(h.type || 'HOLIDAY').toUpperCase();
+                                   const isW = entryType === 'WORKING';
+                                   const isYS = entryType === 'YEAR_START';
                                    const rng = h.endDate && h.endDate !== h.date ? `${h.date} to ${h.endDate}` : h.date;
                                    const yrsArr = _normalizeCalendarEntryYears(h.years);
                                    const yrScopeStr = yrsArr.length ? String(yrsArr[0]) : 'ALL';
                                    const yrLabel = _formatCalendarYearsTag(yrsArr) || 'All Years';
+                                   const ruleBadge = isYS
+                                       ? '<span class="badge bg-primary">Opening Date (Classes Start)</span>'
+                                       : (isW ? '<span class="badge bg-success">Working Day (Counted)</span>' : '<span class="badge bg-danger">Holiday (Excluded)</span>');
                                    const adminCell = currentUserRole === 'ADMIN'
                                        ? `<td class="text-end text-nowrap">
-                                            ${!isW ? `<button type="button" class="btn btn-xs btn-outline-success py-0 px-2 me-1" onclick="window.quickAdminCancelHoliday?.('${escapeHtml(h.date)}','${escapeHtml(h.endDate || h.date)}','${escapeHtml(yrScopeStr)}','${escapeHtml(h.label || 'Holiday')}')"><i class="fa-solid fa-check me-1"></i>Cancel Leave</button>` : ''}
-                                            ${!isW ? `<button type="button" class="btn btn-xs btn-outline-warning py-0 px-2" onclick="window.prefillAdminExtendHoliday?.('${escapeHtml(h.date)}','${escapeHtml(h.endDate || h.date)}','${escapeHtml(yrScopeStr)}','${escapeHtml(h.label || 'Holiday')}')"><i class="fa-solid fa-calendar-plus me-1"></i>Extend</button>` : ''}
+                                            ${(!isW && !isYS) ? `<button type="button" class="btn btn-xs btn-outline-success py-0 px-2 me-1" onclick="window.quickAdminCancelHoliday?.('${escapeHtml(h.date)}','${escapeHtml(h.endDate || h.date)}','${escapeHtml(yrScopeStr)}','${escapeHtml(h.label || 'Holiday')}')"><i class="fa-solid fa-check me-1"></i>Cancel Leave</button>` : ''}
+                                            ${(!isW && !isYS) ? `<button type="button" class="btn btn-xs btn-outline-warning py-0 px-2 me-1" onclick="window.prefillAdminExtendHoliday?.('${escapeHtml(h.date)}','${escapeHtml(h.endDate || h.date)}','${escapeHtml(yrScopeStr)}','${escapeHtml(h.label || 'Holiday')}')"><i class="fa-solid fa-calendar-plus me-1"></i>Extend</button>` : ''}
+                                            <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2" onclick="window.removeAcademicCalendarHolidayEntry?.(${origIdx})" title="Remove entry"><i class="fa-solid fa-trash"></i></button>
                                           </td>`
                                        : '';
                                    return `<tr>
                                        <td class="text-nowrap">${escapeHtml(rng)}</td>
                                        <td>${escapeHtml(h.label || '-')}</td>
                                        <td><span class="badge ${yrsArr.length ? 'bg-info text-dark' : 'bg-secondary'}">${escapeHtml(yrLabel)}</span></td>
-                                       <td><span class="badge ${isW ? 'bg-success' : 'bg-danger'}">${isW ? 'Working Day (Counted)' : 'Holiday (Excluded)'}</span></td>
+                                       <td>${ruleBadge}</td>
                                        ${adminCell}
                                    </tr>`;
                                }).join('')}</tbody>
@@ -27532,6 +27553,46 @@ async function initSubstitutionModal() {
         }
         await _renderAcademicCalendarModalContent();
     };
+
+    async function _recognizePreparedCalendarCells(prepData, btn) {
+        const cells = Array.isArray(prepData?.cells) ? prepData.cells : [];
+        if (!cells.length || typeof Tesseract === 'undefined') {
+            return { extractedText: '', cellAnnotations: [] };
+        }
+        const worker = await Tesseract.createWorker('eng');
+        const textParts = [];
+        const annotations = [];
+        try {
+            for (let i = 0; i < cells.length; i++) {
+                const c = cells[i];
+                if (!c?.imageDataUrl) continue;
+                if (btn) {
+                    btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Reading cell ${i + 1}/${cells.length}...`;
+                }
+                try {
+                    const res = await worker.recognize(c.imageDataUrl);
+                    const txt = String(res?.data?.text || '').replace(/\s+/g, ' ').trim();
+                    if (!txt) continue;
+                    if (c.kind === 'HEADER' || c.kind === 'FOOTER') {
+                        textParts.push(txt);
+                    } else {
+                        annotations.push({
+                            kind: c.kind,
+                            date: c.date,
+                            endDate: c.endDate || c.date,
+                            dow: c.dow || '',
+                            text: txt
+                        });
+                    }
+                } catch (cellErr) {
+                    console.warn('Cell OCR skipped:', cellErr);
+                }
+            }
+        } finally {
+            try { await worker.terminate(); } catch (_) { }
+        }
+        return { extractedText: textParts.join('\n').trim(), cellAnnotations: annotations };
+    }
 
     async function _extractCalendarImageOcrWithRotation(imageSource) {
         if (!imageSource || typeof Tesseract === 'undefined') return '';
@@ -27601,28 +27662,53 @@ async function initSubstitutionModal() {
                 return;
             }
             if (selectedFile && typeof Tesseract !== 'undefined') {
-                const fType = String(selectedFile.type || '').toLowerCase();
-                const fName = String(selectedFile.name || '').toLowerCase();
-                const isImg = fType.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/.test(fName);
-                const isPdf = fType.includes('pdf') || fName.endsWith('.pdf');
-                if (isImg) {
-                    if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Reading Image...';
-                    const ocrTxt = await _extractCalendarImageOcrWithRotation(selectedFile);
-                    if (ocrTxt) fd.append('extractedText', ocrTxt);
-                } else if (isPdf) {
-                    try {
-                        if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Scanning PDF...';
-                        const prevFd = new FormData();
-                        prevFd.append('file', selectedFile);
-                        const prevRes = await apiFetch('/api/academic-calendar/render-preview', { method: 'POST', body: prevFd });
-                        if (prevRes?.ok) {
-                            const prevData = await prevRes.json().catch(() => null);
-                            if (prevData?.imageDataUrl) {
-                                const ocrTxt = await _extractCalendarImageOcrWithRotation(prevData.imageDataUrl);
-                                if (ocrTxt) fd.append('extractedText', ocrTxt);
+                let cellAnnotationsJson = '';
+                try {
+                    if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Preparing calendar grid...';
+                    const prepFd = new FormData();
+                    prepFd.append('file', selectedFile);
+                    if (yearVal) prepFd.append('academicYear', yearVal);
+                    prepFd.append('semesterType', semVal);
+                    if (startVal) prepFd.append('startDate', startVal);
+                    const prepRes = await apiFetch('/api/academic-calendar/prepare-ocr', { method: 'POST', body: prepFd });
+                    if (prepRes?.ok) {
+                        const prepData = await prepRes.json().catch(() => null);
+                        if (Array.isArray(prepData?.cells) && prepData.cells.length > 0) {
+                            const cellOcr = await _recognizePreparedCalendarCells(prepData, btn);
+                            if (cellOcr.extractedText) fd.append('extractedText', cellOcr.extractedText);
+                            if (cellOcr.cellAnnotations.length > 0) {
+                                cellAnnotationsJson = JSON.stringify(cellOcr.cellAnnotations);
+                                fd.append('cellAnnotationsJson', cellAnnotationsJson);
                             }
                         }
-                    } catch (pdfErr) { console.warn('PDF preview OCR skipped:', pdfErr); }
+                    }
+                } catch (prepErr) {
+                    console.warn('Cell-level calendar OCR fallback:', prepErr);
+                }
+                if (!cellAnnotationsJson) {
+                    const fType = String(selectedFile.type || '').toLowerCase();
+                    const fName = String(selectedFile.name || '').toLowerCase();
+                    const isImg = fType.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/.test(fName);
+                    const isPdf = fType.includes('pdf') || fName.endsWith('.pdf');
+                    if (isImg) {
+                        if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Reading Image...';
+                        const ocrTxt = await _extractCalendarImageOcrWithRotation(selectedFile);
+                        if (ocrTxt) fd.append('extractedText', ocrTxt);
+                    } else if (isPdf) {
+                        try {
+                            if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Scanning PDF...';
+                            const prevFd = new FormData();
+                            prevFd.append('file', selectedFile);
+                            const prevRes = await apiFetch('/api/academic-calendar/render-preview', { method: 'POST', body: prevFd });
+                            if (prevRes?.ok) {
+                                const prevData = await prevRes.json().catch(() => null);
+                                if (prevData?.imageDataUrl) {
+                                    const ocrTxt = await _extractCalendarImageOcrWithRotation(prevData.imageDataUrl);
+                                    if (ocrTxt) fd.append('extractedText', ocrTxt);
+                                }
+                            }
+                        } catch (pdfErr) { console.warn('PDF preview OCR skipped:', pdfErr); }
+                    }
                 }
                 if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Uploading...';
             }
@@ -27786,19 +27872,33 @@ async function initSubstitutionModal() {
                 btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Extracting...';
             }
             let extractedText = '';
+            let cellAnnotationsJson = '';
             if (_acadCalActiveRecord.hasFile && typeof Tesseract !== 'undefined') {
                 try {
-                    const fRes = await apiFetch(`/api/academic-calendar/${encodeURIComponent(_acadCalActiveRecord.id)}/preview-image`);
-                    if (fRes?.ok) {
-                        const blob = await fRes.blob();
-                        extractedText = await _extractCalendarImageOcrWithRotation(blob);
+                    const prepRes = await apiFetch(`/api/academic-calendar/${encodeURIComponent(_acadCalActiveRecord.id)}/prepare-ocr`);
+                    if (prepRes?.ok) {
+                        const prepData = await prepRes.json().catch(() => null);
+                        if (Array.isArray(prepData?.cells) && prepData.cells.length > 0) {
+                            const cellOcr = await _recognizePreparedCalendarCells(prepData, btn);
+                            extractedText = cellOcr.extractedText || '';
+                            if (cellOcr.cellAnnotations.length > 0) {
+                                cellAnnotationsJson = JSON.stringify(cellOcr.cellAnnotations);
+                            }
+                        }
+                    }
+                    if (!cellAnnotationsJson) {
+                        const fRes = await apiFetch(`/api/academic-calendar/${encodeURIComponent(_acadCalActiveRecord.id)}/preview-image`);
+                        if (fRes?.ok) {
+                            const blob = await fRes.blob();
+                            extractedText = await _extractCalendarImageOcrWithRotation(blob);
+                        }
                     }
                 } catch (ocrErr) { console.warn('Stored calendar preview OCR skipped:', ocrErr); }
             }
             const res = await apiFetch(`/api/academic-calendar/${encodeURIComponent(_acadCalActiveRecord.id)}/reextract`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ extractedText })
+                body: JSON.stringify({ extractedText, cellAnnotationsJson })
             });
             if (!res || !res.ok) throw new Error('Failed to re-extract holidays from file.');
             window._coverageHistoryCache = null;

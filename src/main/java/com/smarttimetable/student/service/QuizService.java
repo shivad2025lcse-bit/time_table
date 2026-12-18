@@ -75,7 +75,7 @@ public class QuizService {
                 if (!seenStems.add(stem)) continue;
                 QuizQuestion q = new QuizQuestion();
                 q.setQuestionText(dto.questionText.trim());
-                q.setType(dto.type);
+                q.setType(dto.type != null && !dto.type.isBlank() ? dto.type.trim() : "MCQ");
                 q.setOptions(dto.options);
                 q.setCorrectAnswer(dto.correctAnswer);
                 q.setMarks(dto.marks != null ? dto.marks : 10);
@@ -126,6 +126,7 @@ public class QuizService {
                 : 0;
         int totalAwardedMarks = 0;
         java.util.Set<Long> seenQuestionIds = new java.util.HashSet<>();
+        List<StudentAnswer> persistedAnswers = new java.util.ArrayList<>();
 
         for (StudentAnswer answer : answers) {
             if (answer.getQuestion() == null || answer.getQuestion().getId() == null) {
@@ -162,40 +163,45 @@ public class QuizService {
             }
 
             totalAwardedMarks += answer.getMarksAwarded();
-            answerRepository.save(answer);
+            persistedAnswers.add(answerRepository.save(answer));
         }
         
         submission.setTotalScore(totalAwardedMarks);
         double percentage = totalMaxMarks > 0 ? ((double) totalAwardedMarks / totalMaxMarks) * 100 : 0;
         submission.setPercentage(percentage);
 
-        // Update Topic Performance
-        java.util.Map<String, int[]> topicStats = new java.util.HashMap<>();
-        for (StudentAnswer answer : answers) {
-            String topic = answer.getQuestion().getTopicConcept();
-            if (topic == null || topic.isEmpty()) topic = "General";
-            topicStats.putIfAbsent(topic, new int[]{0, 0}); // [correct, total]
-            topicStats.get(topic)[1]++;
+        // Update Topic Performance from deduplicated saved answers using case-insensitive topic keys
+        java.util.Map<String, String> topicDisplayMap = new java.util.LinkedHashMap<>();
+        java.util.Map<String, int[]> topicStats = new java.util.LinkedHashMap<>();
+        for (StudentAnswer answer : persistedAnswers) {
+            String rawTopic = answer.getQuestion().getTopicConcept();
+            String topic = (rawTopic == null || rawTopic.isBlank()) ? "General" : rawTopic.trim();
+            String topicKey = topic.toLowerCase(java.util.Locale.ROOT);
+            topicDisplayMap.putIfAbsent(topicKey, topic);
+            topicStats.putIfAbsent(topicKey, new int[]{0, 0}); // [correct, total]
+            topicStats.get(topicKey)[1]++;
             if (Boolean.TRUE.equals(answer.getIsCorrect())) {
-                topicStats.get(topic)[0]++;
+                topicStats.get(topicKey)[0]++;
             }
         }
 
-        List<TopicPerformance> existingPerformances = topicPerformanceRepository.findByStudentId(studentId);
+        List<TopicPerformance> existingPerformances = new java.util.ArrayList<>(topicPerformanceRepository.findByStudentId(studentId));
         String quizSubject = (quiz.getSubjectName() != null && !quiz.getSubjectName().isBlank()) ? quiz.getSubjectName().trim() : "General";
         for (java.util.Map.Entry<String, int[]> entry : topicStats.entrySet()) {
-            String topic = entry.getKey();
+            String topicKey = entry.getKey();
+            String topic = topicDisplayMap.getOrDefault(topicKey, topicKey);
             int correct = entry.getValue()[0];
             int total = entry.getValue()[1];
             double currentScore = ((double) correct / total) * 100;
 
             TopicPerformance tp = existingPerformances.stream()
-                .filter(p -> p.getTopicName() != null && p.getTopicName().equalsIgnoreCase(topic)
-                        && (p.getSubjectName() == null || p.getSubjectName().equalsIgnoreCase(quizSubject)))
+                .filter(p -> p.getTopicName() != null && p.getTopicName().trim().equalsIgnoreCase(topic)
+                        && (p.getSubjectName() == null || p.getSubjectName().trim().equalsIgnoreCase(quizSubject)))
                 .findFirst()
                 .orElse(new TopicPerformance());
 
-            if (tp.getId() == null) {
+            boolean isNewTp = tp.getId() == null;
+            if (isNewTp) {
                 tp.setStudent(student);
                 tp.setTopicName(topic);
                 tp.setSubjectName(quizSubject);
@@ -210,12 +216,14 @@ public class QuizService {
             else if (tp.getPercentage() >= 50) tp.setCompetencyLevel("Developing");
             else tp.setCompetencyLevel("Needs Improvement");
 
-            topicPerformanceRepository.save(tp);
+            TopicPerformance savedTp = topicPerformanceRepository.save(tp);
+            if (isNewTp) existingPerformances.add(savedTp);
         }
         
-        if (percentage < 50.0) {
-            List<StudentAnswer> incorrect = answerRepository.findBySubmissionId(submission.getId())
-                .stream().filter(a -> a.getIsCorrect() == null || !a.getIsCorrect())
+        double passingPct = quiz.getPassingPercentage() != null ? quiz.getPassingPercentage() : 50.0;
+        if (percentage < passingPct) {
+            List<StudentAnswer> incorrect = persistedAnswers.stream()
+                .filter(a -> a.getIsCorrect() == null || !a.getIsCorrect())
                 .collect(Collectors.toList());
             String analysis = aiEvaluationService.analyzeWeakness(incorrect);
             if (analysis != null && analysis.length() > 1950) {
@@ -232,8 +240,10 @@ public class QuizService {
     }
 
     public List<QuizSubmission> getWeakStudentsForQuiz(Long quizId) {
+        Quiz quiz = quizRepository.findById(quizId).orElse(null);
+        double passingPct = (quiz != null && quiz.getPassingPercentage() != null) ? quiz.getPassingPercentage() : 50.0;
         return submissionRepository.findByQuizId(quizId)
-            .stream().filter(s -> s.getPercentage() != null && s.getPercentage() < 50.0)
+            .stream().filter(s -> s.getPercentage() != null && s.getPercentage() < passingPct)
             .collect(Collectors.toList());
     }
 

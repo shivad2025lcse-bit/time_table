@@ -34,11 +34,13 @@ public class JwtFilter extends OncePerRequestFilter {
         String jwtToken = null;
 
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
-            jwtToken = authHeader.substring(7);
-            try {
-                username = jwtUtil.extractUsername(jwtToken);
-            } catch (Exception e) {
-                logger.error("Unable to extract JWT token or token expired", e);
+            jwtToken = authHeader.substring(7).trim();
+            if (!jwtToken.isEmpty()) {
+                try {
+                    username = jwtUtil.extractUsername(jwtToken);
+                } catch (Exception e) {
+                    logger.debug("Unable to extract JWT token or token expired: " + e.getMessage());
+                }
             }
         }
 
@@ -46,7 +48,7 @@ public class JwtFilter extends OncePerRequestFilter {
             try {
                 UserDetails userDetails = this.userDetailsService.loadUserByUsername(username);
 
-                if (userDetails.isEnabled() && jwtUtil.validateToken(jwtToken, userDetails)) {
+                if (jwtUtil.validateToken(jwtToken, userDetails)) {
                     UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
                             userDetails, null, userDetails.getAuthorities());
                     authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

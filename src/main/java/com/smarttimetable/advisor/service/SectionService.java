@@ -58,8 +58,12 @@ public class SectionService {
         return opt;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public Section saveSection(Section section) {
-        if (section != null && section.getSectionName() != null) {
+        if (section == null) {
+            throw new IllegalArgumentException("Section payload must not be null.");
+        }
+        if (section.getSectionName() != null) {
             String normalized = normalizeSectionName(section.getSectionName());
             section.setSectionName(normalized);
             Optional<Section> existing = sectionRepository.findBySectionName(normalized)
@@ -93,6 +97,9 @@ public class SectionService {
 
     @Transactional
     public void deleteSection(Long id) {
+        if (studentRepository != null && id != null && studentRepository.countBySectionId(id) > 0) {
+            throw new IllegalStateException("Cannot delete section while students remain enrolled in it. Reassign or remove students first.");
+        }
         if (timetableRepository != null) {
             timetableRepository.deleteBySectionId(id);
         }

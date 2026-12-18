@@ -62,7 +62,7 @@ public class EmailSubscriptionService {
             throw new IllegalStateException("Too many invalid OTP attempts. Try again in " + mins + " minute(s).");
         }
 
-        if (sub.getOtpLastSentAt() != null && email.equalsIgnoreCase(sub.getEmail())) {
+        if (sub.getOtpLastSentAt() != null) {
             long elapsed = Duration.between(sub.getOtpLastSentAt(), now).getSeconds();
             if (elapsed < RESEND_COOLDOWN_SECONDS) {
                 long remaining = RESEND_COOLDOWN_SECONDS - elapsed;
@@ -160,6 +160,9 @@ public class EmailSubscriptionService {
     public Map<String, Object> toggleNotifications(User user, boolean enabled) {
         EmailSubscription sub = subscriptionRepository.findByUserId(user.getId())
                 .orElseThrow(() -> new IllegalArgumentException("Please register and verify your email address first."));
+        if (!sub.isVerified()) {
+            throw new IllegalStateException("Please verify your email address via OTP before toggling notifications.");
+        }
         sub.setNotificationsEnabled(enabled);
         sub = subscriptionRepository.save(sub);
         Map<String, Object> res = toResponseMap(user, sub);

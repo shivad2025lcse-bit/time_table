@@ -91,6 +91,10 @@ public class TeacherService {
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     public Teacher updateTeacherDetails(Teacher existing, Teacher teacherDetails) {
+        if (existing == null || teacherDetails == null) {
+            throw new IllegalArgumentException("Teacher record and update details are required.");
+        }
+        assertNotStudentAccount(existing);
         if (teacherDetails.getEmployeeId() != null && !teacherDetails.getEmployeeId().isEmpty()) {
             existing.setEmployeeId(teacherDetails.getEmployeeId().trim());
         }

@@ -3387,12 +3387,24 @@ class TemporaryTimetableAndEmailTests {
                 java.time.LocalDate.of(2027, 1, 15),
                 java.time.LocalDate.of(2027, 2, 20)
         );
+        java.util.Set<java.time.LocalDate> yellowDates = java.util.Set.of(
+                java.time.LocalDate.of(2026, 12, 7),
+                java.time.LocalDate.of(2026, 12, 14),
+                java.time.LocalDate.of(2027, 1, 4),
+                java.time.LocalDate.of(2027, 2, 6)
+        );
         for (int m = 0; m < yms.length; m++) {
             java.time.YearMonth ym = yms[m];
             int off = ym.atDay(1).getDayOfWeek().getValue() - 1;
             for (int d = 1; d <= ym.lengthOfMonth(); d++) {
-                if (greenDates.contains(ym.atDay(d))) {
+                java.time.LocalDate dt = ym.atDay(d);
+                if (greenDates.contains(dt)) {
                     int r = off + d - 1;
+                    g.setColor(new java.awt.Color(92, 168, 92));
+                    g.fillRect(mCols[m][1] + 2, yHdrBot + r * rowH + 2, mCols[m][2] - mCols[m][1] - 4, rowH - 4);
+                } else if (yellowDates.contains(dt)) {
+                    int r = off + d - 1;
+                    g.setColor(new java.awt.Color(248, 224, 64));
                     g.fillRect(mCols[m][1] + 2, yHdrBot + r * rowH + 2, mCols[m][2] - mCols[m][1] - 4, rowH - 4);
                 }
             }
@@ -3474,6 +3486,70 @@ class TemporaryTimetableAndEmailTests {
                             .header("Authorization", "Bearer " + jwtFor(adminUser)))
                     .andExpect(status().isOk())
                     .andExpect(content().contentType(MediaType.IMAGE_PNG));
+
+            // Prepare-OCR endpoint returns cropped colored (green + yellow + vacation) cell regions
+            String prepJson = mockMvc.perform(get("/api/academic-calendar/" + calId + "/prepare-ocr")
+                            .header("Authorization", "Bearer " + jwtFor(adminUser)))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            var prepNode = new com.fasterxml.jackson.databind.ObjectMapper().readTree(prepJson);
+            assertThat(prepNode.get("cells").isArray()).isTrue();
+            assertThat(prepNode.get("matrixStartDate").asText()).isEqualTo("2026-12-01");
+            assertThat(prepNode.get("matrixEndDate").asText()).isEqualTo("2027-02-28");
+            java.util.Set<String> detectedYellow = new java.util.HashSet<>();
+            java.util.Set<String> detectedGreen = new java.util.HashSet<>();
+            for (var cNode : prepNode.get("cells")) {
+                if ("YELLOW".equals(cNode.get("kind").asText())) detectedYellow.add(cNode.get("date").asText());
+                if ("HOLIDAY".equals(cNode.get("kind").asText())) detectedGreen.add(cNode.get("date").asText());
+            }
+            assertThat(detectedYellow).contains("2026-12-07", "2026-12-14", "2027-01-04", "2027-02-06");
+            assertThat(detectedGreen).contains("2026-12-25", "2027-01-15", "2027-02-20");
+
+            // Re-extract with cell-level OCR annotations covering year opening dates & 1st Sat working override
+            String annotationsJson = "["
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-15\",\"endDate\":\"2027-01-15\",\"text\":\"Pongal Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-02-20\",\"endDate\":\"2027-02-20\",\"text\":\"Saturday Holiday (for students)\"},"
+                    + "{\"kind\":\"VACATION\",\"date\":\"2026-12-26\",\"endDate\":\"2027-01-03\",\"text\":\"Winter Vacation for Students and Staffs from 25.12.2026 to 03.01.2027\"},"
+                    + "{\"kind\":\"YELLOW\",\"date\":\"2026-12-07\",\"endDate\":\"2026-12-07\",\"text\":\"Reopening of Classes for IV Years\"},"
+                    + "{\"kind\":\"YELLOW\",\"date\":\"2026-12-14\",\"endDate\":\"2026-12-14\",\"text\":\"Commencement of II Year Classes / HOD Meeting with II Yrs\"},"
+                    + "{\"kind\":\"YELLOW\",\"date\":\"2027-01-04\",\"endDate\":\"2027-01-04\",\"text\":\"Commencement of III Year Classes / HOD Meeting with III Yrs\"},"
+                    + "{\"kind\":\"YELLOW\",\"date\":\"2027-02-06\",\"endDate\":\"2027-02-06\",\"text\":\"III Yr Parents Meeting\"}"
+                    + "]";
+            mockMvc.perform(post("/api/academic-calendar/" + calId + "/reextract")
+                            .header("Authorization", "Bearer " + jwtFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(
+                                    Map.of("cellAnnotationsJson", annotationsJson))))
+                    .andExpect(status().isOk());
+
+            com.smarttimetable.admin.entity.AcademicCalendar annotated = academicCalendarService.getCalendarById(calId).orElseThrow();
+            var dtoMap = academicCalendarService.toDto(annotated);
+            @SuppressWarnings("unchecked")
+            Map<String, String> yrStarts = (Map<String, String>) dtoMap.get("yearStartDates");
+            assertThat(yrStarts).containsEntry("4", "2026-12-07");
+            assertThat(yrStarts).containsEntry("2", "2026-12-14");
+            assertThat(yrStarts).containsEntry("3", "2027-01-04");
+
+            // On 2026-12-18 (Fri): Year 2 & Year 4 are open; Year 3 has not commenced yet
+            assertThat(academicCalendarService.evaluateWorkingDayForSection(annotated, java.time.LocalDate.of(2026, 12, 18), "II CSE C").get("workingDay")).isEqualTo(true);
+            assertThat(academicCalendarService.evaluateWorkingDayForSection(annotated, java.time.LocalDate.of(2026, 12, 18), "IV CSE A").get("workingDay")).isEqualTo(true);
+            Map<String, Object> yr3Dec18 = academicCalendarService.evaluateWorkingDayForSection(annotated, java.time.LocalDate.of(2026, 12, 18), "III CSE A");
+            assertThat(yr3Dec18.get("workingDay")).isEqualTo(false);
+            assertThat(String.valueOf(yr3Dec18.get("reason"))).contains("2027-01-04");
+
+            // On 2027-01-04 (Mon): Year 3 opens cleanly as a working day
+            assertThat(academicCalendarService.evaluateWorkingDayForSection(annotated, java.time.LocalDate.of(2027, 1, 4), "III CSE A").get("workingDay")).isEqualTo(true);
+
+            // On 2027-02-06 (1st Saturday): Yellow "III Yr Parents Meeting" makes it working for Year 3, holiday for Year 2
+            Map<String, Object> yr3Feb6 = academicCalendarService.evaluateWorkingDayForSection(annotated, java.time.LocalDate.of(2027, 2, 6), "III CSE A");
+            assertThat(yr3Feb6.get("workingDay")).isEqualTo(true);
+            assertThat(String.valueOf(yr3Feb6.get("reason"))).contains("Parents Meeting");
+            assertThat(academicCalendarService.evaluateWorkingDayForSection(annotated, java.time.LocalDate.of(2027, 2, 6), "II CSE C").get("workingDay")).isEqualTo(false);
+
+            // On 2027-02-20: Green Saturday Holiday (for students) retains specific label
+            Map<String, Object> feb20Eval = academicCalendarService.evaluateWorkingDayForSection(annotated, java.time.LocalDate.of(2027, 2, 20), "II CSE C");
+            assertThat(feb20Eval.get("workingDay")).isEqualTo(false);
+            assertThat(String.valueOf(feb20Eval.get("reason"))).contains("Saturday Holiday");
 
             // Simulate pre-existing DB calendar with empty holidaysJson=[] -> backfill populates it
             academicCalendarService.updateCalendar(calId, Map.of("holidays", List.of()));
