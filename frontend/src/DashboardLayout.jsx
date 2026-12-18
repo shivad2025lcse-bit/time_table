@@ -2332,6 +2332,15 @@ export default function DashboardLayout() {
                                                             </select>
                                                         </div>
                                                         <div className="col-lg-2 col-md-4">
+                                                            <label className="form-label small text-muted mb-1" htmlFor="covHistCategoryFilter">Period Type</label>
+                                                            <select id="covHistCategoryFilter" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()}>
+                                                                <option value="ALL">All Types (Normal + Lab + Project)</option>
+                                                                <option value="NORMAL">Normal Class</option>
+                                                                <option value="LAB">Lab</option>
+                                                                <option value="PROJECT">Project</option>
+                                                            </select>
+                                                        </div>
+                                                        <div className="col-lg-2 col-md-4">
                                                             <label className="form-label small text-muted mb-1" htmlFor="covHistClassFilter">Class / Year / Dept</label>
                                                             <select id="covHistClassFilter" className="form-select form-select-sm bg-dark text-white border-secondary" onChange={() => window.renderCoverageHistory?.()}>
                                                                 <option value="ALL">All Classes</option>
@@ -2364,6 +2373,16 @@ export default function DashboardLayout() {
                                                         <button type="button" id="covHistToggleClassBreakdownBtn" className="btn btn-xs btn-outline-primary py-1 px-2 fw-semibold" onClick={() => window.toggleCoverageHistoryClassSummary?.()}>
                                                             <i className="fa-solid fa-layer-group me-1"></i> Year / Dept / Section Breakdown
                                                         </button>
+                                                    </div>
+
+                                                    <div id="covHistCategoryStrip" className="d-flex flex-wrap align-items-center justify-content-between gap-2 p-2 px-3 rounded border border-secondary bg-dark mb-3">
+                                                        <div className="d-flex flex-wrap align-items-center gap-2">
+                                                            <span className="small fw-semibold text-info me-1">
+                                                                <i className="fa-solid fa-shapes me-1"></i>Covered Period Separation:
+                                                            </span>
+                                                            <div id="covHistCategoryBadgesContainer" className="d-flex flex-wrap gap-2"></div>
+                                                        </div>
+                                                        <small className="text-muted">Click Normal Class, Lab, or Project to filter class-wise &amp; detailed records</small>
                                                     </div>
 
                                                     <div id="coverageHistoryFacultySummary" className="mb-4">

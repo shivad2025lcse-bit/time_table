@@ -24830,6 +24830,20 @@ async function initSubstitutionModal() {
             .filter(Boolean);
     }
 
+    function _classifyCoveragePeriodCategory(subject, rowType) {
+        if (rowType === 'LEAVE_ABSENT') {
+            return { periodCategory: 'LEAVE', periodCategoryLabel: 'Leave / Unavailable' };
+        }
+        const s = String(subject || '').toLowerCase();
+        if (/\bprojects?\b|\bproject\b/i.test(s)) {
+            return { periodCategory: 'PROJECT', periodCategoryLabel: 'Project' };
+        }
+        if (/\blabs?\b|\bpractical\b|\blaboratory\b|\bworkshop\b|fsdlab|oslab|cclab|cnlab|dbmslab|daalab|selab/i.test(s)) {
+            return { periodCategory: 'LAB', periodCategoryLabel: 'Lab' };
+        }
+        return { periodCategory: 'NORMAL', periodCategoryLabel: 'Normal Class' };
+    }
+
     function _computeFacultyCoverageHistoryModel(params) {
         const {
             role,
@@ -24846,6 +24860,7 @@ async function initSubstitutionModal() {
             selectedFacultyKey = 'ALL',
             selectedSectionName = 'ALL',
             roleFilter = 'ALL',
+            categoryFilter = 'ALL',
             dateFilter = '',
             dateFromFilter = '',
             dateToFilter = '',
@@ -25401,11 +25416,17 @@ async function initSubstitutionModal() {
             }
         });
 
-        const normalizedRows = [...normalizedSubRows, ...leaveAbsentRows, ...ownPeriodRows].filter(Boolean).sort((a, b) => {
-            const dCmp = String(b.date).localeCompare(String(a.date));
-            if (dCmp !== 0) return dCmp;
-            return (b.pIdx || 0) - (a.pIdx || 0);
-        });
+        const normalizedRows = [...normalizedSubRows, ...leaveAbsentRows, ...ownPeriodRows]
+            .filter(Boolean)
+            .map(r => ({
+                ...r,
+                ..._classifyCoveragePeriodCategory(r.subject, r.rowType)
+            }))
+            .sort((a, b) => {
+                const dCmp = String(b.date).localeCompare(String(a.date));
+                if (dCmp !== 0) return dCmp;
+                return (b.pIdx || 0) - (a.pIdx || 0);
+            });
 
         // Scope rows by role: FACULTY sees strictly their own records; ADMIN sees all (or selected faculty)
         const myKey = myTeacher ? _teacherKey(myTeacher) : '';
@@ -25487,9 +25508,31 @@ async function initSubstitutionModal() {
             periodsCovered: yearCountsMap.get(y) || 0
         }));
 
+        const normalizedCatFilter = String(categoryFilter || 'ALL').trim().toUpperCase();
+        const matchesCatFilter = (r) => {
+            if (!normalizedCatFilter || normalizedCatFilter === 'ALL') return true;
+            return String(r.periodCategory || '').toUpperCase() === normalizedCatFilter;
+        };
+
+        const categorySummaryCounts = { ALL: 0, NORMAL: 0, LAB: 0, PROJECT: 0 };
+        countedRows
+            .filter(isCoveredRowForScope)
+            .filter(r => !queryLower || [
+                r.date, r.periodLabel, r.section, r.className, r.classSemLabel,
+                r.department, r.sectionIdentifier, r.venue, r.subject,
+                r.absentName, r.subName, r.handledByName, r.reason, r.periodCategoryLabel
+            ].some(value => String(value || '').toLowerCase().includes(queryLower)))
+            .forEach(r => {
+                categorySummaryCounts.ALL++;
+                if (r.periodCategory === 'NORMAL') categorySummaryCounts.NORMAL++;
+                else if (r.periodCategory === 'LAB') categorySummaryCounts.LAB++;
+                else if (r.periodCategory === 'PROJECT') categorySummaryCounts.PROJECT++;
+            });
+
         const classSummaryMap = new Map();
         countedRows
             .filter(isCoveredRowForScope)
+            .filter(matchesCatFilter)
             .filter(r => !queryLower || [
                 r.date,
                 r.periodLabel,
@@ -25503,7 +25546,8 @@ async function initSubstitutionModal() {
                 r.absentName,
                 r.subName,
                 r.handledByName,
-                r.reason
+                r.reason,
+                r.periodCategoryLabel
             ].some(value => String(value || '').toLowerCase().includes(queryLower)))
             .forEach(r => {
                 const scopeFacKey = roleFilter === 'COVERED_FOR' ? r.absentKey : r.handledByKey;
@@ -25524,6 +25568,9 @@ async function initSubstitutionModal() {
                         subjectsCovered: '',
                         ownCount: 0,
                         subCount: 0,
+                        normalCount: 0,
+                        labCount: 0,
+                        projectCount: 0,
                         periodsCovered: 0
                     });
                 }
@@ -25531,6 +25578,9 @@ async function initSubstitutionModal() {
                 if (r.subject && r.subject !== '-') entry.subjectsSet.add(r.subject);
                 if (r.rowType === 'OWN_PERIOD') entry.ownCount++;
                 else entry.subCount++;
+                if (r.periodCategory === 'NORMAL') entry.normalCount++;
+                else if (r.periodCategory === 'LAB') entry.labCount++;
+                else if (r.periodCategory === 'PROJECT') entry.projectCount++;
                 entry.periodsCovered++;
             });
         const classSummaryRows = Array.from(classSummaryMap.values())
@@ -25568,11 +25618,21 @@ async function initSubstitutionModal() {
                     coveredByCount: 0,
                     coveredForCount: 0,
                     absentLeaveCount: 0,
+                    normalCount: 0,
+                    labCount: 0,
+                    projectCount: 0,
                     totalCoveredCount: 0,
                     totalCount: 0
                 });
             }
             return summaryMap.get(key);
+        };
+
+        const _addCategoryToSummary = (entry, periodCategory) => {
+            if (!entry) return;
+            if (periodCategory === 'NORMAL') entry.normalCount++;
+            else if (periodCategory === 'LAB') entry.labCount++;
+            else if (periodCategory === 'PROJECT') entry.projectCount++;
         };
 
         if (isAdmin) {
@@ -25587,6 +25647,7 @@ async function initSubstitutionModal() {
                         ownEntry.ownCoveredCount++;
                         ownEntry.totalCoveredCount++;
                         ownEntry.totalCount++;
+                        _addCategoryToSummary(ownEntry, r.periodCategory);
                     }
                 } else if (r.rowType === 'LEAVE_ABSENT') {
                     if (roleFilter === 'OWN_HANDLED' || roleFilter === 'COVERED_BY') return;
@@ -25603,6 +25664,7 @@ async function initSubstitutionModal() {
                             subEntry.coveredByCount++;
                             subEntry.totalCoveredCount++;
                             subEntry.totalCount++;
+                            _addCategoryToSummary(subEntry, r.periodCategory);
                         }
                     }
                     if (roleFilter !== 'COVERED_BY') {
@@ -25620,7 +25682,10 @@ async function initSubstitutionModal() {
             countedRows.forEach(r => {
                 if (r.rowType === 'OWN_PERIOD') {
                     if (roleFilter === 'COVERED_BY' || roleFilter === 'COVERED_FOR') return;
-                    if (_doesRecordMatchTeacher(r.handledByName, myTeacher, loggedInName)) myEntry.ownCoveredCount++;
+                    if (_doesRecordMatchTeacher(r.handledByName, myTeacher, loggedInName)) {
+                        myEntry.ownCoveredCount++;
+                        _addCategoryToSummary(myEntry, r.periodCategory);
+                    }
                 } else if (r.rowType === 'LEAVE_ABSENT') {
                     if (roleFilter === 'OWN_HANDLED' || roleFilter === 'COVERED_BY') return;
                     if (_doesRecordMatchTeacher(r.absentName, myTeacher, loggedInName)) {
@@ -25628,7 +25693,10 @@ async function initSubstitutionModal() {
                     }
                 } else {
                     if (roleFilter === 'OWN_HANDLED') return;
-                    if (roleFilter !== 'COVERED_FOR' && _doesRecordMatchTeacher(r.subName, myTeacher, loggedInName)) myEntry.coveredByCount++;
+                    if (roleFilter !== 'COVERED_FOR' && _doesRecordMatchTeacher(r.subName, myTeacher, loggedInName)) {
+                        myEntry.coveredByCount++;
+                        _addCategoryToSummary(myEntry, r.periodCategory);
+                    }
                     if (roleFilter !== 'COVERED_BY' && _doesRecordMatchTeacher(r.absentName, myTeacher, loggedInName)) myEntry.coveredForCount++;
                 }
             });
@@ -25704,6 +25772,10 @@ async function initSubstitutionModal() {
             }
         }
 
+        if (normalizedCatFilter && normalizedCatFilter !== 'ALL') {
+            detailRows = detailRows.filter(matchesCatFilter);
+        }
+
         if (queryLower) {
             detailRows = detailRows.filter(r =>
                 r.date.toLowerCase().includes(queryLower) ||
@@ -25718,7 +25790,8 @@ async function initSubstitutionModal() {
                 r.absentName.toLowerCase().includes(queryLower) ||
                 r.subName.toLowerCase().includes(queryLower) ||
                 r.handledByName.toLowerCase().includes(queryLower) ||
-                r.reason.toLowerCase().includes(queryLower)
+                r.reason.toLowerCase().includes(queryLower) ||
+                String(r.periodCategoryLabel || '').toLowerCase().includes(queryLower)
             );
         }
 
@@ -25726,12 +25799,14 @@ async function initSubstitutionModal() {
             summaryRows,
             classSummaryRows,
             yearSummaryRows,
+            categorySummaryCounts,
             detailRows,
             isAdmin,
             excludedCount,
             activeAcademicCalendar,
             useAssignedTimetable,
             selectedSectionName,
+            categoryFilter: normalizedCatFilter,
             synthStart,
             synthEnd
         };
@@ -25742,6 +25817,14 @@ async function initSubstitutionModal() {
     window.selectCoverageHistoryFaculty = function (facultyKey) {
         const sel = document.getElementById('covHistFacultyFilter');
         if (sel) sel.value = facultyKey || 'ALL';
+        window.renderCoverageHistory?.();
+    };
+
+    window.selectCoverageHistoryFacultyAndCat = function (facultyKey, cat) {
+        const sel = document.getElementById('covHistFacultyFilter');
+        if (sel && facultyKey) sel.value = facultyKey;
+        const catSel = document.getElementById('covHistCategoryFilter');
+        if (catSel) catSel.value = String(cat || 'ALL').toUpperCase();
         window.renderCoverageHistory?.();
     };
 
@@ -25853,13 +25936,14 @@ async function initSubstitutionModal() {
         const selectedFacultyKey = facSelect ? facSelect.value : 'ALL';
         const selectedSectionName = classSelect ? classSelect.value : 'ALL';
         const roleFilter = document.getElementById('covHistRoleFilter')?.value || 'ALL';
+        const categoryFilter = document.getElementById('covHistCategoryFilter')?.value || 'ALL';
         const dateFromFilter = document.getElementById('covHistDateFilter')?.value || '';
         const dateToFilter = document.getElementById('covHistToDateFilter')?.value || '';
         const searchQuery = document.getElementById('covHistSearchInput')?.value || '';
         const showExcludedHolidays = Boolean(document.getElementById('covHistShowExcludedCheck')?.checked);
 
         const useAssignedTimetable = document.getElementById('covHistUseAssignedTtCheck')?.checked !== false;
-        const { summaryRows, classSummaryRows, yearSummaryRows, detailRows, isAdmin, excludedCount, activeAcademicCalendar, synthStart, synthEnd } = _computeFacultyCoverageHistoryModel({
+        const { summaryRows, classSummaryRows, yearSummaryRows, categorySummaryCounts, detailRows, isAdmin, excludedCount, activeAcademicCalendar, synthStart, synthEnd } = _computeFacultyCoverageHistoryModel({
             role: currentUserRole,
             myTeacher: state.myTeacher,
             teachers: state.teachers,
@@ -25875,6 +25959,7 @@ async function initSubstitutionModal() {
             selectedFacultyKey,
             selectedSectionName,
             roleFilter,
+            categoryFilter,
             dateFromFilter,
             dateToFilter,
             searchQuery
@@ -25911,7 +25996,23 @@ async function initSubstitutionModal() {
             }).join('');
         }
 
-        const showClassSummary = roleFilter === 'CLASS_WISE' || roleFilter === 'COVERED_BY' || roleFilter === 'OWN_HANDLED' || (selectedSectionName && selectedSectionName !== 'ALL');
+        const catBadgesEl = document.getElementById('covHistCategoryBadgesContainer');
+        if (catBadgesEl && categorySummaryCounts) {
+            const catItems = [
+                { key: 'ALL', label: 'All Covered', count: categorySummaryCounts.ALL || 0, activeCls: 'btn-info text-dark fw-bold', inactiveCls: 'btn-outline-info', badgeCls: 'bg-dark text-white' },
+                { key: 'NORMAL', label: 'Normal Class', count: categorySummaryCounts.NORMAL || 0, activeCls: 'btn-primary fw-bold', inactiveCls: 'btn-outline-primary', badgeCls: 'bg-primary' },
+                { key: 'LAB', label: 'Lab', count: categorySummaryCounts.LAB || 0, activeCls: 'btn-success fw-bold', inactiveCls: 'btn-outline-success', badgeCls: 'bg-success' },
+                { key: 'PROJECT', label: 'Project', count: categorySummaryCounts.PROJECT || 0, activeCls: 'btn-warning text-dark fw-bold', inactiveCls: 'btn-outline-warning', badgeCls: 'bg-warning text-dark' }
+            ];
+            catBadgesEl.innerHTML = catItems.map(ci => {
+                const isSel = String(categoryFilter || 'ALL').toUpperCase() === ci.key;
+                return `<button type="button" class="btn btn-xs ${isSel ? ci.activeCls : ci.inactiveCls} py-1 px-2" data-cov-cat="${ci.key}" onclick="window.selectCoverageHistoryCategory?.('${ci.key}')">
+                    ${ci.label}: <span class="badge ${ci.badgeCls} ms-1">${ci.count}</span>
+                </button>`;
+            }).join('');
+        }
+
+        const showClassSummary = !isAdmin || (selectedFacultyKey && selectedFacultyKey !== 'ALL') || roleFilter === 'CLASS_WISE' || roleFilter === 'COVERED_BY' || roleFilter === 'OWN_HANDLED' || (selectedSectionName && selectedSectionName !== 'ALL');
         const summaryHeadingEl = document.getElementById('covHistSummaryHeading');
         const detailHeadingEl = document.getElementById('covHistDetailHeading');
         if (summaryHeadingEl) {
@@ -25950,7 +26051,14 @@ async function initSubstitutionModal() {
                         <td>${escapeHtml(row.classSemLabel || row.className)}</td>
                         <td><span class="badge bg-secondary">${escapeHtml(row.department)}</span></td>
                         <td>${escapeHtml(row.sectionIdentifier)}<br><small class="text-muted">${escapeHtml(row.section)}</small></td>
-                        <td><small>${escapeHtml(row.subjectsCovered || '-')}</small></td>
+                        <td>
+                            <small>${escapeHtml(row.subjectsCovered || '-')}</small>
+                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                <span class="badge bg-primary bg-opacity-75" style="font-size:0.68rem;">Normal: ${row.normalCount || 0}</span>
+                                <span class="badge bg-success bg-opacity-75" style="font-size:0.68rem;">Lab: ${row.labCount || 0}</span>
+                                <span class="badge bg-warning text-dark" style="font-size:0.68rem;">Project: ${row.projectCount || 0}</span>
+                            </div>
+                        </td>
                         <td class="text-center"><span class="badge bg-primary px-2">${row.ownCount}</span></td>
                         <td class="text-center"><span class="badge bg-success px-2">${row.subCount}</span></td>
                         <td class="text-center"><span class="badge bg-success fs-6 px-2">${row.periodsCovered}</span></td>
@@ -25958,7 +26066,15 @@ async function initSubstitutionModal() {
                 `).join('');
         }
 
-        window._lastCoverageHistoryModel = { summaryRows, classSummaryRows, detailRows, isAdmin };
+        window._lastCoverageHistoryModel = { summaryRows, classSummaryRows, categorySummaryCounts, detailRows, isAdmin };
+
+        window.selectCoverageHistoryCategory = (cat) => {
+            const catSel = document.getElementById('covHistCategoryFilter');
+            if (!catSel) return;
+            const target = String(cat || 'ALL').toUpperCase();
+            catSel.value = (catSel.value === target && target !== 'ALL') ? 'ALL' : target;
+            window.renderCoverageHistory?.();
+        };
 
         if (summaryRows.length === 0) {
             summaryBody.innerHTML = `<tr><td colspan="${isAdmin ? 9 : 8}" class="text-center text-muted py-3">No faculty coverage summary found.</td></tr>`;
@@ -25974,7 +26090,14 @@ async function initSubstitutionModal() {
                     <td><span class="badge bg-secondary">${escapeHtml(s.dept)}</span></td>
                     <td class="text-center"><span class="badge bg-primary px-2">${s.ownCoveredCount}</span></td>
                     <td class="text-center"><span class="badge bg-success px-2">${s.coveredByCount}</span></td>
-                    <td class="text-center"><span class="badge bg-success fs-6 px-2">${s.totalCoveredCount}</span></td>
+                    <td class="text-center">
+                        <div><span class="badge bg-success fs-6 px-2">${s.totalCoveredCount}</span></div>
+                        <div class="d-flex flex-wrap justify-content-center gap-1 mt-1">
+                            <span class="badge bg-primary bg-opacity-75" title="Normal Class periods" style="font-size:0.68rem;cursor:pointer;" onclick="window.selectCoverageHistoryFacultyAndCat?.('${escapeHtml(s.key)}','NORMAL')">Normal: ${s.normalCount || 0}</span>
+                            <span class="badge bg-success bg-opacity-75" title="Lab periods" style="font-size:0.68rem;cursor:pointer;" onclick="window.selectCoverageHistoryFacultyAndCat?.('${escapeHtml(s.key)}','LAB')">Lab: ${s.labCount || 0}</span>
+                            <span class="badge bg-warning text-dark" title="Project periods" style="font-size:0.68rem;cursor:pointer;" onclick="window.selectCoverageHistoryFacultyAndCat?.('${escapeHtml(s.key)}','PROJECT')">Project: ${s.projectCount || 0}</span>
+                        </div>
+                    </td>
                     <td class="text-center">
                         <span class="badge bg-warning text-dark px-2">${s.coveredForCount}</span>
                         ${s.absentLeaveCount > 0 ? `<div class="mt-1"><span class="badge bg-danger px-2" title="Marked Unavailable / Leave (Not counted)">${s.absentLeaveCount} Leave</span></div>` : ''}
@@ -26020,13 +26143,19 @@ async function initSubstitutionModal() {
                 const exclBadge = !r.isHistoryCounted
                     ? `<div><span class="badge bg-secondary mt-1">Excluded: ${escapeHtml(excludedReasons.join('; ') || 'Not counted')}</span></div>`
                     : '';
+                const catBadgeCls = r.periodCategory === 'PROJECT'
+                    ? 'bg-warning text-dark'
+                    : (r.periodCategory === 'LAB' ? 'bg-success' : (r.periodCategory === 'LEAVE' ? 'bg-danger' : 'bg-info text-dark'));
+                const catPill = r.periodCategoryLabel
+                    ? `<div class="mt-1"><span class="badge ${catBadgeCls}" style="font-size:0.68rem;">${escapeHtml(r.periodCategoryLabel)}</span></div>`
+                    : '';
                 return `
                     <tr class="${!r.isHistoryCounted ? 'opacity-75' : ''}">
                         <td class="text-nowrap">${escapeHtml(r.date)}${r.weekday ? `<br><small class="text-muted">${escapeHtml(r.weekday)}</small>` : ''}</td>
                         <td class="text-nowrap"><strong>${escapeHtml(r.periodLabel)}</strong><br><small class="text-info">${escapeHtml(r.timing)}</small></td>
                         <td><strong>${escapeHtml(r.classSemLabel || r.className)}</strong><br><small class="text-muted">Dept: ${escapeHtml(r.department)} | Section: ${escapeHtml(r.sectionIdentifier)}</small><br><small class="text-muted">${escapeHtml(r.section)}</small></td>
                         <td>${escapeHtml(r.venue)}</td>
-                        <td>${escapeHtml(r.subject)}</td>
+                        <td>${escapeHtml(r.subject)}${catPill}</td>
                         <td class="${r.rowType === 'OWN_PERIOD' ? 'text-muted' : ''}"><strong>${escapeHtml(absLabel)}</strong>${absWhyHtml}</td>
                         <td class="${r.rowType === 'OWN_PERIOD' ? 'text-primary fw-semibold' : (r.rowType === 'LEAVE_ABSENT' ? 'text-danger fw-semibold' : 'text-success fw-semibold')}">${escapeHtml(subLabel)}${subForHtml}</td>
                         <td>${escapeHtml(r.reason)}${roleTag}${exclBadge}</td>
@@ -26086,7 +26215,7 @@ async function initSubstitutionModal() {
             alert('Please wait for coverage history to load first.');
             return;
         }
-        const headers = ['Date', 'Day', 'Period', 'Timings', 'Class / Year', 'Department', 'Section', 'Venue', 'Subject', 'Absent Faculty', 'Handled By (Substitute Faculty)', 'Coverage Role', 'Reason'];
+        const headers = ['Date', 'Day', 'Period', 'Timings', 'Class / Year', 'Department', 'Section', 'Venue', 'Subject', 'Period Type', 'Absent Faculty', 'Handled By (Substitute Faculty)', 'Coverage Role', 'Reason'];
         const rows = model.detailRows.map(r => ({
             'Date': r.date || '',
             'Day': r.weekday || '',
@@ -26097,6 +26226,7 @@ async function initSubstitutionModal() {
             'Section': r.sectionIdentifier || r.section || '',
             'Venue': r.venue || '',
             'Subject': r.subject || '',
+            'Period Type': r.periodCategoryLabel || 'Normal Class',
             'Absent Faculty': r.rowType === 'OWN_PERIOD' ? '-' : (r.absentId ? `${r.absentName} (${r.absentId})` : r.absentName),
             'Handled By (Substitute Faculty)': r.handledByName || r.subName || '',
             'Coverage Role': r.coverageRole || '',
@@ -26132,7 +26262,7 @@ async function initSubstitutionModal() {
                 { label: 'Date', width: 22, value: row => `${row.date || '-'}${row.weekday ? `\n${row.weekday}` : ''}` },
                 { label: 'Period / Time', width: 24, value: row => `${row.periodLabel || '-'}\n${row.timing || '-'}` },
                 { label: 'Class / Department / Section', width: 42, value: row => `${row.classSemLabel || row.className || row.section || '-'}\nDept: ${row.department || '-'}\nSection: ${row.sectionIdentifier || '-'}` },
-                { label: 'Subject / Venue', width: 42, value: row => `Subject: ${row.subject || '-'}\nVenue: ${row.venue || '-'}` },
+                { label: 'Subject / Venue', width: 42, value: row => `Subject: ${row.subject || '-'}\nType: ${row.periodCategoryLabel || 'Normal Class'}\nVenue: ${row.venue || '-'}` },
                 { label: 'Coverage Role', width: 27, value: row => row.coverageRole || '-' },
                 { label: 'Absent Faculty', width: 36, value: row => row.rowType === 'OWN_PERIOD' ? '-' : `${row.absentName || '-'}${row.absentId ? ` (${row.absentId})` : ''}` },
                 { label: 'Handled By', width: 36, value: row => row.handledByName || row.subName || '-' },

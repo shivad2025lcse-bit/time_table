@@ -264,4 +264,84 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     expect(byShort['SS']).toBe('Soft Skills');
     expect(byShort['TWM']).toBe('Tutor Ward Meet');
   });
+
+  it('separates faculty covered periods into Normal Class, Lab, and Project per faculty and per assigned class', () => {
+    loadFrontendWithMocks();
+    const teacher = { id: 10, employeeId: 'FAC_DANU', firstName: 'R.M.', lastName: 'Danushree', displayName: 'R.M.Danushree', department: { code: 'CSE', name: 'CSE' } };
+    const sections = [
+      { id: 1, sectionName: 'II CSE C', semester: 4, year: 'II', department: { code: 'CSE', name: 'CSE' }, course: { code: 'BTECH-CSE' } },
+      { id: 2, sectionName: 'II CSE B', semester: 4, year: 'II', department: { code: 'CSE', name: 'CSE' }, course: { code: 'BTECH-CSE' } },
+    ];
+    // Synthetic weekday: Monday 2026-12-07 & Tuesday 2026-12-08
+    const cal = { title: 'Even Sem', startDate: '2026-12-07', endDate: '2026-12-08', holidays: [] };
+    const allEntries = [
+      { id: 1, sectionName: 'II CSE C', day: 'Monday', slotNumber: 1, subjectName: 'FSD (U23CS404)', roomNumber: 'SF 05', teacher },
+      { id: 2, sectionName: 'II CSE C', day: 'Monday', slotNumber: 3, subjectName: 'FSD LAB (FSDLAB)', roomNumber: 'SF 05', teacher },
+      { id: 3, sectionName: 'II CSE C', day: 'Monday', slotNumber: 4, subjectName: 'FSD LAB (FSDLAB)', roomNumber: 'SF 05', teacher },
+      { id: 4, sectionName: 'II CSE B', day: 'Tuesday', slotNumber: 5, subjectName: 'FSD PROJECT', roomNumber: 'SF 05', teacher },
+    ];
+
+    const allModel = window._computeFacultyCoverageHistoryModel({
+      role: 'ADMIN',
+      myTeacher: teacher,
+      teachers: [teacher],
+      substitutionsList: [],
+      coverageList: [],
+      sections,
+      teacherEntries: allEntries,
+      allEntries,
+      activeAcademicCalendar: cal,
+      selectedFacultyKey: 'ALL',
+      selectedSectionName: 'ALL',
+      roleFilter: 'ALL',
+      categoryFilter: 'ALL',
+      asOfDate: '2026-12-08',
+    });
+
+    expect(allModel.summaryRows).toHaveLength(1);
+    expect(allModel.summaryRows[0].totalCoveredCount).toBe(4);
+    expect(allModel.summaryRows[0].normalCount).toBe(1);
+    expect(allModel.summaryRows[0].labCount).toBe(2);
+    expect(allModel.summaryRows[0].projectCount).toBe(1);
+    expect(allModel.categorySummaryCounts).toEqual({ ALL: 4, NORMAL: 1, LAB: 2, PROJECT: 1 });
+    expect(allModel.classSummaryRows).toHaveLength(2);
+    const secC = allModel.classSummaryRows.find((r) => r.section === 'II CSE C');
+    const secB = allModel.classSummaryRows.find((r) => r.section === 'II CSE B');
+    expect(secC.normalCount).toBe(1);
+    expect(secC.labCount).toBe(2);
+    expect(secC.projectCount).toBe(0);
+    expect(secB.projectCount).toBe(1);
+
+    const labOnly = window._computeFacultyCoverageHistoryModel({
+      role: 'FACULTY',
+      myTeacher: teacher,
+      teachers: [teacher],
+      substitutionsList: [],
+      coverageList: [],
+      sections,
+      teacherEntries: allEntries,
+      allEntries,
+      activeAcademicCalendar: cal,
+      categoryFilter: 'LAB',
+      asOfDate: '2026-12-08',
+    });
+    expect(labOnly.detailRows).toHaveLength(2);
+    expect(labOnly.detailRows.every((r) => r.periodCategory === 'LAB')).toBe(true);
+
+    const projectOnly = window._computeFacultyCoverageHistoryModel({
+      role: 'FACULTY',
+      myTeacher: teacher,
+      teachers: [teacher],
+      substitutionsList: [],
+      coverageList: [],
+      sections,
+      teacherEntries: allEntries,
+      allEntries,
+      activeAcademicCalendar: cal,
+      categoryFilter: 'PROJECT',
+      asOfDate: '2026-12-08',
+    });
+    expect(projectOnly.detailRows).toHaveLength(1);
+    expect(projectOnly.detailRows[0].periodCategory).toBe('PROJECT');
+  });
 });

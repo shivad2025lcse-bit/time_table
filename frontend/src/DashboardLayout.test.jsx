@@ -272,6 +272,12 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(facultyView.container.querySelector('#covHistClearDateRangeBtn')).not.toBeNull();
     expect(facultyView.container.querySelector('#covHistYearSummaryStrip')).not.toBeNull();
     expect(facultyView.container.querySelector('#covHistYearBadgesContainer')).not.toBeNull();
+    expect(facultyView.container.querySelector('#covHistCategoryFilter')).not.toBeNull();
+    expect(facultyView.container.querySelector('#covHistCategoryFilter option[value="NORMAL"]').textContent).toBe('Normal Class');
+    expect(facultyView.container.querySelector('#covHistCategoryFilter option[value="LAB"]').textContent).toBe('Lab');
+    expect(facultyView.container.querySelector('#covHistCategoryFilter option[value="PROJECT"]').textContent).toBe('Project');
+    expect(facultyView.container.querySelector('#covHistCategoryStrip')).not.toBeNull();
+    expect(facultyView.container.querySelector('#covHistCategoryBadgesContainer')).not.toBeNull();
     expect(facultyView.container.querySelector('#covHistToggleClassBreakdownBtn')).not.toBeNull();
     cleanup();
 
