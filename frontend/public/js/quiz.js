@@ -3651,7 +3651,11 @@ window._processFacultyVoiceCommand = (rawTranscript) => {
         const form = document.getElementById('quizCreateForm');
         if (form) {
             _setVoiceStatus('Publishing quiz to selected section...');
-            form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', { cancelable: true }));
+            if (form.requestSubmit) {
+                form.requestSubmit();
+            } else {
+                form.dispatchEvent(new Event('submit', { cancelable: true }));
+            }
         }
         return;
     }

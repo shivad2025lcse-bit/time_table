@@ -217,7 +217,7 @@ export default function DashboardLayout() {
             }
         }, 600);
         return () => clearTimeout(timer);
-    }, [location.pathname]);
+    }, [location.pathname, isAdmin, isFaculty, isStudent]);
 
     return (
         <>
@@ -406,9 +406,9 @@ export default function DashboardLayout() {
                                                 if (isAdmin) {
                                                     // Add admin profile if needed
                                                 } else if (isFaculty) {
-                                                    window.openFacultyProfileModal && window.openFacultyProfileModal();
+                                                    window.openFacultyProfileModal?.();
                                                 } else if (isStudent) {
-                                                    window.openStudentProfileModal && window.openStudentProfileModal();
+                                                    window.openStudentProfileModal?.();
                                                 }
                                             }}>
                                                 <i className="fa-solid fa-user text-info"></i> My Profile
@@ -468,35 +468,35 @@ export default function DashboardLayout() {
                         <nav className="d-flex flex-column gap-2 flex-shrink-0">
                             {isAdmin && (
                                 <>
-                                    <button id="adminAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button id="adminAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageAnnouncementsModal" onClick={() => { window.renderManageAnnouncementsList && window.renderManageAnnouncementsList(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageAnnouncementsModal" onClick={() => { window.renderManageAnnouncementsList?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-bullhorn fa-fw me-3 text-success"></i> Announcements
                                     </button>
-                                    <button id="adminApproveLeavesNavBtn" className="sidebar-nav-link" onClick={() => { window.openAdminLeaveApprovalModal && window.openAdminLeaveApprovalModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button id="adminApproveLeavesNavBtn" className="sidebar-nav-link" onClick={() => { window.openAdminLeaveApprovalModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-clipboard-check fa-fw me-3 text-success"></i> Approve Faculty Leaves{' '}
                                         <span id="adminPendingLeaveNavBadge" className="badge bg-danger ms-auto d-none">0</span>
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-info"></i> Email Alerts (OTP)
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageClassAdvisorsModal" onClick={() => { window.renderManageClassAdvisors && window.renderManageClassAdvisors(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageClassAdvisorsModal" onClick={() => { window.renderManageClassAdvisors?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-user-tie fa-fw me-3 text-warning"></i> Manage Class Advisors
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageRosterModal" onClick={() => { window.openManageStudentsModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageRosterModal" onClick={() => { window.openManageStudentsModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-users-gear fa-fw me-3" style={{ color: 'var(--sece-indigo)' }}></i> Manage Roster
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminAbsentNotifModal" onClick={() => { window.renderAdminLeaveNotifications?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminAbsentNotifModal" onClick={() => { window.renderAdminLeaveNotifications?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-bell fa-fw me-3 text-warning"></i> Notifications
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#publishClassFilesModal" onClick={() => { window.openPublishClassFilesModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#publishClassFilesModal" onClick={() => { window.openPublishClassFilesModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-file-arrow-up fa-fw me-3 text-info"></i> Publish Files to Students
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminQuizAccessModal" onClick={() => { window.openAdminQuizAccessModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminQuizAccessModal" onClick={() => { window.openAdminQuizAccessModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-toggle-on fa-fw me-3 text-warning"></i> Quiz Access Control
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewFacultyModal" onClick={() => window.innerWidth <= 992 && setIsSidebarOpen(false)}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewFacultyModal" onClick={() => { if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-address-card fa-fw me-3 text-info"></i> View Faculty Details
                                     </button>
                                     <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminFacultyTimetableModal" onClick={() => { if (typeof window.openAdminFacultyTimetableModal === 'function') { window.openAdminFacultyTimetableModal(); } else { window.location.reload(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
@@ -510,49 +510,49 @@ export default function DashboardLayout() {
 
                             {isFaculty && (
                                 <>
-                                    <button id="facultyAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button id="facultyAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageStudentsModal" onClick={() => { window.openManageStudentsModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageStudentsModal" onClick={() => { window.openManageStudentsModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-users fa-fw me-3" style={{ color: '#a855f7' }}></i> Add Students
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageAnnouncementsModal" onClick={() => { window.renderManageAnnouncementsList && window.renderManageAnnouncementsList(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#manageAnnouncementsModal" onClick={() => { window.renderManageAnnouncementsList?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-bullhorn fa-fw me-3 text-success"></i> Announcements
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#assignTaskModal" onClick={() => { window.renderAssignTaskList && window.renderAssignTaskList(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#assignTaskModal" onClick={() => { window.renderAssignTaskList?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-list-check fa-fw me-3 text-primary"></i> Assign Task
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#substitutionModal" onClick={() => { window.initSubstitutionModal && window.initSubstitutionModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#substitutionModal" onClick={() => { window.initSubstitutionModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-people-arrows fa-fw me-3 text-info"></i> Availability / Sub
                                     </button>
-                                    <button type="button" className="sidebar-nav-link text-warning" onClick={() => { window.openClassAdvisorViewEntry?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button type="button" className="sidebar-nav-link text-warning" onClick={() => { window.openClassAdvisorViewEntry?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-user-tie fa-fw me-3 text-warning"></i> Class Advisor View
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewEditTimetableModal" onClick={() => { window.initAdminViewEditTimetableModal && window.initAdminViewEditTimetableModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminViewEditTimetableModal" onClick={() => { window.initAdminViewEditTimetableModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-table-list fa-fw me-3 text-primary"></i> Class Timetable (View, Edit &amp; OCR)
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#viewSectionsModal" onClick={() => { window.renderSectionsList && window.renderSectionsList(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#viewSectionsModal" onClick={() => { window.renderSectionsList?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-school fa-fw me-3 text-success"></i> Classes
                                     </button>
-                                    <button id="facultyCoverageHistoryNavBtn" className="sidebar-nav-link" onClick={() => { window.openCoverageHistoryModal && window.openCoverageHistoryModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button id="facultyCoverageHistoryNavBtn" className="sidebar-nav-link" onClick={() => { window.openCoverageHistoryModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-clock-rotate-left fa-fw me-3 text-info"></i> Coverage History
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-info"></i> Email Alerts (OTP)
                                     </button>
-                                    <button id="facultyLeaveSubFormNavBtn" className="sidebar-nav-link" onClick={() => { window.openFacultyLeaveSubFormModal && window.openFacultyLeaveSubFormModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button id="facultyLeaveSubFormNavBtn" className="sidebar-nav-link" onClick={() => { window.openFacultyLeaveSubFormModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-file-contract fa-fw me-3 text-warning"></i> Leave / Sub Form
                                     </button>
-                                    <button className="sidebar-nav-link" onClick={() => { window.openFacultyQuizModal && window.openFacultyQuizModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" onClick={() => { window.openFacultyQuizModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-clipboard-question fa-fw me-3 text-danger"></i> Manage Quizzes
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminAbsentNotifModal" onClick={() => { window.renderAdminLeaveNotifications?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#adminAbsentNotifModal" onClick={() => { window.renderAdminLeaveNotifications?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-bell fa-fw me-3 text-warning"></i> Notifications
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#publishClassFilesModal" onClick={() => { window.openPublishClassFilesModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#publishClassFilesModal" onClick={() => { window.openPublishClassFilesModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-file-arrow-up fa-fw me-3 text-info"></i> Publish Files to Students
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#myTimetableModal" onClick={() => { window.renderMyTimetable && window.renderMyTimetable(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#myTimetableModal" onClick={() => { window.renderMyTimetable?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-regular fa-calendar fa-fw me-3 text-primary"></i> Timetable
                                     </button>
                                 </>
@@ -560,28 +560,28 @@ export default function DashboardLayout() {
 
                             {isStudent && (
                                 <>
-                                    <button id="studentAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal && window.openAcademicCalendarModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button id="studentAcademicCalendarNavBtn" className="sidebar-nav-link" onClick={() => { window.openAcademicCalendarModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-calendar-days fa-fw me-3 text-info"></i> Academic Calendar
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#emailVerificationModal" onClick={() => { window.openEmailVerificationModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-envelope-circle-check fa-fw me-3 text-success"></i> Email Alerts (OTP)
                                     </button>
-                                    <button className="sidebar-nav-link" onClick={() => { window.loadStudentClassDocuments && window.loadStudentClassDocuments(); document.getElementById('studentClassDocsArea')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" onClick={() => { window.loadStudentClassDocuments?.(); document.getElementById('studentClassDocsArea')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-file-pdf fa-fw me-3 text-info"></i> Faculty &amp; Class Files / Notices
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#studentTasksModal" onClick={() => { window.renderStudentTasks && window.renderStudentTasks(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#studentTasksModal" onClick={() => { window.renderStudentTasks?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-list-check fa-fw me-3 text-warning"></i> My Class Tasks
                                     </button>
-                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#studentDayNotificationModal" onClick={() => window.innerWidth <= 992 && setIsSidebarOpen(false)}>
+                                    <button className="sidebar-nav-link" data-bs-toggle="modal" data-bs-target="#studentDayNotificationModal" onClick={() => { if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-bell fa-fw me-3 text-warning"></i> Period Notifications
                                     </button>
-                                    <button id="studentQuizHistoryNavBtn" className="sidebar-nav-link" onClick={() => { window.openStudentQuizHistoryModal && window.openStudentQuizHistoryModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button id="studentQuizHistoryNavBtn" className="sidebar-nav-link" onClick={() => { window.openStudentQuizHistoryModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-clock-rotate-left fa-fw me-3 text-info"></i> Quiz History
                                     </button>
-                                    <button id="studentTakeQuizNavBtn" className="sidebar-nav-link" onClick={() => { window.openStudentQuizModal && window.openStudentQuizModal(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button id="studentTakeQuizNavBtn" className="sidebar-nav-link" onClick={() => { window.openStudentQuizModal?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-solid fa-pen-to-square fa-fw me-3 text-danger"></i> Take Quiz
                                     </button>
-                                    <button className="sidebar-nav-link" onClick={() => { window.showTtPopup && window.showTtPopup(); window.innerWidth <= 992 && setIsSidebarOpen(false); }}>
+                                    <button className="sidebar-nav-link" onClick={() => { window.showTtPopup?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}>
                                         <i className="fa-regular fa-calendar fa-fw me-3 text-primary"></i> Timetable
                                     </button>
                                     <div id="studentDownloadTtWrap" className="dropdown">
@@ -592,7 +592,7 @@ export default function DashboardLayout() {
                                             <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetablePNG?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-image me-2 text-info"></i> PNG Image</a></li>
                                             <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetableExcel?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-excel me-2 text-success"></i> Excel Spreadsheet (.xlsx)</a></li>
                                             <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.exportTimetableCSV?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-csv me-2 text-success"></i> CSV Spreadsheet</a></li>
-                                            <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); (window.printTimetableOnly ? window.printTimetableOnly() : window.print()); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-pdf me-2 text-danger"></i> Print / PDF</a></li>
+                                            <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); if (window.printTimetableOnly) { window.printTimetableOnly(); } else { window.print(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-pdf me-2 text-danger"></i> Print / PDF</a></li>
                                         </ul>
                                     </div>
                                     <button className="sidebar-nav-link text-danger" onClick={() => window.logoutUser?.()}>
@@ -645,7 +645,7 @@ export default function DashboardLayout() {
                                         <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetablePNG?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-image me-2 text-info"></i> PNG Image</a></li>
                                         <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.downloadTimetableExcel?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-excel me-2 text-success"></i> Excel Spreadsheet (.xlsx)</a></li>
                                         <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); window.exportTimetableCSV?.(); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-csv me-2 text-success"></i> CSV Spreadsheet</a></li>
-                                        <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); (window.printTimetableOnly ? window.printTimetableOnly() : window.print()); if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-pdf me-2 text-danger"></i> Print / PDF</a></li>
+                                        <li><a className="dropdown-item" href="#" onClick={(e) => { e.preventDefault(); if (window.printTimetableOnly) { window.printTimetableOnly(); } else { window.print(); } if (window.innerWidth <= 992) setIsSidebarOpen(false); }}><i className="fa-solid fa-file-pdf me-2 text-danger"></i> Print / PDF</a></li>
                                     </ul>
                                 </div>
 
@@ -829,7 +829,7 @@ export default function DashboardLayout() {
                                                             className="btn btn-sm btn-outline-info d-flex align-items-center gap-1"
                                                             data-bs-toggle="modal"
                                                             data-bs-target="#myTimetableModal"
-                                                            onClick={() => { window.renderMyTimetable && window.renderMyTimetable(); }}
+                                                            onClick={() => { window.renderMyTimetable?.(); }}
                                                         >
                                                             <i className="fa-solid fa-pen-to-square"></i> Edit
                                                         </button>
@@ -876,7 +876,7 @@ export default function DashboardLayout() {
                                                             </div>
                                                         </div>
                                                         <div className="col">
-                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "152px" }} data-bs-toggle="modal" data-bs-target="#manageSectionsModal" onClick={() => { window.renderSectionsList && window.renderSectionsList(); }} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(40,167,69,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
+                                                            <div className="card bg-dark border-secondary h-100 shadow" style={{ cursor: "pointer", transition: "transform 0.2s, box-shadow 0.2s", minHeight: "152px" }} data-bs-toggle="modal" data-bs-target="#manageSectionsModal" onClick={() => { window.renderSectionsList?.(); }} onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 8px 24px rgba(40,167,69,0.15)'; }} onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = ''; }}>
                                                                 <div className="card-body p-3 text-center d-flex flex-column align-items-center justify-content-center">
                                                                     <i className="fa-solid fa-school text-success mb-2" style={{ fontSize: "2.95rem" }}></i>
                                                                     <h5 className="text-light fw-bold mb-1">Manage Classes</h5>
@@ -4267,7 +4267,7 @@ export default function DashboardLayout() {
                                                         <button type="button" className="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                                                     </div>
                                                     <div className="modal-body p-4">
-                                                        <form id="changePasswordForm" onSubmit={(e) => { e.preventDefault(); window.handleChangePasswordSubmit && window.handleChangePasswordSubmit(e); }}>
+                                                        <form id="changePasswordForm" onSubmit={(e) => { e.preventDefault(); window.handleChangePasswordSubmit?.(e); }}>
                                                             <div className="mb-3">
                                                                 <label className="form-label text-muted small">Current Password</label>
                                                                 <div className="input-group">
