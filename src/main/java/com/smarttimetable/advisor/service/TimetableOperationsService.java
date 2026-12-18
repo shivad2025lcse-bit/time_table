@@ -1025,7 +1025,23 @@ public class TimetableOperationsService {
 
     public Map<String, Object> getInterchangeDaySlots(Teacher actor, LocalDate targetDate) {
         LocalDate date = targetDate != null ? targetDate : collegeToday();
+        LocalDate today = collegeToday();
         String dayName = toInterchangeDayName(date);
+        if (date.isBefore(today)) {
+            Map<String, Object> pastOut = new LinkedHashMap<>();
+            pastOut.put("date", date.toString());
+            pastOut.put("dayOfWeek", dayName);
+            pastOut.put("isToday", false);
+            pastOut.put("pastDateBlocked", true);
+            pastOut.put("currentTime", collegeNowTime().withSecond(0).withNano(0).toString());
+            pastOut.put("endedSlotsSkippedCount", 0);
+            pastOut.put("allTodayPeriodsEnded", false);
+            pastOut.put("facultyId", actor != null ? actor.getId() : null);
+            pastOut.put("facultyName", actor != null ? resolveTeacherName(actor) : "");
+            pastOut.put("mySlots", List.of());
+            pastOut.put("peerSlotsBySection", Map.of());
+            return pastOut;
+        }
         List<Teacher> allTeachers = teacherRepo.findAll();
         List<TimetableEntry> dayEntries = "Sunday".equalsIgnoreCase(dayName)
                 ? List.of()
@@ -1166,7 +1182,7 @@ public class TimetableOperationsService {
         if (date == null) {
             throw new IllegalArgumentException("Interchange date is required.");
         }
-        if (!isAdmin && date.isBefore(collegeToday())) {
+        if (date.isBefore(collegeToday())) {
             throw new IllegalArgumentException("Period interchange requests can only be raised for today or a future date.");
         }
         String dayName = toInterchangeDayName(date);

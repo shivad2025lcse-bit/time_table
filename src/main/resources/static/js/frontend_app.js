@@ -4535,12 +4535,8 @@ async function initSubstitutionModal() {
     const today = todayDateStr();
     const icDateEl = document.getElementById('interchangeDateInput');
     if (icDateEl && document.activeElement !== icDateEl) {
-        icDateEl.removeAttribute('min');
-        if (currentUserRole === 'FACULTY') {
-            if (!icDateEl.value || icDateEl.value < today) icDateEl.value = today;
-        } else if (!icDateEl.value) {
-            icDateEl.value = today;
-        }
+        if (icDateEl.getAttribute('min') !== today) icDateEl.setAttribute('min', today);
+        if (!icDateEl.value || icDateEl.value < today) icDateEl.value = today;
     }
     if (currentUserRole !== 'STUDENT' && typeof window.refreshPeriodInterchangeTab === 'function') {
         await load('period interchange', () => window.refreshPeriodInterchangeTab());
@@ -27712,14 +27708,17 @@ async function initSubstitutionModal() {
         const tgtSel = document.getElementById('interchangeTargetSlotSelect');
         const today = todayDateStr();
         const isFocused = Boolean(dateEl && document.activeElement === dateEl);
-        let targetDate = overrideDate || ((dateEl && dateEl.value) ? dateEl.value.trim() : today);
-        if (!_isValidFutureOrTodayInterchangeIso(targetDate)) {
-            targetDate = today;
-            if (dateEl && !isFocused) dateEl.value = today;
+        if (dateEl && !isFocused && dateEl.getAttribute('min') !== today) {
+            dateEl.setAttribute('min', today);
         }
-        if (currentUserRole === 'FACULTY' && targetDate < today) {
+        let targetDate = overrideDate || ((dateEl && dateEl.value) ? dateEl.value.trim() : today);
+        const origTargetDate = targetDate;
+        if (!_isValidFutureOrTodayInterchangeIso(origTargetDate) || origTargetDate < today) {
             targetDate = today;
-            if (dateEl && !isFocused) dateEl.value = today;
+            const curElVal = dateEl ? String(dateEl.value || '').trim() : '';
+            if (dateEl && (!isFocused || (curElVal && curElVal < today))) {
+                dateEl.value = today;
+            }
         }
         try {
             const [slotsRes, reqRes] = await Promise.all([
@@ -27767,35 +27766,49 @@ async function initSubstitutionModal() {
         const dateEl = document.getElementById('interchangeDateInput');
         const noteEl = document.getElementById('interchangeFormStatusNote');
         if (!dateEl) return;
-        dateEl.removeAttribute('min');
-        const raw = String(dateEl.value || '').trim();
-        if (!_isValidFutureOrTodayInterchangeIso(raw)) return;
         const today = todayDateStr();
         const isFocused = document.activeElement === dateEl;
-        if (currentUserRole === 'FACULTY' && raw < today) {
-            if (isFocused) {
-                if (noteEl) {
-                    noteEl.innerHTML = '<span class="text-warning">Past dates are not allowed for Period Interchange — select today or a future date.</span>';
-                    noteEl.classList.remove('d-none');
-                }
-                return;
+        if (!isFocused && dateEl.getAttribute('min') !== today) {
+            dateEl.setAttribute('min', today);
+        }
+        const raw = String(dateEl.value || '').trim();
+        if (!_isValidFutureOrTodayInterchangeIso(raw)) return;
+        if (raw < today) {
+            if (_interchangeDateTimer) {
+                clearTimeout(_interchangeDateTimer);
+                _interchangeDateTimer = null;
             }
             dateEl.value = today;
+            dateEl.setAttribute('min', today);
+            if (noteEl) {
+                noteEl.innerHTML = '<span class="text-danger fw-semibold"><i class="fa-solid fa-ban me-1"></i>Past dates cannot be selected. Only present or future dates are allowed for Period Interchange.</span>';
+                noteEl.classList.remove('d-none');
+            }
+            window.showToast?.('Invalid Date', 'Past dates cannot be selected. Only present or future dates are allowed.', 'warning');
             window.refreshPeriodInterchangeTab?.(today);
             return;
         }
         if (_interchangeDateTimer) clearTimeout(_interchangeDateTimer);
         if (isFocused) {
             _interchangeDateTimer = setTimeout(() => {
-                const latest = String(document.getElementById('interchangeDateInput')?.value || '').trim();
-                if (_isValidFutureOrTodayInterchangeIso(latest) && (currentUserRole !== 'FACULTY' || latest >= todayDateStr())) {
-                    window.refreshPeriodInterchangeTab?.(latest);
+                const elNow = document.getElementById('interchangeDateInput');
+                const latest = String(elNow?.value || '').trim();
+                const curToday = todayDateStr();
+                if (_isValidFutureOrTodayInterchangeIso(latest)) {
+                    if (latest < curToday) {
+                        if (elNow) elNow.value = curToday;
+                        window.refreshPeriodInterchangeTab?.(curToday);
+                    } else {
+                        window.refreshPeriodInterchangeTab?.(latest);
+                    }
                 }
             }, 250);
         } else {
             window.refreshPeriodInterchangeTab?.(raw);
         }
     };
+
+    window.onInterchangeDateInput = window.onInterchangeDateChange;
 
     window.onInterchangeDateBlur = function () {
         if (_interchangeDateTimer) {
@@ -27805,15 +27818,18 @@ async function initSubstitutionModal() {
         const dateEl = document.getElementById('interchangeDateInput');
         if (!dateEl) return;
         const today = todayDateStr();
+        if (dateEl.getAttribute('min') !== today) {
+            dateEl.setAttribute('min', today);
+        }
         let val = String(dateEl.value || '').trim();
         if (!_isValidFutureOrTodayInterchangeIso(val)) {
             dateEl.value = today;
             window.refreshPeriodInterchangeTab?.(today);
             return;
         }
-        if (currentUserRole === 'FACULTY' && val < today) {
+        if (val < today) {
             dateEl.value = today;
-            window.showToast?.('Invalid Date', 'Period interchange is allowed for today or future dates only.', 'warning');
+            window.showToast?.('Invalid Date', 'Period interchange is allowed for present or future dates only.', 'warning');
             val = today;
         }
         window.refreshPeriodInterchangeTab?.(val);
@@ -27854,8 +27870,9 @@ async function initSubstitutionModal() {
             alert('Please choose a date for period interchange.');
             return;
         }
-        if (currentUserRole === 'FACULTY' && dateVal < todayDateStr()) {
-            alert('Period interchange requests can only be raised for today or future dates.');
+        if (dateVal < todayDateStr()) {
+            if (dateEl) dateEl.value = todayDateStr();
+            alert('Period interchange requests can only be raised for present or future dates.');
             return;
         }
         if (!myVal || !tgtIdxStr) {

@@ -2181,7 +2181,16 @@ export default function DashboardLayout() {
                                                                 <div className="row g-2 align-items-end">
                                                                     <div className="col-md-3">
                                                                         <label className="form-label small mb-1">Interchange Date</label>
-                                                                        <input type="date" id="interchangeDateInput" className="form-control form-control-sm bg-dark text-white border-secondary" onChange={() => window.onInterchangeDateChange?.()} onBlur={() => window.onInterchangeDateBlur?.()} required />
+                                                                        <input
+                                                                            type="date"
+                                                                            id="interchangeDateInput"
+                                                                            min={(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()}
+                                                                            className="form-control form-control-sm bg-dark text-white border-secondary"
+                                                                            onInput={() => window.onInterchangeDateInput?.()}
+                                                                            onChange={() => window.onInterchangeDateChange?.()}
+                                                                            onBlur={() => window.onInterchangeDateBlur?.()}
+                                                                            required
+                                                                        />
                                                                     </div>
                                                                     <div className="col-md-4">
                                                                         <label className="form-label small mb-1">My Scheduled Period (Class &amp; Subject)</label>

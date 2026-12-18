@@ -405,7 +405,7 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     expect(window.normalizeIndianCourseCode('ME-CSE', 'CSE')).toBe('ME-CSE');
   });
 
-  it('preserves keyboard-entered future dates in interchangeDateInput without browser min clamping', () => {
+  it('blocks past dates in interchangeDateInput while preserving valid future keyboard dates', () => {
     document.body.innerHTML = `
       <input type="date" id="interchangeDateInput" value="2099-12-20" />
       <select id="interchangeMyPeriodSelect"></select>
@@ -414,13 +414,20 @@ describe('Batch academic year progression and lateral entry alignment', () => {
     `;
     loadFrontendWithMocks();
 
+    const today = window.todayDateStr();
     const input = document.getElementById('interchangeDateInput');
+    input.value = '2020-01-01';
+    input.focus();
+    window.onInterchangeDateInput();
+    // Typed past date must immediately be rejected and reset to today
+    expect(input.value).toBe(today);
+    expect(input.getAttribute('min')).toBe(today);
+
+    // Valid future date typed while focused is preserved without premature reset
     input.focus();
     input.value = '2099-12-25';
     window.onInterchangeDateChange();
-    // Focused future keyboard input must never be overwritten back to today
     expect(input.value).toBe('2099-12-25');
-    expect(input.getAttribute('min')).toBeNull();
   });
 
   it('shows exact notification count on the header bell badge per role (Faculty, Student, Admin)', () => {
