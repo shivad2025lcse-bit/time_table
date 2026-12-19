@@ -118,6 +118,38 @@ public class AcademicCalendarService {
             for (AcademicCalendar cal : calendarRepository.findAll()) {
                 if (cal.getFileData() == null || cal.getFileData().length == 0) continue;
                 List<Map<String, Object>> existing = parseHolidaysList(cal.getHolidaysJson());
+                if (!existing.isEmpty()) {
+                    boolean changed = false;
+                    List<Map<String, Object>> repaired = new ArrayList<>();
+                    for (Map<String, Object> item : existing) {
+                        if (item == null) continue;
+                        Map<String, Object> copy = new LinkedHashMap<>(item);
+                        String rawLbl = String.valueOf(copy.getOrDefault("label", ""));
+                        String cleaned = cleanOcrCellText(rawLbl);
+                        LocalDate itemDate = parseFlexibleIsoDate(copy.get("date") != null ? String.valueOf(copy.get("date")) : null);
+                        String itemType = String.valueOf(copy.getOrDefault("type", "HOLIDAY"));
+                        String fixedLbl = "HOLIDAY".equalsIgnoreCase(itemType)
+                                ? repairCalendarHolidayLabel(cleaned, itemDate)
+                                : (cleaned.isBlank() ? rawLbl : cleaned);
+                        if (!fixedLbl.equals(rawLbl)) {
+                            copy.put("label", fixedLbl);
+                            changed = true;
+                        }
+                        if (normalizeYearsList(copy.get("years")).isEmpty()) {
+                            List<Integer> inferredYrs = extractYearsFromContextStatic(fixedLbl);
+                            if (!inferredYrs.isEmpty()) {
+                                copy.put("years", inferredYrs);
+                                changed = true;
+                            }
+                        }
+                        repaired.add(copy);
+                    }
+                    if (changed) {
+                        cal.setHolidaysJson(objectMapper.writeValueAsString(normalizeHolidayEntries(repaired)));
+                        cal.setUpdatedAt(LocalDateTime.now());
+                        calendarRepository.save(cal);
+                    }
+                }
                 boolean onlyGeneric = !existing.isEmpty() && existing.stream()
                         .allMatch(m -> isGenericHolidayLabel(String.valueOf(m.getOrDefault("label", ""))));
                 if (!existing.isEmpty() && !onlyGeneric) continue;
@@ -442,6 +474,11 @@ public class AcademicCalendarService {
         List<Integer> targetYears = normalizeYearsList(body.get("years"));
         String reason = body.get("reason") != null ? String.valueOf(body.get("reason")).trim() : "";
 
+        LocalDate today = LocalDate.now(resolveCalendarZone());
+        if (toDate.isBefore(today)) {
+            throw new IllegalArgumentException("Cannot cancel or extend leave for a past date (" + toDate + ") that has already ended.");
+        }
+
         AcademicCalendar cal = getActiveCalendar().orElse(null);
         if (cal == null) {
             cal = createOrUploadCalendar(
@@ -453,6 +490,24 @@ public class AcademicCalendarService {
         }
 
         List<Map<String, Object>> currentList = parseHolidaysList(cal.getHolidaysJson());
+        if (fromDate.isBefore(today)) {
+            if ("CANCEL_HOLIDAY".equals(action) || "WORKING".equals(action)) {
+                throw new IllegalArgumentException("Past leave dates before today (" + fromDate + ") cannot be converted to Working Day.");
+            }
+            boolean matchesOngoingHoliday = currentList.stream().anyMatch(entry -> {
+                if (entry == null) return false;
+                String eType = String.valueOf(entry.getOrDefault("type", "HOLIDAY")).trim().toUpperCase(Locale.ENGLISH);
+                if ("WORKING".equals(eType) || "YEAR_START".equals(eType)) return false;
+                LocalDate eStart = parseFlexibleIsoDate(entry.get("date") != null ? String.valueOf(entry.get("date")) : null);
+                LocalDate eEnd = parseFlexibleIsoDate(entry.get("endDate") != null ? String.valueOf(entry.get("endDate")) : null);
+                if (eStart == null) return false;
+                if (eEnd == null || eEnd.isBefore(eStart)) eEnd = eStart;
+                return Objects.equals(eStart, fromDate) && !eEnd.isBefore(today);
+            });
+            if (!matchesOngoingHoliday) {
+                throw new IllegalArgumentException("Past leave dates before today (" + fromDate + ") cannot be extended.");
+            }
+        }
         List<Map<String, Object>> updatedList = new ArrayList<>();
 
         if ("CANCEL_HOLIDAY".equals(action) || "WORKING".equals(action)) {
@@ -1078,18 +1133,26 @@ public class AcademicCalendarService {
         List<Map<String, Object>> existingList = parseHolidaysList(cal.getHolidaysJson());
         List<Map<String, Object>> merged = new ArrayList<>();
         boolean hasCellAnnotations = cellAnnotationsJson != null && !cellAnnotationsJson.isBlank();
+        List<Map<String, Object>> parsedCellAnnotations = hasCellAnnotations ? parseCellAnnotations(cellAnnotationsJson) : List.of();
         // When fresh per-cell OCR annotations are provided, replace prior extracted entries cleanly while keeping manual WORKING overrides
         for (Map<String, Object> old : existingList) {
             if (hasCellAnnotations) {
                 if ("WORKING".equalsIgnoreCase(String.valueOf(old.getOrDefault("type", "")))) {
-                    merged.add(old);
+                    String oldLbl = String.valueOf(old.getOrDefault("label", "")).toLowerCase(Locale.ENGLISH);
+                    String oldDate = String.valueOf(old.getOrDefault("date", ""));
+                    boolean isManualAdminOverride = oldLbl.contains("cancel") || oldLbl.contains("compensated") || oldLbl.contains("working day");
+                    boolean replacedByFreshAnnotation = parsedCellAnnotations.stream()
+                            .anyMatch(ann -> oldDate.equals(String.valueOf(ann.get("date"))));
+                    if (isManualAdminOverride || !replacedByFreshAnnotation) {
+                        merged.add(old);
+                    }
                 }
             } else if (!isGenericHolidayLabel(String.valueOf(old.getOrDefault("label", "")))) {
                 merged.add(old);
             }
         }
         if (hasCellAnnotations) {
-            merged.addAll(parseCellAnnotations(cellAnnotationsJson));
+            merged.addAll(parsedCellAnnotations);
         }
         if (text.isEmpty() && (cellAnnotationsJson == null || cellAnnotationsJson.isBlank())
                 && cal.getFileData() != null && cal.getFileData().length > 0
@@ -1253,10 +1316,13 @@ public class AcademicCalendarService {
                 .replaceAll("\\s+", " ")
                 .trim();
         s = s.replaceAll("\\b(?:ll|11|Il)\\s+(Yrs?|Years?)\\b", "II $1")
-                .replaceAll("\\b(?:lll|111|IIIl)\\s+(Yrs?|Years?)\\b", "III $1")
+                .replaceAll("\\b(?:lll|111|IIIl|11L|11I|l1I)\\s*(Yrs?|Years?)\\b", "III $1")
                 .replaceAll("\\blV\\s+(Yrs?|Years?)\\b", "IV $1")
+                .replaceAll("(?i)^(?:0|6)\\s+(?=(?:I|II|III|IV|S[au][tl]|Holiday))", "")
                 .replaceAll("(?i)\\bNew\\s+Y(?:[aeu]{1,2}r|er)\\b", "New Year")
                 .replaceAll("(?i)\\bNE\\s+Yen\\b", "New Year")
+                .replaceAll("(?i)\\bRepublic\\s+Bay\\b", "Republic Day")
+                .replaceAll("(?i)\\bHr\\s+srud[eé]nt[ys]\\b", "for students")
                 .replaceAll("(?i)\\b(?:[A-Z]{0,2}\\s*)?Tarik\\s+New\\b", "Tamil New")
                 .replaceAll("(?i)\\bVeatittolidny\\b", "Year Holiday")
                 .replaceAll("(?i)\\bCie\\s+beidny\\b", "Good Friday")
@@ -1283,13 +1349,13 @@ public class AcademicCalendarService {
         String trail = m.group(3);
         String low = word.toLowerCase(Locale.ENGLISH);
 
-        if (low.matches("(?:h[ou][lti][il1]{1,2}[td]{0,2}[aeiuo]{1,2}y|hol[ie]y|flotit[ao]y|lolid[iy]{1,2}|hol[il]?[iy]|holly|holida[y]?|hatiuiy|veatittolidny|trafluny)")) {
+        if (low.matches("(?:h[ou][lti][il1]{1,2}[td]{0,2}[aeiuo]{1,2}y|hol[ie]y|flotit[ao]y|lolid[iy]{1,2}|hol[il]?[iy]|holly|holida[y]?|hatiuiy|hatidiy|veatittolidny|traflun[yv])")) {
             return (lead.equals("(") ? "" : lead) + "Holiday" + trail;
         }
         if (low.matches("b[uo](?:p|g|pg)i|bogi")) {
             return lead + "Bogi" + trail;
         }
-        if (low.matches("[nsz][auo][lt][auo]?[rn]?[dt][oaue]y")) {
+        if (low.matches("[nsz][auo][lt][auo]?[rn]?[dt][oaue]y|sutwrtny")) {
             return lead + "Saturday" + trail;
         }
         if (low.matches("y[aeu]{1,2}r")) {

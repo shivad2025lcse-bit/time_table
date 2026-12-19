@@ -3513,10 +3513,13 @@ class TemporaryTimetableAndEmailTests {
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-11\",\"endDate\":\"2027-01-11\",\"text\":\"1 Halt L\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-14\",\"endDate\":\"2027-01-14\",\"text\":\"Bupi Holiday\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-15\",\"endDate\":\"2027-01-15\",\"text\":\"Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-26\",\"endDate\":\"2027-01-26\",\"text\":\"Republic Bay Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-02-20\",\"endDate\":\"2027-02-20\",\"text\":\"0 Sutwrtny Holiday (Hr srudénty)\"},"
+                    + "{\"kind\":\"YELLOW\",\"date\":\"2027-02-06\",\"endDate\":\"2027-02-06\",\"text\":\"6 11LYr Parents Meeting\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-06\",\"endDate\":\"2027-03-06\",\"text\":\"Suturuicy, Hatiuiy\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-10\",\"endDate\":\"2027-03-10\",\"text\":\"Kitmaim Holey.\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-26\",\"endDate\":\"2027-03-26\",\"text\":\"Cie beidny Holiday\"},"
-                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-27\",\"endDate\":\"2027-03-27\",\"text\":\"Trafluny\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-27\",\"endDate\":\"2027-03-27\",\"text\":\"Traflunv\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-04-07\",\"endDate\":\"2027-04-07\",\"text\":\"Telugu NE Yen Holiday\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-04-14\",\"endDate\":\"2027-04-14\",\"text\":\"CT Tarik New Veatittolidny\"},"
                     + "{\"kind\":\"VACATION\",\"date\":\"2026-12-26\",\"endDate\":\"2027-01-03\",\"text\":\"OLALIN ITU ZDWI1L.LVL0 IB UD UL.LUL)\"}"
@@ -3540,6 +3543,9 @@ class TemporaryTimetableAndEmailTests {
             for (Map<String, Object> r : repairedRows) {
                 repairedByDate.put(String.valueOf(r.get("date")), String.valueOf(r.get("label")));
             }
+            assertThat(repairedByDate).containsEntry("2027-01-26", "Republic Day Holiday");
+            assertThat(repairedByDate).containsEntry("2027-02-06", "III Yr Parents Meeting");
+            assertThat(repairedByDate).containsEntry("2027-02-20", "Saturday Holiday (for students)");
             assertThat(repairedByDate).containsEntry("2027-03-06", "Saturday Holiday");
             assertThat(repairedByDate).containsEntry("2027-03-10", "Ramzan Holiday");
             assertThat(repairedByDate).containsEntry("2027-03-26", "Good Friday Holiday");
@@ -3649,6 +3655,27 @@ class TemporaryTimetableAndEmailTests {
             assertThat(periodNotificationRepo.findAll().stream()
                     .filter(n -> "calendar_working".equalsIgnoreCase(n.getSource()) && testHolDate.equals(n.getDate()))
                     .count()).isZero();
+
+            // Past dates before today cannot be cancelled to working day or extended
+            LocalDate pastLeaveDate = LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(7);
+            mockMvc.perform(post("/api/academic-calendar/plan-change")
+                            .header("Authorization", "Bearer " + jwtFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                                    "action", "CANCEL_HOLIDAY",
+                                    "fromDate", pastLeaveDate.toString(),
+                                    "toDate", pastLeaveDate.toString(),
+                                    "reason", "Past date cancel"))))
+                    .andExpect(status().isBadRequest());
+            mockMvc.perform(post("/api/academic-calendar/plan-change")
+                            .header("Authorization", "Bearer " + jwtFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                                    "action", "EXTEND_HOLIDAY",
+                                    "fromDate", pastLeaveDate.toString(),
+                                    "toDate", pastLeaveDate.plusDays(1).toString(),
+                                    "reason", "Past date extend"))))
+                    .andExpect(status().isBadRequest());
         } finally {
             academicCalendarService.deleteCalendar(calId);
         }

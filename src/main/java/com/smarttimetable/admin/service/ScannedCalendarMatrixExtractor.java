@@ -220,12 +220,20 @@ final class ScannedCalendarMatrixExtractor {
         int maxNarrowW = Math.max(40, (int) Math.round(w * 0.030));
         int minColSpacing = Math.max(85, (int) Math.round(w * 0.060));
         List<int[]> monthCols = new ArrayList<>();
-        int prevDateX = vLines[0];
         for (int i = 1; i < vLines.length - 1; i++) {
             int cw = vLines[i + 1] - vLines[i];
-            if (cw >= minNarrowW && cw <= maxNarrowW && (monthCols.isEmpty() || vLines[i] - prevDateX >= minColSpacing)) {
-                monthCols.add(new int[]{vLines[i], vLines[i + 1], 0});
-                prevDateX = vLines[i];
+            if (cw >= minNarrowW && cw <= maxNarrowW) {
+                int[] cand = new int[]{vLines[i], vLines[i + 1], 0};
+                if (!monthCols.isEmpty() && cand[0] - monthCols.get(monthCols.size() - 1)[0] < minColSpacing) {
+                    int[] prev = monthCols.get(monthCols.size() - 1);
+                    int prevScore = scoreDateColumnCandidate(img, prev[0], prev[1], w);
+                    int candScore = scoreDateColumnCandidate(img, cand[0], cand[1], w);
+                    if (candScore > prevScore) {
+                        monthCols.set(monthCols.size() - 1, cand);
+                    }
+                } else {
+                    monthCols.add(cand);
+                }
             }
         }
         if (monthCols.size() < 2) {
@@ -658,37 +666,31 @@ final class ScannedCalendarMatrixExtractor {
                 }
             }
         } else {
-            // Compute separable local paper maximum to eliminate JPEG block striping behind thin text
-            int rad = isWideBand ? 14 : 11;
-            int[][] hMax = new int[ch][cw];
-            for (int y = 0; y < ch; y++) {
-                for (int x = 0; x < cw; x++) {
-                    int mx = 0;
-                    int xLo = Math.max(0, x - rad), xHi = Math.min(cw - 1, x + rad);
-                    for (int xx = xLo; xx <= xHi; xx++) {
-                        if (rawBright[y][xx] > mx) mx = rawBright[y][xx];
-                    }
-                    hMax[y][x] = mx;
+            // Find the true dominant background paper brightness (histogram mode >= 85) so colored fills lift to white without eating dark ink anti-aliasing
+            int modePaper = bgRef;
+            int modeVotes = -1;
+            for (int b = 85; b < 256; b++) {
+                int win = (b > 0 ? hist[b - 1] : 0) + hist[b] + (b < 255 ? hist[b + 1] : 0);
+                if (win > modeVotes) {
+                    modeVotes = win;
+                    modePaper = b;
                 }
             }
-            int globalSpan = Math.max(75, bgRef - fgRef);
+            int blackPt = Math.min(72, fgRef + 22);
+            int whitePt = modePaper < 210
+                    ? Math.max(blackPt + 45, modePaper - 8)
+                    : Math.max(blackPt + 55, Math.min(modePaper - 12, (int) Math.round(bgRef * 0.88)));
+            double span = Math.max(30.0, whitePt - blackPt);
             for (int y = 0; y < ch; y++) {
-                int yLo = Math.max(0, y - rad), yHi = Math.min(ch - 1, y + rad);
                 for (int x = 0; x < cw; x++) {
-                    int localBg = 0;
-                    for (int yy = yLo; yy <= yHi; yy++) {
-                        if (hMax[yy][x] > localBg) localBg = hMax[yy][x];
-                    }
-                    int diff = localBg - rawBright[y][x];
-                    int noiseFloor = Math.max(30, (int) Math.round(globalSpan * 0.42));
-                    int inkPeak = Math.max(noiseFloor + 22, (int) Math.round(globalSpan * 0.72));
+                    int b = rawBright[y][x];
                     int v;
-                    if (diff <= noiseFloor) {
+                    if (b >= whitePt) {
                         v = 255;
-                    } else if (diff >= inkPeak) {
+                    } else if (b <= blackPt) {
                         v = 0;
                     } else {
-                        v = 255 - (int) Math.round(((double) (diff - noiseFloor) / (inkPeak - noiseFloor)) * 255.0);
+                        v = (int) Math.round(((b - blackPt) / span) * 255.0);
                     }
                     norm.setRGB(x, y, (v << 16) | (v << 8) | v);
                 }
@@ -738,6 +740,39 @@ final class ScannedCalendarMatrixExtractor {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static int scoreDateColumnCandidate(BufferedImage img, int x1, int x2, int imgW) {
+        int colW = x2 - x1;
+        int midX1 = x1 + Math.max(4, colW / 5);
+        int midX2 = Math.max(midX1, x2 - Math.max(4, colW / 5));
+        int yStart = Math.max(10, (int) (img.getHeight() * 0.14));
+        int yEnd = Math.min(img.getHeight() - 10, (int) (img.getHeight() * 0.90));
+        int bands = 32;
+        int bandH = Math.max(6, (yEnd - yStart) / bands);
+        int filledBands = 0;
+        int leftMarginHits = 0;
+        for (int b = 0; b < bands; b++) {
+            int by1 = yStart + b * bandH + 2;
+            int by2 = Math.min(yEnd, by1 + bandH - 4);
+            int ink = 0;
+            for (int y = by1; y <= by2; y += 2) {
+                for (int x = midX1; x <= midX2; x += 2) {
+                    if (luminance(img.getRGB(x, y)) < 135) ink++;
+                }
+            }
+            if (ink >= 3) filledBands++;
+            int edgeInk = 0;
+            for (int y = by1; y <= by2; y += 2) {
+                for (int x = x1 + 3; x <= Math.min(midX1 - 1, x1 + 8); x++) {
+                    if (luminance(img.getRGB(x, y)) < 135) edgeInk++;
+                }
+            }
+            if (edgeInk >= 3) leftMarginHits++;
+        }
+        int idealW = Math.max(22, (int) Math.round(imgW * 0.018));
+        int widthBonus = Math.max(0, 45 - Math.abs(colW - idealW));
+        return filledBands * 10 + widthBonus - leftMarginHits * 15;
     }
 
     private static boolean isHorizontalBorderEdge(BufferedImage img, int y, int x1, int x2) {

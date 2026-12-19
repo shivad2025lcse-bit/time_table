@@ -27520,6 +27520,11 @@ async function initSubstitutionModal() {
                 })
                 : rawHolList;
             if (holidaysEl) {
+                const todayCalStr = typeof todayDateStr === 'function' ? todayDateStr() : new Date().toISOString().split('T')[0];
+                const fPlanInput = document.getElementById('adminPlanFromDate');
+                const tPlanInput = document.getElementById('adminPlanToDate');
+                if (fPlanInput) fPlanInput.setAttribute('min', todayCalStr);
+                if (tPlanInput) tPlanInput.setAttribute('min', todayCalStr);
                 holidaysEl.innerHTML = holList.length > 0
                     ? `<h6 class="text-info fw-bold mb-2"><i class="fa-solid fa-calendar-minus me-1"></i>Declared Holidays, Year Opening Dates &amp; Working Overrides</h6>
                        <div class="table-responsive" style="max-height:240px;overflow-y:auto;">
@@ -27530,6 +27535,8 @@ async function initSubstitutionModal() {
                                    const entryType = String(h.type || 'HOLIDAY').toUpperCase();
                                    const isW = entryType === 'WORKING';
                                    const isYS = entryType === 'YEAR_START';
+                                   const entryEndStr = String(h.endDate || h.date || '');
+                                   const isPastEnded = Boolean(entryEndStr && entryEndStr < todayCalStr);
                                    const rng = h.endDate && h.endDate !== h.date ? `${h.date} to ${h.endDate}` : h.date;
                                    const yrsArr = _normalizeCalendarEntryYears(h.years);
                                    const yrScopeStr = yrsArr.length ? String(yrsArr[0]) : 'ALL';
@@ -27539,8 +27546,9 @@ async function initSubstitutionModal() {
                                        : (isW ? '<span class="badge bg-success">Working Day (Counted)</span>' : '<span class="badge bg-danger">Holiday (Excluded)</span>');
                                    const adminCell = currentUserRole === 'ADMIN'
                                        ? `<td class="text-end text-nowrap">
-                                            ${(!isW && !isYS) ? `<button type="button" class="btn btn-xs btn-outline-success py-0 px-2 me-1" onclick="window.quickAdminCancelHoliday?.('${escapeHtml(h.date)}','${escapeHtml(h.endDate || h.date)}','${escapeHtml(yrScopeStr)}','${escapeHtml(h.label || 'Holiday')}')"><i class="fa-solid fa-check me-1"></i>Cancel Leave</button>` : ''}
-                                            ${(!isW && !isYS) ? `<button type="button" class="btn btn-xs btn-outline-warning py-0 px-2 me-1" onclick="window.prefillAdminExtendHoliday?.('${escapeHtml(h.date)}','${escapeHtml(h.endDate || h.date)}','${escapeHtml(yrScopeStr)}','${escapeHtml(h.label || 'Holiday')}')"><i class="fa-solid fa-calendar-plus me-1"></i>Extend</button>` : ''}
+                                            ${isPastEnded ? '<span class="badge bg-secondary me-1">Date Passed</span>' : ''}
+                                            ${(!isW && !isYS && !isPastEnded) ? `<button type="button" class="btn btn-xs btn-outline-success py-0 px-2 me-1" onclick="window.quickAdminCancelHoliday?.('${escapeHtml(h.date)}','${escapeHtml(h.endDate || h.date)}','${escapeHtml(yrScopeStr)}','${escapeHtml(h.label || 'Holiday')}')"><i class="fa-solid fa-check me-1"></i>Cancel Leave</button>` : ''}
+                                            ${(!isW && !isYS && !isPastEnded) ? `<button type="button" class="btn btn-xs btn-outline-warning py-0 px-2 me-1" onclick="window.prefillAdminExtendHoliday?.('${escapeHtml(h.date)}','${escapeHtml(h.endDate || h.date)}','${escapeHtml(yrScopeStr)}','${escapeHtml(h.label || 'Holiday')}')"><i class="fa-solid fa-calendar-plus me-1"></i>Extend</button>` : ''}
                                             <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2" onclick="window.removeAcademicCalendarHolidayEntry?.(${origIdx})" title="Remove entry"><i class="fa-solid fa-trash"></i></button>
                                           </td>`
                                        : '';
@@ -27875,6 +27883,20 @@ async function initSubstitutionModal() {
         if (!fromVal) {
             alert('Please select a From Date for the Academic Calendar plan update.');
             return;
+        }
+        const todayCalStr = typeof todayDateStr === 'function' ? todayDateStr() : new Date().toISOString().split('T')[0];
+        const effToVal = toVal && toVal >= fromVal ? toVal : fromVal;
+        if (effToVal < todayCalStr || (action === 'CANCEL_HOLIDAY' && fromVal < todayCalStr)) {
+            alert(`Cannot cancel or extend leave for a past date (${fromVal}) that has already ended.`);
+            return;
+        }
+        if (action !== 'CANCEL_HOLIDAY' && fromVal < todayCalStr) {
+            const activeHols = Array.isArray(_acadCalActiveRecord?.holidays) ? _acadCalActiveRecord.holidays : [];
+            const ongoingMatch = activeHols.some(h => h && h.type !== 'WORKING' && h.type !== 'YEAR_START' && h.date === fromVal && (h.endDate || h.date) >= todayCalStr);
+            if (!ongoingMatch) {
+                alert(`Past leave dates before today (${fromVal}) cannot be extended.`);
+                return;
+            }
         }
         const years = yrScope && yrScope !== 'ALL' ? [Number(yrScope)] : [];
         const payload = {
