@@ -105,7 +105,6 @@ window.normalizeIndianCourseCode = normalizeIndianCourseCode;
 
 function buildGeneratedUsername(role, fullName) {
     if (role === 'STUDENT') return ''; // Students now use Register Number
-    const clean = normalizeNamePart(fullName);
     const words = String(fullName || '').trim().split(/\s+/).filter(Boolean);
     const first = normalizeNamePart(words[0] || '');
     const last = normalizeNamePart(words[words.length - 1] || '');
@@ -994,7 +993,6 @@ if (!staffDirectory.some(s => String(s.displayName || s.name).toLowerCase() === 
     staffDirectory.push({ name: 'Keerthika J', displayName: 'Ms.J.Keerthika', dept: 'CSE', status: 'Available', classAdvisorFor: 'II CSE C', personalEmail: '', collegeEmail: '' });
     saveStaffDirectory();
 }
-const CLASS_ADVISOR_ASSIGNMENTS = { 'adkeerj012345': 'II CSE C' };
 let substitutions = loadSubstitutions();
 let coverageRequests = loadCoverageRequests();
 let facultyLeaves = loadFacultyLeaves();
@@ -1280,16 +1278,6 @@ async function syncFacultyLeavesFromBackend() {
     facultyLeaves = rows;
     saveFacultyLeaves();
     window.updateAdminPendingLeaveBadge?.();
-}
-
-async function syncLeaveAndSubstitutionData() {
-    await syncStaffDirectoryFromBackend();
-    await syncSubstitutionsFromBackend();
-    if (currentUserRole !== 'STUDENT') {
-        await Promise.all([syncCoverageRequestsFromBackend(), syncFacultyLeavesFromBackend()]);
-    } else {
-        await syncFacultyLeavesFromBackend();
-    }
 }
 
 async function saveCoverageRequestToBackend(request) {
@@ -2637,7 +2625,7 @@ function renderTodaysSubstitutions() {
         }
 
         const myRec = currentUserRole === 'FACULTY' ? resolveLoggedInFacultyRecord() : null;
-        const relevant = Object.entries(substitutions).filter(([key, s]) => {
+        const relevant = Object.entries(substitutions).filter(([, s]) => {
             if (s.date !== dateStr || s.day !== todayName) return false;
             if (currentUserRole === 'STUDENT') {
                 return normalizeSectionCompare(s.section) === normalizeSectionCompare(filterSection);
@@ -9898,7 +9886,6 @@ async function initSubstitutionModal() {
                 }
 
                 let addedCount = 0;
-                let updatedCount = 0;
                 let skippedCount = 0;
                 let dbFailedCount = 0;
 
@@ -10187,13 +10174,6 @@ async function initSubstitutionModal() {
                 ]);
                 courseReferenceList.forEach(c => { if (c.venue && c.venue !== '-' && c.venue !== 'TBD') builtInVenueSet.add(c.venue.trim().toLowerCase()); });
                 activeSections.forEach(s => { if (s.classroom && s.classroom !== '-' && s.classroom !== 'TBD') builtInVenueSet.add(s.classroom.trim().toLowerCase()); });
-
-                let builtInVenueOverrides = {};
-                let hiddenBuiltInVenues = [];
-                try {
-                    builtInVenueOverrides = JSON.parse(localStorage.getItem('sece_builtin_venue_overrides') || '{}');
-                    hiddenBuiltInVenues = JSON.parse(localStorage.getItem('sece_hidden_builtin_venues') || '[]');
-                } catch (e) { }
 
                 const workList = rows.map(r => ({
                     venueName: _pickCol(r, ['Venue Name', 'Venue', 'Room', 'Room Number', 'Lab Name', 'Classroom', 'Name', 'name']),
@@ -13030,12 +13010,10 @@ async function initSubstitutionModal() {
 
             window.saveBatchSemEdit = function () {
                 const batchInput = document.getElementById('modalBatchInputStandalone') || document.getElementById('modalBatchInput');
-                const yearSelect = document.getElementById('modalYearSelectStandalone') || document.getElementById('modalYearSelect');
                 const semSelect = document.getElementById('modalSemSelectStandalone') || document.getElementById('modalSemSelect');
                 const ayInput = document.getElementById('modalAcademicYearStandalone') || document.getElementById('modalAcademicYear');
 
                 const batchStart = batchInput ? parseInt(batchInput.value) || 2024 : 2024;
-                const year = yearSelect ? yearSelect.value : "III Year";
                 const sem = semSelect ? semSelect.value : "III Semester";
 
                 // Allow overriding academic year if they typed something manually
@@ -13590,7 +13568,7 @@ async function initSubstitutionModal() {
 
                 // Build scrolling ticker text
                 const tickerHtml = announcements.map(a =>
-                    `<i class="fa-solid fa-star text-warning me-2" style="font-size:0.8rem"></i><span class="me-5 fw-bold">${a.text}</span>`
+                    `<i class="fa-solid fa-star text-warning me-2" style="font-size:0.8rem"></i><span class="me-5 fw-bold">${escapeHtml(a.text)}</span>`
                 ).join('<span class="mx-3 text-warning opacity-75">&#9733;</span>');
 
                 if (window._lastTickerHtml !== tickerHtml) {
@@ -19959,8 +19937,8 @@ async function initSubstitutionModal() {
 
                 // Identify any unmerged Activity column among dividedCols via its header text (supports Activity placed anywhere even if unmerged)
                 colRects.forEach((col, ci) => {
-                    const hdrText = hdrColWords[ci].hdr.sort((a, b) => Math.abs(a.y - b.y) > 10 ? a.y - b.y : a.x - b.x).map(w => w.t).join(' ');
-                    const bodyText = hdrColWords[ci].body.sort((a, b) => a.x - b.x).map(w => w.t).join(' ');
+                    const hdrText = hdrColWords[ci].hdr.sort((a, b) => Math.abs(a.y - b.y) > 10 ? a.y - b.y : a.x - b.x).map(wd => wd.t).join(' ');
+                    const bodyText = hdrColWords[ci].body.sort((a, b) => a.x - b.x).map(wd => wd.t).join(' ');
                     col.hdrText = hdrText;
                     col.bodyText = bodyText;
                     col.timeRange = _extractTimeRangeLabel(hdrText);

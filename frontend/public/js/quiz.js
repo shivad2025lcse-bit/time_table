@@ -3275,13 +3275,6 @@ window.showQuizHistoryDetails = (sub) => {
     document.getElementById('sqHistoryListContainer').style.display = 'none';
     const detailEl = document.getElementById('sqHistoryDetailContent');
     
-    // Calculate max marks
-    let calculatedMaxMarks = 0;
-    if (sub.answers && sub.answers.length > 0) {
-        calculatedMaxMarks = sub.answers.reduce((sum, ans) => sum + (ans.question ? ans.question.marks : 0), 0);
-    }
-    const displayMaxMarks = calculatedMaxMarks > 0 ? calculatedMaxMarks : '?';
-
     // Compute accuracy
     let correctCount = 0;
     if (sub.answers && sub.answers.length > 0) {

@@ -911,25 +911,7 @@
 .marquee-rtl-content {
   display: inline-block;
   white-space: nowrap;
-  animation: scroll-right-to-left 40s linear infinite;
-  min-width: 100%;
-}
-
-@keyframes scroll-left-to-right {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100vw); }
-}
-
-.marquee-l2r-container {
-  overflow: hidden;
-  white-space: nowrap;
-  width: 100%;
-}
-
-.marquee-l2r-content {
-  display: inline-block;
-  white-space: nowrap;
-  animation: scroll-left-to-right 35s linear infinite;
+  animation: scroll-right-to-left 35s linear infinite;
   min-width: 100%;
   padding-left: 40px;
 }

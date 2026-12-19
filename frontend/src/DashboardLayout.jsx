@@ -456,8 +456,8 @@ export default function DashboardLayout() {
                     </div>
                 </header>
 
-                <div id="announcementTickerContainer" className="w-100 bg-success text-white py-1 marquee-l2r-container no-print flex-shrink-0" style={{ borderBottom: "2px solid #198754", zIndex: 1040, position: 'relative' }}>
-                    <div id="announcementMarquee" className="marquee-l2r-content mb-0 fw-bold fs-6" style={{ letterSpacing: "0.5px" }}></div>
+                <div id="announcementTickerContainer" className="w-100 bg-success text-white py-1 marquee-rtl-container no-print flex-shrink-0" style={{ borderBottom: "2px solid #198754", zIndex: 1040, position: 'relative' }}>
+                    <div id="announcementMarquee" className="marquee-rtl-content mb-0 fw-bold fs-6" style={{ letterSpacing: "0.5px" }}></div>
                 </div>
 
                 <div className="app-layout">

@@ -461,4 +461,15 @@ describe('DashboardLayout login and admin navigation', () => {
     expect(stuView.container.querySelector('#periodInterchangeTabBtn')).toBeNull();
     expect(stuView.container.querySelector('#tabPeriodInterchange')).toBeNull();
   });
+
+  it('scrolls the announcement marquee right-to-left so notification text reads naturally forward', () => {
+    const facView = renderRoute('/faculty');
+    const container = facView.container.querySelector('#announcementTickerContainer');
+    const marquee = facView.container.querySelector('#announcementMarquee');
+    expect(container).not.toBeNull();
+    expect(marquee).not.toBeNull();
+    expect(container.classList.contains('marquee-rtl-container')).toBe(true);
+    expect(marquee.classList.contains('marquee-rtl-content')).toBe(true);
+    expect(marquee.classList.contains('marquee-l2r-content')).toBe(false);
+  });
 });
