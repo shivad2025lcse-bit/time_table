@@ -326,27 +326,22 @@ final class ScannedCalendarMatrixExtractor {
             if (evW < 80) continue;
             int offset = ym.atDay(1).getDayOfWeek().getValue() - 1;
             int minCutoutW = Math.max(28, w / 65);
-            int searchEnd = Math.min(evRight - 25, evLeft + Math.max(110, (int) (evW * 0.48)));
+            int searchEnd = Math.min(evRight - Math.max(20, evW / 6), evLeft + Math.max(120, (int) (evW * 0.65)));
 
             for (int r = 0; r < grid.numDataRows; r++) {
                 if (r % 7 != 6) continue;
                 int rIdx = grid.hdrBotIdx + r;
                 if (rIdx + 1 >= grid.rowLines.length) break;
-                int midY = (grid.rowLines[rIdx] + grid.rowLines[rIdx + 1]) / 2;
+                int bandY1 = grid.rowLines[rIdx] + 4;
+                int bandY2 = grid.rowLines[rIdx + 1] - 4;
+                if (bandY2 <= bandY1) continue;
 
-                int[] cutoutSpan = findSundayWhiteCutoutSpan(img, evLeft + 8, searchEnd, midY, minCutoutW);
+                int[] cutoutSpan = findSundayWhiteCutoutSpan(img, evLeft + 5, searchEnd, bandY1, bandY2, minCutoutW);
                 if (cutoutSpan == null) continue;
                 int bestStart = cutoutSpan[0];
                 int bestEnd = cutoutSpan[1];
 
-                int grayRight = 0;
-                int totR = 0;
-                for (int x = Math.min(evRight - 10, bestEnd + 12); x <= evRight - 12; x++) {
-                    totR++;
-                    int lum = luminance(img.getRGB(x, midY));
-                    if (lum >= 135 && lum <= 205) grayRight++;
-                }
-                if (totR > 15 && (double) grayRight / totR > 0.50) {
+                if (isRightSundayBandGray(img, bestEnd, evRight, bandY1, bandY2)) {
                     int checkX1 = bestStart + 6;
                     int checkX2 = bestEnd - 6;
                     int rTop = r;
@@ -361,22 +356,35 @@ final class ScannedCalendarMatrixExtractor {
                         if (hasSolidHBorder(img, yb, checkX1, checkX2, 0.72)) break;
                         rBot++;
                     }
+                    LocalDate vacStart = null;
+                    LocalDate vacEnd = null;
                     for (int rr = rTop; rr <= rBot; rr++) {
                         int d = rr - offset + 1;
                         if (d >= 1 && d <= ym.lengthOfMonth()) {
-                            results.add(buildHolidayEntry(ym.atDay(d), "Vacation / Declared Holiday"));
+                            LocalDate cur = ym.atDay(d);
+                            if (vacStart == null) vacStart = cur;
+                            vacEnd = cur;
                         } else if (d > ym.lengthOfMonth() && m + 1 < grid.monthCols.size()) {
                             YearMonth nextYm = ym.plusMonths(1);
                             int nextDay = d - ym.lengthOfMonth();
                             if (nextDay >= 1 && nextDay <= 7) {
                                 LocalDate nextDt = nextYm.atDay(nextDay);
                                 if (nextDt.getDayOfWeek() == DayOfWeek.SUNDAY || greenDatesAll.contains(nextDt)) {
-                                    results.add(buildHolidayEntry(nextDt, "Vacation / Declared Holiday"));
+                                    if (vacStart == null) vacStart = nextDt;
+                                    vacEnd = nextDt;
                                 } else {
                                     break;
                                 }
                             }
                         }
+                    }
+                    if (vacStart != null && vacEnd != null) {
+                        Map<String, Object> vacEntry = new LinkedHashMap<>();
+                        vacEntry.put("date", vacStart.toString());
+                        vacEntry.put("endDate", vacEnd.toString());
+                        vacEntry.put("label", "Vacation / Declared Holiday");
+                        vacEntry.put("type", "HOLIDAY");
+                        results.add(vacEntry);
                     }
                 }
             }
@@ -436,26 +444,21 @@ final class ScannedCalendarMatrixExtractor {
             if (evW < 80) continue;
             int offset = ym.atDay(1).getDayOfWeek().getValue() - 1;
             int minCutoutW = Math.max(28, w / 65);
-            int searchEnd = Math.min(evRight - 25, evLeft + Math.max(110, (int) (evW * 0.48)));
+            int searchEnd = Math.min(evRight - Math.max(20, evW / 6), evLeft + Math.max(120, (int) (evW * 0.65)));
 
             for (int r = 0; r < grid.numDataRows; r++) {
                 if (r % 7 != 6) continue;
                 int rIdx = grid.hdrBotIdx + r;
                 if (rIdx + 1 >= grid.rowLines.length) break;
-                int midY = (grid.rowLines[rIdx] + grid.rowLines[rIdx + 1]) / 2;
-                int[] cutoutSpan = findSundayWhiteCutoutSpan(img, evLeft + 8, searchEnd, midY, minCutoutW);
+                int bandY1 = grid.rowLines[rIdx] + 4;
+                int bandY2 = grid.rowLines[rIdx + 1] - 4;
+                if (bandY2 <= bandY1) continue;
+                int[] cutoutSpan = findSundayWhiteCutoutSpan(img, evLeft + 5, searchEnd, bandY1, bandY2, minCutoutW);
                 if (cutoutSpan == null) continue;
                 int bestStart = cutoutSpan[0];
                 int bestEnd = cutoutSpan[1];
 
-                int grayRight = 0;
-                int totR = 0;
-                for (int x = Math.min(evRight - 10, bestEnd + 12); x <= evRight - 12; x++) {
-                    totR++;
-                    int lum = luminance(img.getRGB(x, midY));
-                    if (lum >= 135 && lum <= 205) grayRight++;
-                }
-                if (totR > 15 && (double) grayRight / totR > 0.50) {
+                if (isRightSundayBandGray(img, bestEnd, evRight, bandY1, bandY2)) {
                     int checkX1 = bestStart + 6;
                     int checkX2 = bestEnd - 6;
                     int rTop = r;
@@ -492,10 +495,10 @@ final class ScannedCalendarMatrixExtractor {
                         }
                     }
                     if (firstDt != null && lastDt != null) {
-                        int cy1 = grid.rowLines[grid.hdrBotIdx + rTop] + 3;
-                        int cy2 = grid.rowLines[grid.hdrBotIdx + rBot + 1] - 3;
-                        String vacUrl = cropToDataUrl(img, bestStart + 3, cy1, bestEnd - 3, cy2, 90, 2.6, false);
-                        String vacAltUrl = cropToDataUrl(img, bestStart + 3, cy1, bestEnd - 3, cy2, -90, 2.6, false);
+                        int cy1 = grid.rowLines[grid.hdrBotIdx + rTop] + 5;
+                        int cy2 = grid.rowLines[grid.hdrBotIdx + rBot + 1] - 5;
+                        String vacUrl = cropToDataUrl(img, bestStart + 2, cy1, bestEnd - 2, cy2, 90, 2.6, false);
+                        String vacAltUrl = cropToDataUrl(img, bestStart + 2, cy1, bestEnd - 2, cy2, -90, 2.6, false);
                         if (vacUrl != null) {
                             crops.add(buildOcrCell(
                                     "cell_" + (++cellSeq),
@@ -533,11 +536,18 @@ final class ScannedCalendarMatrixExtractor {
         return total > 0 && (double) hits / total > (greenMode ? 0.25 : 0.22);
     }
 
-    private static int[] findSundayWhiteCutoutSpan(BufferedImage img, int xStart, int xEnd, int midY, int minCutoutW) {
+    private static int[] findSundayWhiteCutoutSpan(
+            BufferedImage img, int xStart, int xEnd, int bandY1, int bandY2, int minCutoutW) {
         int bestStart = -1, bestEnd = -1, bestLen = 0;
         int curStart = -1;
+        int stepY = Math.max(1, (bandY2 - bandY1) / 8);
         for (int x = xStart; x <= xEnd; x++) {
-            if (luminance(img.getRGB(x, midY)) > 225) {
+            int maxLum = 0;
+            for (int y = bandY1; y <= bandY2; y += stepY) {
+                int lum = luminance(img.getRGB(x, y));
+                if (lum > maxLum) maxLum = lum;
+            }
+            if (maxLum > 220) {
                 if (curStart < 0) curStart = x;
             } else {
                 if (curStart >= 0 && (x - curStart) > bestLen) {
@@ -556,6 +566,23 @@ final class ScannedCalendarMatrixExtractor {
         return (bestStart >= 0 && bestLen >= minCutoutW) ? new int[]{bestStart, bestEnd} : null;
     }
 
+    private static boolean isRightSundayBandGray(BufferedImage img, int bestEnd, int evRight, int bandY1, int bandY2) {
+        int grayRight = 0;
+        int totR = 0;
+        int midY = (bandY1 + bandY2) / 2;
+        int yLo = Math.max(bandY1, midY - Math.max(3, (bandY2 - bandY1) / 4));
+        int yHi = Math.min(bandY2, midY + Math.max(3, (bandY2 - bandY1) / 4));
+        for (int x = Math.min(evRight - 10, bestEnd + 12); x <= evRight - 12; x++) {
+            totR++;
+            int a = luminance(img.getRGB(x, yLo));
+            int b = luminance(img.getRGB(x, midY));
+            int c = luminance(img.getRGB(x, yHi));
+            int med = Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
+            if (med >= 132 && med <= 212) grayRight++;
+        }
+        return totR > 15 && (double) grayRight / totR > 0.45;
+    }
+
     private static String cropToDataUrl(
             BufferedImage src, int x1, int y1, int x2, int y2, int rotateDeg, double scaleFactor, boolean isWideBand) {
         int cx1 = Math.max(0, x1);
@@ -565,16 +592,16 @@ final class ScannedCalendarMatrixExtractor {
         if (cx2 - cx1 < 10 || cy2 - cy1 < 10) return null;
 
         // Trim black table border lines on cell edges so vertical/horizontal strokes never turn into spurious '(' or '|' glyphs
-        for (int trim = 0; trim < 4 && cy2 - cy1 > 12; trim++) {
+        for (int trim = 0; trim < 6 && cy2 - cy1 > 12; trim++) {
             if (isHorizontalBorderEdge(src, cy1, cx1, cx2)) cy1++; else break;
         }
-        for (int trim = 0; trim < 4 && cy2 - cy1 > 12; trim++) {
+        for (int trim = 0; trim < 6 && cy2 - cy1 > 12; trim++) {
             if (isHorizontalBorderEdge(src, cy2, cx1, cx2)) cy2--; else break;
         }
-        for (int trim = 0; trim < 4 && cx2 - cx1 > 12; trim++) {
+        for (int trim = 0; trim < 6 && cx2 - cx1 > 12; trim++) {
             if (isVerticalBorderEdge(src, cx1, cy1, cy2)) cx1++; else break;
         }
-        for (int trim = 0; trim < 4 && cx2 - cx1 > 12; trim++) {
+        for (int trim = 0; trim < 6 && cx2 - cx1 > 12; trim++) {
             if (isVerticalBorderEdge(src, cx2, cy1, cy2)) cx2--; else break;
         }
 
@@ -602,46 +629,69 @@ final class ScannedCalendarMatrixExtractor {
             ch = sub.getHeight();
         }
 
-        // Compute channel-max brightness (G dominates on green fills, R/G dominate on yellow) for clean background suppression
         int[] hist = new int[256];
         int totalPx = cw * ch;
+        int[][] rawBright = new int[ch][cw];
         for (int y = 0; y < ch; y++) {
             for (int x = 0; x < cw; x++) {
                 int bright = maxChannel(sub.getRGB(x, y));
+                rawBright[y][x] = bright;
                 hist[Math.max(0, Math.min(255, bright))]++;
             }
         }
         int bgRef = percentileFromHist(hist, totalPx, 0.72);
-        int fgRef = percentileFromHist(hist, totalPx, 0.04);
+        int fgRef = percentileFromHist(hist, totalPx, 0.005);
         int highRef = percentileFromHist(hist, totalPx, 0.92);
         int medRef = percentileFromHist(hist, totalPx, 0.50);
         boolean brightInkOnDarkBg = (medRef < 65 && (highRef - medRef) > (medRef - fgRef) + 35);
 
         BufferedImage norm = new BufferedImage(cw, ch, BufferedImage.TYPE_INT_RGB);
-        int span = Math.max(32, bgRef - fgRef);
-        int lowCut = Math.min(230, fgRef + (int) Math.round(span * 0.12));
-        int highCut = Math.max(lowCut + 18, fgRef + (int) Math.round(span * 0.78));
-        for (int y = 0; y < ch; y++) {
-            for (int x = 0; x < cw; x++) {
-                int bright = maxChannel(sub.getRGB(x, y));
-                int v;
-                if (brightInkOnDarkBg) {
-                    int lowB = Math.max(bright, medRef + 8);
+        if (brightInkOnDarkBg) {
+            for (int y = 0; y < ch; y++) {
+                for (int x = 0; x < cw; x++) {
+                    int lowB = Math.max(rawBright[y][x], medRef + 8);
                     double ratio = highRef > medRef + 15
                             ? (double) (lowB - (medRef + 8)) / Math.max(25, highRef - medRef)
                             : 0.0;
-                    v = 255 - (int) Math.round(Math.max(0.0, Math.min(1.0, ratio)) * 255.0);
-                } else {
-                    if (bright >= highCut) {
+                    int v = 255 - (int) Math.round(Math.max(0.0, Math.min(1.0, ratio)) * 255.0);
+                    norm.setRGB(x, y, (v << 16) | (v << 8) | v);
+                }
+            }
+        } else {
+            // Compute separable local paper maximum to eliminate JPEG block striping behind thin text
+            int rad = isWideBand ? 14 : 11;
+            int[][] hMax = new int[ch][cw];
+            for (int y = 0; y < ch; y++) {
+                for (int x = 0; x < cw; x++) {
+                    int mx = 0;
+                    int xLo = Math.max(0, x - rad), xHi = Math.min(cw - 1, x + rad);
+                    for (int xx = xLo; xx <= xHi; xx++) {
+                        if (rawBright[y][xx] > mx) mx = rawBright[y][xx];
+                    }
+                    hMax[y][x] = mx;
+                }
+            }
+            int globalSpan = Math.max(75, bgRef - fgRef);
+            for (int y = 0; y < ch; y++) {
+                int yLo = Math.max(0, y - rad), yHi = Math.min(ch - 1, y + rad);
+                for (int x = 0; x < cw; x++) {
+                    int localBg = 0;
+                    for (int yy = yLo; yy <= yHi; yy++) {
+                        if (hMax[yy][x] > localBg) localBg = hMax[yy][x];
+                    }
+                    int diff = localBg - rawBright[y][x];
+                    int noiseFloor = Math.max(26, (int) Math.round(globalSpan * 0.34));
+                    int inkPeak = Math.max(noiseFloor + 28, (int) Math.round(globalSpan * 0.78));
+                    int v;
+                    if (diff <= noiseFloor) {
                         v = 255;
-                    } else if (bright <= lowCut) {
+                    } else if (diff >= inkPeak) {
                         v = 0;
                     } else {
-                        v = (int) Math.round(((double) (bright - lowCut) / (highCut - lowCut)) * 255.0);
+                        v = 255 - (int) Math.round(((double) (diff - noiseFloor) / (inkPeak - noiseFloor)) * 255.0);
                     }
+                    norm.setRGB(x, y, (v << 16) | (v << 8) | v);
                 }
-                int grayRgb = (v << 16) | (v << 8) | v;
-                norm.setRGB(x, y, grayRgb);
             }
         }
 

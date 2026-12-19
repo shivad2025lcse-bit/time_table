@@ -833,13 +833,19 @@ public class AcademicCalendarService {
             }
             String key = start + "__" + end + "__" + type + "__" + years;
             Map<String, Object> prev = dedup.get(key);
-            if (prev != null && isGenericHolidayLabel(label) && !isGenericHolidayLabel(String.valueOf(prev.get("label")))) {
-                continue;
+            if (prev != null) {
+                String prevLabel = String.valueOf(prev.get("label"));
+                if (isMachinePlaceholderLabel(label) && !isMachinePlaceholderLabel(prevLabel)) {
+                    continue;
+                }
+                if (isGenericHolidayLabel(label) && (!isGenericHolidayLabel(prevLabel) || !isMachinePlaceholderLabel(prevLabel))) {
+                    continue;
+                }
             }
             dedup.put(key, clean);
         }
         List<Map<String, Object>> merged = new ArrayList<>(dedup.values());
-        // Drop single-day generic matrix entries already covered by any specific or multi-day same-type holiday entry
+        // Drop generic/placeholder matrix entries already covered by any specific or multi-day same-type holiday entry
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> item : merged) {
             String itemType = String.valueOf(item.get("type"));
@@ -850,17 +856,30 @@ public class AcademicCalendarService {
                     && itemDateStr.equals(itemEndStr)
                     && !item.containsKey("years")
                     && isGenericHolidayLabel(itemLabel);
-            if (singleDayGeneric) {
-                LocalDate dt = LocalDate.parse(itemDateStr);
+            boolean placeholderRange = "HOLIDAY".equals(itemType)
+                    && !itemDateStr.equals(itemEndStr)
+                    && !item.containsKey("years")
+                    && isMachinePlaceholderLabel(itemLabel);
+            if (singleDayGeneric || placeholderRange) {
+                LocalDate dtStart = LocalDate.parse(itemDateStr);
+                LocalDate dtEnd = LocalDate.parse(itemEndStr);
                 boolean covered = false;
                 for (Map<String, Object> other : merged) {
                     if (other == item || !"HOLIDAY".equals(other.get("type"))) continue;
                     LocalDate os = LocalDate.parse(String.valueOf(other.get("date")));
                     LocalDate oe = LocalDate.parse(String.valueOf(other.get("endDate")));
-                    boolean otherRangeOrSpecific = !os.equals(oe) || !isGenericHolidayLabel(String.valueOf(other.get("label")));
-                    if (otherRangeOrSpecific && !dt.isBefore(os) && !dt.isAfter(oe)) {
-                        covered = true;
-                        break;
+                    String otherLabel = String.valueOf(other.get("label"));
+                    if (placeholderRange) {
+                        if (!isMachinePlaceholderLabel(otherLabel) && !dtStart.isBefore(os) && !dtEnd.isAfter(oe)) {
+                            covered = true;
+                            break;
+                        }
+                    } else {
+                        boolean otherRangeOrSpecific = !os.equals(oe) || !isGenericHolidayLabel(otherLabel);
+                        if (otherRangeOrSpecific && !dtStart.isBefore(os) && !dtStart.isAfter(oe)) {
+                            covered = true;
+                            break;
+                        }
                     }
                 }
                 if (covered) continue;
@@ -871,14 +890,18 @@ public class AcademicCalendarService {
         return out;
     }
 
-    private static boolean isGenericHolidayLabel(String label) {
+    private static boolean isMachinePlaceholderLabel(String label) {
         if (label == null || label.isBlank()) return true;
         String low = label.trim().toLowerCase(Locale.ENGLISH);
-        return "holiday".equals(low)
-                || "declared holiday".equals(low)
+        return "declared holiday".equals(low)
                 || "declared holiday / leave".equals(low)
                 || "academic calendar holiday".equals(low)
                 || "vacation / declared holiday".equals(low);
+    }
+
+    private static boolean isGenericHolidayLabel(String label) {
+        if (isMachinePlaceholderLabel(label)) return true;
+        return "holiday".equals(label.trim().toLowerCase(Locale.ENGLISH));
     }
 
     private String extractPdfTextSafely(byte[] pdfBytes) {
@@ -1057,6 +1080,8 @@ public class AcademicCalendarService {
                             ve = d2;
                         }
                         cleanLabel = text.substring(0, rm.start()).replaceAll("(?i)\\s*from\\s*$", "").trim();
+                    } else {
+                        cleanLabel = text.replaceAll("(?i)\\s*\\bfrom\\b\\s+\\d[\\d./\\-\\s]*(?:\\bto\\b.*)?$", "").trim();
                     }
                     cleanLabel = repairCalendarHolidayLabel(cleanLabel, vs);
                     if (looksGarbledOcr(cleanLabel)) {
@@ -1112,7 +1137,7 @@ public class AcademicCalendarService {
 
     private static final List<String> CALENDAR_OCR_VOCAB = List.of(
             "Saturday", "Holiday", "Vacation", "Winter", "Summer", "Students", "Staffs",
-            "Christmas", "Pongal", "Bhogi", "Thiruvalluvar", "Uzhavar", "Thirunal", "Poosam",
+            "Christmas", "Pongal", "Bhogi", "Bogi", "Thiruvalluvar", "Uzhavar", "Thirunal", "Poosam",
             "Republic", "Independence", "Ramzan", "Good", "Friday", "Telugu", "Tamil",
             "Mahaveer", "Jayanthi", "Bakrid", "Muharram", "Pooja", "Ayudha", "Saraswathi",
             "Vijayadashami", "Deepavali", "Diwali", "Onam", "Easter", "Ganesh", "Chaturthi",
@@ -1149,8 +1174,11 @@ public class AcademicCalendarService {
         String trail = m.group(3);
         String low = word.toLowerCase(Locale.ENGLISH);
 
-        if (low.matches("(?:hol[il]{1,2}d[aeiuo]{1,2}y|flotit[ao]y|lolid[iy]{1,2}|hol[il]?[iy])")) {
+        if (low.matches("(?:h[ou]l[il]{1,2}d[aeiuo]{1,2}y|flotit[ao]y|lolid[iy]{1,2}|hol[il]?[iy]|holly)")) {
             return (lead.equals("(") ? "" : lead) + "Holiday" + trail;
+        }
+        if (low.matches("b[uo](?:p|g|pg)i|bogi")) {
+            return lead + "Bogi" + trail;
         }
         if (low.matches("[nsz][auo][lt][auo]?[rn]?[dt][oaue]y")) {
             return lead + "Saturday" + trail;
@@ -1192,6 +1220,7 @@ public class AcademicCalendarService {
             }
         }
         if (s.matches("(?i)^new\\s+year\\s+flotitay$")) return "New Year Holiday";
+        if (s.matches("(?i)^(?:[1il]\\s+)?halt\\s*l?$")) return "Holiday";
         return s.isEmpty() ? "Declared Holiday" : s;
     }
 

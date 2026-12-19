@@ -3510,6 +3510,9 @@ class TemporaryTimetableAndEmailTests {
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2026-12-05\",\"endDate\":\"2026-12-05\",\"text\":\"Nuturdoy Holiduy\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2026-12-19\",\"endDate\":\"2026-12-19\",\"text\":\"Suturduy (lolidiy\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-01\",\"endDate\":\"2027-01-01\",\"text\":\"New Yer Flotitay\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-11\",\"endDate\":\"2027-01-11\",\"text\":\"1 Halt L\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-14\",\"endDate\":\"2027-01-14\",\"text\":\"Bupi Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-15\",\"endDate\":\"2027-01-15\",\"text\":\"Holiday\"},"
                     + "{\"kind\":\"VACATION\",\"date\":\"2026-12-26\",\"endDate\":\"2027-01-03\",\"text\":\"OLALIN ITU ZDWI1L.LVL0 IB UD UL.LUL)\"}"
                     + "]";
             mockMvc.perform(post("/api/academic-calendar/" + calId + "/reextract")
@@ -3522,13 +3525,16 @@ class TemporaryTimetableAndEmailTests {
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2026, 12, 5), "II CSE C").get("reason"))).isEqualTo("Saturday Holiday");
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2026, 12, 19), "II CSE C").get("reason"))).isEqualTo("Saturday Holiday");
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 1), "II CSE C").get("reason"))).isEqualTo("New Year Holiday");
+            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 11), "II CSE C").get("reason"))).isEqualTo("Holiday");
+            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 14), "II CSE C").get("reason"))).isEqualTo("Bogi Holiday");
+            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 15), "II CSE C").get("reason"))).isEqualTo("Holiday");
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2026, 12, 28), "II CSE C").get("reason"))).isEqualTo("Winter / Declared Vacation");
 
             // Re-extract with cell-level OCR annotations covering year opening dates & 1st Sat working override
             String annotationsJson = "["
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-15\",\"endDate\":\"2027-01-15\",\"text\":\"Pongal Holiday\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-02-20\",\"endDate\":\"2027-02-20\",\"text\":\"Saturday Holiday (for students)\"},"
-                    + "{\"kind\":\"VACATION\",\"date\":\"2026-12-26\",\"endDate\":\"2027-01-03\",\"text\":\"Winter Vacation for Students and Staffs from 25.12.2026 to 03.01.2027\"},"
+                    + "{\"kind\":\"VACATION\",\"date\":\"2026-12-26\",\"endDate\":\"2027-01-03\",\"text\":\"Winter Vacation for Students and Staffs from 25.012.2026 to 03.01.2027\"},"
                     + "{\"kind\":\"YELLOW\",\"date\":\"2026-12-07\",\"endDate\":\"2026-12-07\",\"text\":\"Reopening of Classes for IV Years\"},"
                     + "{\"kind\":\"YELLOW\",\"date\":\"2026-12-14\",\"endDate\":\"2026-12-14\",\"text\":\"Commencement of II Year Classes / HOD Meeting with II Yrs\"},"
                     + "{\"kind\":\"YELLOW\",\"date\":\"2027-01-04\",\"endDate\":\"2027-01-04\",\"text\":\"Commencement of III Year Classes / HOD Meeting with III Yrs\"},"
@@ -3569,6 +3575,7 @@ class TemporaryTimetableAndEmailTests {
             Map<String, Object> feb20Eval = academicCalendarService.evaluateWorkingDayForSection(annotated, java.time.LocalDate.of(2027, 2, 20), "II CSE C");
             assertThat(feb20Eval.get("workingDay")).isEqualTo(false);
             assertThat(String.valueOf(feb20Eval.get("reason"))).contains("Saturday Holiday");
+            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(annotated, java.time.LocalDate.of(2027, 1, 3), "II CSE C").get("reason"))).isEqualTo("Winter Vacation for Students and Staffs");
 
             // Simulate pre-existing DB calendar with empty holidaysJson=[] -> backfill populates it
             academicCalendarService.updateCalendar(calId, Map.of("holidays", List.of()));

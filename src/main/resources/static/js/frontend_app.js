@@ -27566,6 +27566,16 @@ async function initSubstitutionModal() {
                 try {
                     const res1 = await worker.recognize(c.imageDataUrl);
                     let best = scoreOcrCandidate(res1);
+                    if ((!best.text || best.text.length < 3 || Number(res1?.data?.confidence || 0) < 45) && c.kind === 'HOLIDAY') {
+                        try {
+                            await worker.setParameters({ tessedit_pageseg_mode: '7' });
+                            const resSingle = await worker.recognize(c.imageDataUrl);
+                            const candSingle = scoreOcrCandidate(resSingle);
+                            if (candSingle.score > best.score) best = candSingle;
+                        } finally {
+                            try { await worker.setParameters({ tessedit_pageseg_mode: '6' }); } catch (_) { }
+                        }
+                    }
                     if (c.altImageDataUrl) {
                         const res2 = await worker.recognize(c.altImageDataUrl);
                         const cand2 = scoreOcrCandidate(res2);
