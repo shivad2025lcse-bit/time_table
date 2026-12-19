@@ -1311,7 +1311,7 @@ public class AcademicCalendarService {
     private static String cleanOcrCellText(String raw) {
         if (raw == null) return "";
         String s = raw.replace('\r', ' ').replace('\n', ' ')
-                .replaceAll("['‘’|_~`]+", " ")
+                .replaceAll("['‘’|_~`«»]+", " ")
                 .replaceAll("(?<=[a-z])(?=[A-Z])", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
@@ -1322,6 +1322,11 @@ public class AcademicCalendarService {
                 .replaceAll("(?i)\\bNew\\s+Y(?:[aeu]{1,2}r|er)\\b", "New Year")
                 .replaceAll("(?i)\\bNE\\s+Yen\\b", "New Year")
                 .replaceAll("(?i)\\bRepublic\\s+Bay\\b", "Republic Day")
+                .replaceAll("(?i)\\b((?:Thiru|Tiru)valluvar|Republic|Uzhavar)\\s+(?:Diy|Biy|Oiy)\\b", "$1 Day")
+                .replaceAll("(?i)\\b(?:Diy|Biy|Oiy)\\b(?=\\s+Holiday\\b)", "Day")
+                .replaceAll("(?i)\\b(?:[il1]i?st|Thal|Tbai|lhai)\\s+Poosam\\b", "Thai Poosam")
+                .replaceAll("(?i)\\bF\\s+n\\s+In\\s+u\\s+i\\)?\\s*Fok\\b", "Pongal")
+                .replaceAll("(?i)\\bl\\s+it\\s+y\\b", "Holiday")
                 .replaceAll("(?i)\\bHr\\s+srud[eé]nt[ys]\\b", "for students")
                 .replaceAll("(?i)\\b(?:[A-Z]{0,2}\\s*)?Tarik\\s+New\\b", "Tamil New")
                 .replaceAll("(?i)\\bVeatittolidny\\b", "Year Holiday")

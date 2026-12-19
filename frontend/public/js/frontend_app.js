@@ -27610,7 +27610,8 @@ async function initSubstitutionModal() {
         const scoreOcrCandidate = (resObj) => {
             const rawTxt = String(resObj?.data?.text || '').replace(/\s+/g, ' ').trim();
             const conf = Number(resObj?.data?.confidence || 0);
-            const bonus = /\b(winter|summer|vacation|students|staffs|holiday|from|to|202\d)\b/i.test(rawTxt) ? 35 : 0;
+            const bonus = (/\b(winter|summer|vacation|students|staffs|holiday|from|to|202\d)\b/i.test(rawTxt) ? 35 : 0)
+                + (/\b(pongal|poosam|thiruvalluvar|tiruvalluvar|bogi|bhogi|republic|tamil|telugu|ramzan|friday|saturday|new|year|day)\b/i.test(rawTxt) ? 20 : 0);
             return { text: rawTxt, score: rawTxt ? (conf + bonus) : -1 };
         };
         try {
@@ -27624,7 +27625,7 @@ async function initSubstitutionModal() {
                 try {
                     const res1 = await worker.recognize(c.imageDataUrl);
                     let best = scoreOcrCandidate(res1);
-                    if ((!best.text || best.text.length < 3 || Number(res1?.data?.confidence || 0) < 45) && c.kind === 'HOLIDAY') {
+                    if ((!best.text || best.text.length < 3 || Number(res1?.data?.confidence || 0) < 82) && c.kind === 'HOLIDAY') {
                         try {
                             await worker.setParameters({ tessedit_pageseg_mode: '7' });
                             const resSingle = await worker.recognize(c.imageDataUrl);

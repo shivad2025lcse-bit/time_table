@@ -690,7 +690,8 @@ final class ScannedCalendarMatrixExtractor {
                     } else if (b <= blackPt) {
                         v = 0;
                     } else {
-                        v = (int) Math.round(((b - blackPt) / span) * 255.0);
+                        double ratio = (b - blackPt) / span;
+                        v = (int) Math.round(Math.pow(ratio, 2.2) * 255.0);
                     }
                     norm.setRGB(x, y, (v << 16) | (v << 8) | v);
                 }

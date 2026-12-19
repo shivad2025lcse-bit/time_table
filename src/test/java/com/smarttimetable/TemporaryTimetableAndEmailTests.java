@@ -3512,7 +3512,9 @@ class TemporaryTimetableAndEmailTests {
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-01\",\"endDate\":\"2027-01-01\",\"text\":\"New Yeur'Holittoy\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-11\",\"endDate\":\"2027-01-11\",\"text\":\"1 Halt L\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-14\",\"endDate\":\"2027-01-14\",\"text\":\"Bupi Holiday\"},"
-                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-15\",\"endDate\":\"2027-01-15\",\"text\":\"Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-15\",\"endDate\":\"2027-01-15\",\"text\":\"F n In u i) Fok «l it y\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-16\",\"endDate\":\"2027-01-16\",\"text\":\"Thiruvalluvar Diy Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-22\",\"endDate\":\"2027-01-22\",\"text\":\"list Poosam Holiday\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-26\",\"endDate\":\"2027-01-26\",\"text\":\"Republic Bay Holiday\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-02-20\",\"endDate\":\"2027-02-20\",\"text\":\"0 Sutwrtny Holiday (Hr srudénty)\"},"
                     + "{\"kind\":\"YELLOW\",\"date\":\"2027-02-06\",\"endDate\":\"2027-02-06\",\"text\":\"6 11LYr Parents Meeting\"},"
@@ -3536,7 +3538,9 @@ class TemporaryTimetableAndEmailTests {
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 1), "II CSE C").get("reason"))).isEqualTo("New Year Holiday");
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 11), "II CSE C").get("reason"))).isEqualTo("Holiday");
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 14), "II CSE C").get("reason"))).isEqualTo("Bogi Holiday");
-            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 15), "II CSE C").get("reason"))).isEqualTo("Holiday");
+            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 15), "II CSE C").get("reason"))).isEqualTo("Pongal Holiday");
+            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 16), "II CSE C").get("reason"))).isEqualTo("Thiruvalluvar Day Holiday");
+            assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 22), "II CSE C").get("reason"))).isEqualTo("Thai Poosam Holiday");
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> repairedRows = (List<Map<String, Object>>) academicCalendarService.toDto(repairedCal).get("holidays");
             Map<String, String> repairedByDate = new HashMap<>();
