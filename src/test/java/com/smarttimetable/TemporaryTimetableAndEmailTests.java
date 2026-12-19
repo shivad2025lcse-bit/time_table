@@ -3509,10 +3509,16 @@ class TemporaryTimetableAndEmailTests {
             String noisyAnnotationsJson = "["
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2026-12-05\",\"endDate\":\"2026-12-05\",\"text\":\"Nuturdoy Holiduy\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2026-12-19\",\"endDate\":\"2026-12-19\",\"text\":\"Suturduy (lolidiy\"},"
-                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-01\",\"endDate\":\"2027-01-01\",\"text\":\"New Yer Flotitay\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-01\",\"endDate\":\"2027-01-01\",\"text\":\"New Yeur'Holittoy\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-11\",\"endDate\":\"2027-01-11\",\"text\":\"1 Halt L\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-14\",\"endDate\":\"2027-01-14\",\"text\":\"Bupi Holiday\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-01-15\",\"endDate\":\"2027-01-15\",\"text\":\"Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-06\",\"endDate\":\"2027-03-06\",\"text\":\"Suturuicy, Hatiuiy\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-10\",\"endDate\":\"2027-03-10\",\"text\":\"Kitmaim Holey.\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-26\",\"endDate\":\"2027-03-26\",\"text\":\"Cie beidny Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-27\",\"endDate\":\"2027-03-27\",\"text\":\"Trafluny\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-04-07\",\"endDate\":\"2027-04-07\",\"text\":\"Telugu NE Yen Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-04-14\",\"endDate\":\"2027-04-14\",\"text\":\"CT Tarik New Veatittolidny\"},"
                     + "{\"kind\":\"VACATION\",\"date\":\"2026-12-26\",\"endDate\":\"2027-01-03\",\"text\":\"OLALIN ITU ZDWI1L.LVL0 IB UD UL.LUL)\"}"
                     + "]";
             mockMvc.perform(post("/api/academic-calendar/" + calId + "/reextract")
@@ -3528,6 +3534,18 @@ class TemporaryTimetableAndEmailTests {
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 11), "II CSE C").get("reason"))).isEqualTo("Holiday");
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 14), "II CSE C").get("reason"))).isEqualTo("Bogi Holiday");
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2027, 1, 15), "II CSE C").get("reason"))).isEqualTo("Holiday");
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> repairedRows = (List<Map<String, Object>>) academicCalendarService.toDto(repairedCal).get("holidays");
+            Map<String, String> repairedByDate = new HashMap<>();
+            for (Map<String, Object> r : repairedRows) {
+                repairedByDate.put(String.valueOf(r.get("date")), String.valueOf(r.get("label")));
+            }
+            assertThat(repairedByDate).containsEntry("2027-03-06", "Saturday Holiday");
+            assertThat(repairedByDate).containsEntry("2027-03-10", "Ramzan Holiday");
+            assertThat(repairedByDate).containsEntry("2027-03-26", "Good Friday Holiday");
+            assertThat(repairedByDate).containsEntry("2027-03-27", "Holiday");
+            assertThat(repairedByDate).containsEntry("2027-04-07", "Telugu New Year Holiday");
+            assertThat(repairedByDate).containsEntry("2027-04-14", "Tamil New Year Holiday");
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2026, 12, 28), "II CSE C").get("reason"))).isEqualTo("Winter / Declared Vacation");
 
             // Re-extract with cell-level OCR annotations covering year opening dates & 1st Sat working override
@@ -3582,6 +3600,55 @@ class TemporaryTimetableAndEmailTests {
             academicCalendarService.backfillEmptyMatrixCalendars();
             com.smarttimetable.admin.entity.AcademicCalendar backfilled = academicCalendarService.getCalendarById(calId).orElseThrow();
             assertThat(academicCalendarService.evaluateWorkingDayForSection(backfilled, java.time.LocalDate.of(2026, 12, 25), "II CSE C").get("workingDay")).isEqualTo(false);
+
+            // Holiday plan change: EXTEND_HOLIDAY (unchanged/holiday) creates NO notification;
+            // CANCEL_HOLIDAY (converted to working day) creates a calendar_working notification, and reverting removes it
+            long beforeWorkNotifs = periodNotificationRepo.findAll().stream()
+                    .filter(n -> "calendar_working".equalsIgnoreCase(n.getSource()))
+                    .count();
+            assertThat(beforeWorkNotifs).isZero();
+
+            LocalDate testHolDate = LocalDate.of(2027, 2, 20);
+            mockMvc.perform(post("/api/academic-calendar/plan-change")
+                            .header("Authorization", "Bearer " + jwtFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                                    "action", "EXTEND_HOLIDAY",
+                                    "fromDate", testHolDate.toString(),
+                                    "toDate", testHolDate.toString(),
+                                    "reason", "Holiday remains declared"))))
+                    .andExpect(status().isOk());
+            assertThat(periodNotificationRepo.findAll().stream()
+                    .filter(n -> "calendar_working".equalsIgnoreCase(n.getSource()))
+                    .count()).isZero();
+
+            mockMvc.perform(post("/api/academic-calendar/plan-change")
+                            .header("Authorization", "Bearer " + jwtFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                                    "action", "CANCEL_HOLIDAY",
+                                    "fromDate", testHolDate.toString(),
+                                    "toDate", testHolDate.toString(),
+                                    "reason", "Makeup classes scheduled"))))
+                    .andExpect(status().isOk());
+            var createdWorkNotifs = periodNotificationRepo.findAll().stream()
+                    .filter(n -> "calendar_working".equalsIgnoreCase(n.getSource()) && testHolDate.equals(n.getDate()))
+                    .toList();
+            assertThat(createdWorkNotifs).hasSize(1);
+            assertThat(createdWorkNotifs.get(0).getReason()).contains("Converted to Working Day");
+
+            mockMvc.perform(post("/api/academic-calendar/plan-change")
+                            .header("Authorization", "Bearer " + jwtFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                                    "action", "EXTEND_HOLIDAY",
+                                    "fromDate", testHolDate.toString(),
+                                    "toDate", testHolDate.toString(),
+                                    "reason", "Restored as Holiday"))))
+                    .andExpect(status().isOk());
+            assertThat(periodNotificationRepo.findAll().stream()
+                    .filter(n -> "calendar_working".equalsIgnoreCase(n.getSource()) && testHolDate.equals(n.getDate()))
+                    .count()).isZero();
         } finally {
             academicCalendarService.deleteCalendar(calId);
         }

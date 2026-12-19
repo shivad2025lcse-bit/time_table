@@ -126,7 +126,7 @@ final class ScannedCalendarMatrixExtractor {
         boolean isPdf = (contentType != null && contentType.toLowerCase(Locale.ENGLISH).contains("pdf"))
                 || isPdfMagic(fileBytes);
         try {
-            List<BufferedImage> pages = loadPageImages(fileBytes, isPdf, 2, 350f);
+            List<BufferedImage> pages = loadPageImages(fileBytes, isPdf, 2, 420f);
             if (!pages.isEmpty()) {
                 BufferedImage first = deskew(pages.get(0));
                 int w = first.getWidth();
@@ -410,8 +410,8 @@ final class ScannedCalendarMatrixExtractor {
                 if (rIdx + 1 >= grid.rowLines.length) break;
                 int ry1 = grid.rowLines[rIdx] + 2;
                 int ry2 = grid.rowLines[rIdx + 1] - 2;
-                int rx1 = evLeft + 3;
-                int rx2 = evRight - 3;
+                int rx1 = evLeft + 1;
+                int rx2 = Math.min(w - 1, evRight);
                 if (ry2 <= ry1 || rx2 <= rx1) continue;
 
                 boolean isGreen = isCellDominantlyColor(img, rx1, ry1, rx2, ry2, true);
@@ -680,8 +680,8 @@ final class ScannedCalendarMatrixExtractor {
                         if (hMax[yy][x] > localBg) localBg = hMax[yy][x];
                     }
                     int diff = localBg - rawBright[y][x];
-                    int noiseFloor = Math.max(26, (int) Math.round(globalSpan * 0.34));
-                    int inkPeak = Math.max(noiseFloor + 28, (int) Math.round(globalSpan * 0.78));
+                    int noiseFloor = Math.max(30, (int) Math.round(globalSpan * 0.42));
+                    int inkPeak = Math.max(noiseFloor + 22, (int) Math.round(globalSpan * 0.72));
                     int v;
                     if (diff <= noiseFloor) {
                         v = 255;
@@ -691,6 +691,29 @@ final class ScannedCalendarMatrixExtractor {
                         v = 255 - (int) Math.round(((double) (diff - noiseFloor) / (inkPeak - noiseFloor)) * 255.0);
                     }
                     norm.setRGB(x, y, (v << 16) | (v << 8) | v);
+                }
+            }
+            // Suppress horizontal/vertical grid-line residue along the outer 6px margins of norm
+            int marginY = Math.min(6, ch / 6);
+            for (int y = 0; y < ch; y++) {
+                if (y >= marginY && y < ch - marginY) continue;
+                int dk = 0;
+                for (int x = 0; x < cw; x++) {
+                    if ((norm.getRGB(x, y) & 255) < 190) dk++;
+                }
+                if (cw > 0 && (double) dk / cw > 0.30) {
+                    for (int x = 0; x < cw; x++) norm.setRGB(x, y, 0xFFFFFF);
+                }
+            }
+            int marginX = Math.min(6, cw / 12);
+            for (int x = 0; x < cw; x++) {
+                if (x >= marginX && x < cw - marginX) continue;
+                int dk = 0;
+                for (int y = 0; y < ch; y++) {
+                    if ((norm.getRGB(x, y) & 255) < 190) dk++;
+                }
+                if (ch > 0 && (double) dk / ch > 0.38) {
+                    for (int y = 0; y < ch; y++) norm.setRGB(x, y, 0xFFFFFF);
                 }
             }
         }
@@ -722,9 +745,9 @@ final class ScannedCalendarMatrixExtractor {
         if (tot <= 0) return false;
         int dk = 0;
         for (int x = x1; x <= x2; x++) {
-            if (maxChannel(img.getRGB(x, y)) < 115) dk++;
+            if (maxChannel(img.getRGB(x, y)) < 140) dk++;
         }
-        return (double) dk / tot > 0.52;
+        return (double) dk / tot > 0.44;
     }
 
     private static boolean isVerticalBorderEdge(BufferedImage img, int x, int y1, int y2) {
@@ -732,9 +755,9 @@ final class ScannedCalendarMatrixExtractor {
         if (tot <= 0) return false;
         int dk = 0;
         for (int y = y1; y <= y2; y++) {
-            if (maxChannel(img.getRGB(x, y)) < 115) dk++;
+            if (maxChannel(img.getRGB(x, y)) < 140) dk++;
         }
-        return (double) dk / tot > 0.52;
+        return (double) dk / tot > 0.44;
     }
 
     private static int maxChannel(int rgb) {

@@ -4747,6 +4747,19 @@ async function initSubstitutionModal() {
 
             if (!isLeaveOrSub) {
                 if (src === 'admin_faculty_tt_change') return false;
+                if (src === 'calendar_working') {
+                    if (role === 'STUDENT') {
+                        const secUp = sec.toUpperCase();
+                        if (!secUp || secUp === 'ALL') return true;
+                        if (secUp.startsWith('YEAR:')) {
+                            const yrs = _normalizeCalendarEntryYears(secUp.slice(5));
+                            const stuSec = studentSecOverride || currentStudentRecord()?.sec || localStorage.getItem('sece_last_viewed_section') || window.currentSection || '';
+                            const stuYr = _extractStudyYearFromSectionFront(stuSec);
+                            return Boolean(stuYr != null && yrs.includes(stuYr));
+                        }
+                    }
+                    return true;
+                }
                 if (src === 'class_tt_update') {
                     if (role === 'FACULTY') return false;
                 }
@@ -5150,6 +5163,13 @@ async function initSubstitutionModal() {
                     String(n.source || '').toLowerCase() === 'class_tt_update'
                 )
                 : [];
+            const calendarWorkingNotifs = (typeof loadPeriodNotifications === 'function')
+                ? loadPeriodNotifications().filter(n =>
+                    n && n.date && n.date >= today &&
+                    String(n.source || '').toLowerCase() === 'calendar_working' &&
+                    _isNotificationVisibleToCurrentUser(n, currentUserRole)
+                )
+                : [];
 
             const interchangeNotifs = (typeof loadPeriodNotifications === 'function')
                 ? loadPeriodNotifications().filter(n => {
@@ -5204,6 +5224,16 @@ async function initSubstitutionModal() {
             }
 
             let adminChangeHtml = interchangeHtml + approvalDecisionHtml + adminPendingBannerHtml;
+            if (calendarWorkingNotifs.length > 0) {
+                adminChangeHtml += `<div class="mb-3">
+            ${calendarWorkingNotifs.map(n => `
+                <div class="alert alert-success border-success py-2 px-3 mb-2">
+                    <span class="badge bg-success me-2">WORKING DAY</span>
+                    <span class="fw-semibold">${escapeHtml(n.reason || 'Holiday converted to Working Day.')}</span>
+                    <small class="d-block text-muted mt-1">Effective through ${escapeHtml(n.date || '')}</small>
+                </div>`).join('')}
+        </div>`;
+            }
             if (currentUserRole === 'ADMIN' && classTtUpdateNotifs.length > 0) {
                 adminChangeHtml += `<div class="mb-3">
             <h6 class="text-info fw-bold mb-2"><i class="fa-solid fa-calendar-day me-2"></i>Class Timetable Updates Today</h6>
@@ -11623,6 +11653,7 @@ async function initSubstitutionModal() {
                     const isLeave = n.source === 'leave';
                     const srcLow = String(n.source || '').toLowerCase();
                     const isClassTtUpdate = srcLow === 'class_tt_update';
+                    const isCalendarWorking = srcLow === 'calendar_working';
                     const isInterchangeNotif = srcLow === 'interchange_request' || srcLow === 'interchange_accepted' || srcLow === 'interchange_declined' || srcLow === 'period_interchange';
                     const canRemove = (currentUserRole === 'ADMIN' || currentUserRole === 'FACULTY');
 
@@ -11647,6 +11678,23 @@ async function initSubstitutionModal() {
 
                     const btnHtml = canRemove ? `<button class="btn btn-sm btn-outline-danger" onclick="window.removePeriodNotification('${n._id || i}', ${n._id ? 'true' : 'false'})" title="Remove"><i class="fa-solid fa-trash"></i></button>` : '-';
 
+                    if (isCalendarWorking) {
+                        const scopeLbl = secStr.toUpperCase().startsWith('YEAR:')
+                            ? (_formatCalendarYearsTag(_normalizeCalendarEntryYears(secStr.slice(5))) || 'Selected Year')
+                            : 'All Years';
+                        return `
+        <tr class="align-middle table-success text-dark">
+            <td class="fw-bold">${escapeHtml(dayName || 'Schedule')}<br><small class="text-muted">${escapeHtml(n.date || '')}</small></td>
+            <td><span class="badge bg-success">Working Day</span></td>
+            <td class="fw-semibold text-start">${escapeHtml(n.reason || 'Holiday cancelled — declared Working Day.')}</td>
+            <td><span class="badge bg-success">Converted</span></td>
+            <td>All Depts</td>
+            <td>${escapeHtml(scopeLbl)}</td>
+            <td>All</td>
+            <td>-</td>
+            <td>${btnHtml}</td>
+        </tr>`;
+                    }
                     if (isClassTtUpdate) {
                         return `
         <tr class="align-middle table-info text-dark">
@@ -13530,6 +13578,8 @@ async function initSubstitutionModal() {
                             announcements.push({ text: n.reason || `Your coverage request (${n.date}) is approved by Admin.` });
                         } else if (n.source === 'sub_rejected' || n.source === 'leave_rejected') {
                             announcements.push({ text: n.reason || `Your request (${n.date}) was declined by Admin.` });
+                        } else if (n.source === 'calendar_working') {
+                            announcements.push({ text: n.reason || `Academic Calendar Update (${n.date}): Leave cancelled — declared Working Day.` });
                         } else if (n.source === 'class_tt_update') {
                             announcements.push({ text: n.reason || `Your timetable for ${n.section} has been updated today.` });
                         } else if (n.source === 'auto') {
@@ -27793,6 +27843,11 @@ async function initSubstitutionModal() {
             await _renderAcademicCalendarModalContent();
             await window.refreshActiveAcademicCalendar?.(true);
             await window.refreshCoverageHistoryIfOpen?.();
+            if (typeof fetchPeriodNotificationsFromAPI === 'function') {
+                await fetchPeriodNotificationsFromAPI().catch(() => {});
+            }
+            updateWebsiteNotificationBadge?.();
+            window.updateAnnouncementTicker?.();
             showToast?.('Calendar Saved', 'Academic calendar dates & holidays updated cleanly.', 'success');
         } catch (err) {
             alert('Unable to update Academic Calendar: ' + (err.message || err));
@@ -27843,6 +27898,11 @@ async function initSubstitutionModal() {
             await _renderAcademicCalendarModalContent();
             await window.refreshActiveAcademicCalendar?.(true);
             await window.refreshCoverageHistoryIfOpen?.();
+            if (typeof fetchPeriodNotificationsFromAPI === 'function') {
+                await fetchPeriodNotificationsFromAPI().catch(() => {});
+            }
+            updateWebsiteNotificationBadge?.();
+            window.updateAnnouncementTicker?.();
             showToast?.(
                 action === 'CANCEL_HOLIDAY' ? 'Leave Cancelled — Working Day Active' : 'Holiday Leave Extended / Updated',
                 action === 'CANCEL_HOLIDAY'

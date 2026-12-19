@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smarttimetable.admin.entity.AcademicCalendar;
 import com.smarttimetable.admin.repository.AcademicCalendarRepository;
+import com.smarttimetable.advisor.entity.PeriodNotification;
+import com.smarttimetable.advisor.repository.PeriodNotificationRepository;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,17 +22,25 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Month;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Service
 public class AcademicCalendarService {
 
     @Autowired
     private AcademicCalendarRepository calendarRepository;
+
+    @Autowired(required = false)
+    private PeriodNotificationRepository periodNotificationRepository;
+
+    @Value("${app.timezone:Asia/Kolkata}")
+    private String configuredTimezone = "Asia/Kolkata";
 
     @Value("${gemini.api.key:}")
     private String geminiApiKey;
@@ -361,6 +371,7 @@ public class AcademicCalendarService {
         if (body.containsKey("holidays")) {
             List<Map<String, Object>> normalized = normalizeHolidayEntries(parseHolidaysObject(body.get("holidays")));
             cal.setHolidaysJson(objectMapper.writeValueAsString(normalized));
+            pruneOrphanWorkingNotifications(normalized);
         }
         LocalDateTime nowTs = LocalDateTime.now();
         if (body.containsKey("active") && body.get("active") != null && Boolean.parseBoolean(String.valueOf(body.get("active")))) {
@@ -517,7 +528,95 @@ public class AcademicCalendarService {
 
         cal.setHolidaysJson(objectMapper.writeValueAsString(normalizeHolidayEntries(updatedList)));
         cal.setUpdatedAt(LocalDateTime.now());
-        return calendarRepository.save(cal);
+        AcademicCalendar savedCal = calendarRepository.save(cal);
+        syncWorkingConversionNotification(action, fromDate, toDate, targetYears, reason);
+        return savedCal;
+    }
+
+    private ZoneId resolveCalendarZone() {
+        try {
+            return (configuredTimezone != null && !configuredTimezone.isBlank())
+                    ? ZoneId.of(configuredTimezone.trim())
+                    : ZoneId.of("Asia/Kolkata");
+        } catch (Exception ignored) {
+            return ZoneId.of("Asia/Kolkata");
+        }
+    }
+
+    private void syncWorkingConversionNotification(
+            String action, LocalDate fromDate, LocalDate toDate, List<Integer> targetYears, String reason) {
+        if (periodNotificationRepository == null || fromDate == null || toDate == null) return;
+        boolean convertedToWorking = "CANCEL_HOLIDAY".equals(action) || "WORKING".equals(action);
+        String targetSection = (targetYears == null || targetYears.isEmpty())
+                ? "ALL"
+                : "YEAR:" + targetYears.stream().map(String::valueOf).collect(Collectors.joining(","));
+
+        // Remove any prior calendar_working notifications overlapping this date range & scope
+        List<PeriodNotification> existing = periodNotificationRepository.findAll();
+        List<PeriodNotification> toDelete = new ArrayList<>();
+        for (PeriodNotification n : existing) {
+            if (n == null || !"calendar_working".equalsIgnoreCase(n.getSource())) continue;
+            if (n.getDate() == null) continue;
+            boolean sameOrAllScope = "ALL".equalsIgnoreCase(targetSection)
+                    || "ALL".equalsIgnoreCase(n.getSectionName())
+                    || targetSection.equalsIgnoreCase(n.getSectionName());
+            if (sameOrAllScope && !n.getDate().isBefore(fromDate) && !n.getDate().isAfter(toDate)) {
+                toDelete.add(n);
+            }
+        }
+        if (!toDelete.isEmpty()) {
+            periodNotificationRepository.deleteAll(toDelete);
+        }
+
+        // Show notification ONLY when a holiday is converted to a working day; leave unchanged holidays silent
+        if (!convertedToWorking) return;
+        LocalDate today = LocalDate.now(resolveCalendarZone());
+        if (toDate.isBefore(today)) return;
+
+        String rangeStr = fromDate.equals(toDate) ? fromDate.toString() : (fromDate + " to " + toDate);
+        String yrScopeLabel = (targetYears == null || targetYears.isEmpty())
+                ? "All Years"
+                : formatYearsTag(targetYears);
+        String cleanReason = reason != null ? reason.trim() : "";
+        String msg = "Academic Calendar Notice: Holiday cancelled on " + rangeStr
+                + " (" + yrScopeLabel + ") — Converted to Working Day"
+                + (!cleanReason.isEmpty() ? ": " + cleanReason : ".");
+
+        PeriodNotification notif = new PeriodNotification();
+        notif.setDate(toDate);
+        notif.setDay(fromDate.equals(toDate)
+                ? fromDate.getDayOfWeek().name().charAt(0) + fromDate.getDayOfWeek().name().substring(1).toLowerCase(Locale.ENGLISH)
+                : "Schedule");
+        notif.setPeriodIndex(0);
+        notif.setSectionName(targetSection);
+        notif.setOriginalFaculty("");
+        notif.setStaff("Working Day");
+        notif.setReason(msg);
+        notif.setSource("calendar_working");
+        periodNotificationRepository.save(notif);
+    }
+
+    private void pruneOrphanWorkingNotifications(List<Map<String, Object>> normalizedHolidays) {
+        if (periodNotificationRepository == null) return;
+        List<PeriodNotification> toDelete = new ArrayList<>();
+        for (PeriodNotification n : periodNotificationRepository.findAll()) {
+            if (n == null || !"calendar_working".equalsIgnoreCase(n.getSource()) || n.getDate() == null) continue;
+            boolean stillHasWorkingOverride = false;
+            if (normalizedHolidays != null) {
+                for (Map<String, Object> h : normalizedHolidays) {
+                    if (h != null && "WORKING".equalsIgnoreCase(String.valueOf(h.get("type"))) && matchesHolidayDateRange(n.getDate(), h)) {
+                        stillHasWorkingOverride = true;
+                        break;
+                    }
+                }
+            }
+            if (!stillHasWorkingOverride) {
+                toDelete.add(n);
+            }
+        }
+        if (!toDelete.isEmpty()) {
+            periodNotificationRepository.deleteAll(toDelete);
+        }
     }
 
     public static Integer extractStudyYearFromSection(String sectionName) {
@@ -1137,23 +1236,31 @@ public class AcademicCalendarService {
 
     private static final List<String> CALENDAR_OCR_VOCAB = List.of(
             "Saturday", "Holiday", "Vacation", "Winter", "Summer", "Students", "Staffs",
+            "New", "Year", "Day", "Sat", "Telugu", "Tamil", "Ambedkar", "Birthday", "Jayanti",
             "Christmas", "Pongal", "Bhogi", "Bogi", "Thiruvalluvar", "Uzhavar", "Thirunal", "Poosam",
-            "Republic", "Independence", "Ramzan", "Good", "Friday", "Telugu", "Tamil",
+            "Republic", "Independence", "Ramzan", "Good", "Friday", "Thai", "May",
             "Mahaveer", "Jayanthi", "Bakrid", "Muharram", "Pooja", "Ayudha", "Saraswathi",
             "Vijayadashami", "Deepavali", "Diwali", "Onam", "Easter", "Ganesh", "Chaturthi",
-            "Commencement", "Reopening", "Classes", "Parents", "Meeting", "Project", "Review", "Working"
+            "Ugadi", "Sankranti", "Shivaratri", "Holi", "Dussehra",
+            "Commencement", "Reopening", "Classes", "Parents", "Meeting", "Project", "Review", "Working", "Leave"
     );
 
     private static String cleanOcrCellText(String raw) {
         if (raw == null) return "";
         String s = raw.replace('\r', ' ').replace('\n', ' ')
-                .replaceAll("[|_~`]+", " ")
+                .replaceAll("['‘’|_~`]+", " ")
+                .replaceAll("(?<=[a-z])(?=[A-Z])", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
         s = s.replaceAll("\\b(?:ll|11|Il)\\s+(Yrs?|Years?)\\b", "II $1")
                 .replaceAll("\\b(?:lll|111|IIIl)\\s+(Yrs?|Years?)\\b", "III $1")
                 .replaceAll("\\blV\\s+(Yrs?|Years?)\\b", "IV $1")
-                .replaceAll("(?i)\\bNew\\s+Y(?:e[ae]?r|er)\\b", "New Year");
+                .replaceAll("(?i)\\bNew\\s+Y(?:[aeu]{1,2}r|er)\\b", "New Year")
+                .replaceAll("(?i)\\bNE\\s+Yen\\b", "New Year")
+                .replaceAll("(?i)\\b(?:[A-Z]{0,2}\\s*)?Tarik\\s+New\\b", "Tamil New")
+                .replaceAll("(?i)\\bVeatittolidny\\b", "Year Holiday")
+                .replaceAll("(?i)\\bCie\\s+beidny\\b", "Good Friday")
+                .replaceAll("(?i)\\bKitmaim\\b", "Ramzan");
 
         StringBuilder rebuilt = new StringBuilder();
         for (String tok : s.split("\\s+")) {
@@ -1162,7 +1269,9 @@ public class AcademicCalendarService {
             rebuilt.append(repairOcrWordToken(tok));
         }
         return rebuilt.toString()
+                .replaceAll("(?i)\\bNew\\s+Holiday\\b", "New Year Holiday")
                 .replaceAll("^[^A-Za-z0-9(]+|[^A-Za-z0-9).*]+$", "")
+                .replaceAll("\\.$", "")
                 .trim();
     }
 
@@ -1174,7 +1283,7 @@ public class AcademicCalendarService {
         String trail = m.group(3);
         String low = word.toLowerCase(Locale.ENGLISH);
 
-        if (low.matches("(?:h[ou]l[il]{1,2}d[aeiuo]{1,2}y|flotit[ao]y|lolid[iy]{1,2}|hol[il]?[iy]|holly)")) {
+        if (low.matches("(?:h[ou][lti][il1]{1,2}[td]{0,2}[aeiuo]{1,2}y|hol[ie]y|flotit[ao]y|lolid[iy]{1,2}|hol[il]?[iy]|holly|holida[y]?|hatiuiy|veatittolidny|trafluny)")) {
             return (lead.equals("(") ? "" : lead) + "Holiday" + trail;
         }
         if (low.matches("b[uo](?:p|g|pg)i|bogi")) {
@@ -1183,7 +1292,10 @@ public class AcademicCalendarService {
         if (low.matches("[nsz][auo][lt][auo]?[rn]?[dt][oaue]y")) {
             return lead + "Saturday" + trail;
         }
-        int maxDist = word.length() >= 7 ? 2 : (word.length() >= 5 ? 1 : 0);
+        if (low.matches("y[aeu]{1,2}r")) {
+            return lead + "Year" + trail;
+        }
+        int maxDist = word.length() >= 7 ? 2 : (word.length() >= 4 ? 1 : 0);
         if (maxDist == 0) return tok;
         for (String vocab : CALENDAR_OCR_VOCAB) {
             if (vocab.equalsIgnoreCase(word)) return lead + vocab + trail;
@@ -1211,15 +1323,15 @@ public class AcademicCalendarService {
     }
 
     private static String repairCalendarHolidayLabel(String label, LocalDate date) {
-        String s = label == null ? "" : label.trim();
+        String s = label == null ? "" : label.trim().replaceAll("\\.$", "").trim();
         if (date != null && date.getDayOfWeek() == DayOfWeek.SATURDAY) {
             String low = s.toLowerCase(Locale.ENGLISH);
-            if (low.matches(".*\\bsaturday\\b.*\\bholiday\\b.*") || low.matches("^[a-z]{5,10}y\\s+(?:holiday|holly|lolidiy|flotitay).*")) {
+            if (low.matches(".*\\bsaturday\\b.*\\bholiday\\b.*") || low.matches("^[a-z]{5,10}y,?\\s+(?:holiday|holly|lolidiy|flotitay|hatiuiy).*")) {
                 boolean forStudents = low.contains("student");
                 return forStudents ? "Saturday Holiday (for students)" : "Saturday Holiday";
             }
         }
-        if (s.matches("(?i)^new\\s+year\\s+flotitay$")) return "New Year Holiday";
+        if (s.matches("(?i)^new\\s+y(?:[aeu]{1,2}r|er)\\s+flotitay$")) return "New Year Holiday";
         if (s.matches("(?i)^(?:[1il]\\s+)?halt\\s*l?$")) return "Holiday";
         return s.isEmpty() ? "Declared Holiday" : s;
     }
