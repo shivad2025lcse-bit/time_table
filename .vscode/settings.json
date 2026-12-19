@@ -36,7 +36,7 @@
         "**/Time-Table-Viewer/**",
         "**/dist/**"
     ],
-    "oxc.configPath": "./frontend/.oxlintrc.json",
+    "oxc.configPath": "./.oxlintrc.json",
     "oxc.lint.run": "onType",
     "javascript.validate.enable": true
 }

@@ -10,7 +10,7 @@
     "react/rules-of-hooks": "error",
     "react/react-in-jsx-scope": "off",
     "react/only-export-components": ["warn", { "allowConstantExport": true }],
-    "no-unused-vars": "off",
+    "no-unused-vars": ["warn", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
     "no-useless-escape": "warn"
   }
 }

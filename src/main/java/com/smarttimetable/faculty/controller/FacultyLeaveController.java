@@ -1,5 +1,6 @@
 package com.smarttimetable.faculty.controller;
 
+import com.smarttimetable.admin.service.AcademicCalendarService;
 import com.smarttimetable.advisor.entity.PeriodNotification;
 import com.smarttimetable.advisor.entity.TimetableEntry;
 import com.smarttimetable.advisor.repository.PeriodNotificationRepository;
@@ -61,7 +62,7 @@ public class FacultyLeaveController {
     private TimetableRepository timetableRepository;
 
     @Autowired(required = false)
-    private com.smarttimetable.admin.service.AcademicCalendarService academicCalendarService;
+    private AcademicCalendarService academicCalendarService;
 
     @Autowired(required = false)
     private com.smarttimetable.faculty.service.FacultyTimetableSyncService facultyTimetableSyncService;
@@ -270,7 +271,7 @@ public class FacultyLeaveController {
                             && e.getAssignedFaculty().trim().equalsIgnoreCase(teacher.getFirstName().trim()));
             if (!matchesTeacher) continue;
             if (!dayName.isEmpty() && e.getDay() != null && !dayName.equalsIgnoreCase(e.getDay().trim())) continue;
-            Integer yr = academicCalendarService.extractStudyYearFromSection(e.getSection().getSectionName());
+            Integer yr = AcademicCalendarService.extractStudyYearFromSection(e.getSection().getSectionName());
             if (yr != null) years.add(yr);
         }
         if (years.isEmpty() && !dayName.isEmpty()) {
@@ -280,7 +281,7 @@ public class FacultyLeaveController {
                         || (e.getAssignedFaculty() != null && teacher.getDisplayName() != null
                                 && e.getAssignedFaculty().trim().equalsIgnoreCase(teacher.getDisplayName().trim()));
                 if (!matchesTeacher) continue;
-                Integer yr = academicCalendarService.extractStudyYearFromSection(e.getSection().getSectionName());
+                Integer yr = AcademicCalendarService.extractStudyYearFromSection(e.getSection().getSectionName());
                 if (yr != null) years.add(yr);
             }
         }

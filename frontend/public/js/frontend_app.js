@@ -139,7 +139,7 @@ function _getSavedDeviceLogins() {
         const raw = localStorage.getItem(SAVED_DEVICE_LOGINS_KEY);
         const parsed = raw ? JSON.parse(raw) : [];
         return Array.isArray(parsed) ? parsed : [];
-    } catch (_) {
+    } catch {
         return [];
     }
 }
@@ -154,7 +154,7 @@ function _saveDeviceLogin(role, username, password) {
         );
         list.unshift({ role: cleanRole, username: cleanUser, password: String(password), savedAt: Date.now() });
         localStorage.setItem(SAVED_DEVICE_LOGINS_KEY, JSON.stringify(list.slice(0, 15)));
-    } catch (_) { }
+    } catch { }
 }
 
 function _removeDeviceLogin(role, username) {
@@ -165,7 +165,7 @@ function _removeDeviceLogin(role, username) {
             x => !(String(x.role || '').toUpperCase() === cleanRole && String(x.username || '').toLowerCase() === cleanUser)
         );
         localStorage.setItem(SAVED_DEVICE_LOGINS_KEY, JSON.stringify(list));
-    } catch (_) { }
+    } catch { }
 }
 
 function _fillSavedLogin(role, username) {
@@ -438,7 +438,7 @@ async function handleRoleLogin(e) {
                 const errJson = await res.json();
                 if (errJson && errJson.message) errText = errJson.message;
                 else if (errJson && errJson.error) errText = errJson.error;
-            } catch (_) { }
+            } catch { }
             const roleHint = role === 'FACULTY'
                 ? ' Check Caps Lock or click the eye icon to clear browser autofill (initial faculty password is password123).'
                 : (role === 'STUDENT'
@@ -495,7 +495,7 @@ function logoutUser() {
     localStorage.removeItem('user_info');
     localStorage.removeItem('sece_last_viewed_section');
     localStorage.removeItem('sece_last_viewed_dept');
-    try { sessionStorage.removeItem('sece_advisor_verified_session'); } catch (_) { }
+    try { sessionStorage.removeItem('sece_advisor_verified_session'); } catch { }
     currentSection = '';
     currentDept = '';
     window.currentSection = '';
@@ -869,7 +869,7 @@ function loadSections() {
     try {
         const saved = JSON.parse(localStorage.getItem(SECTIONS_STORAGE_KEY));
         return Array.isArray(saved) ? saved : JSON.parse(JSON.stringify(DEFAULT_SECTIONS));
-    } catch (_) { return JSON.parse(JSON.stringify(DEFAULT_SECTIONS)); }
+    } catch { return JSON.parse(JSON.stringify(DEFAULT_SECTIONS)); }
 }
 function saveSections() {
     localStorage.setItem(SECTIONS_STORAGE_KEY, JSON.stringify(activeSections));
@@ -1211,7 +1211,7 @@ async function syncLeavePlannerSectionTimetables(forceSections = [], forceRefres
         try {
             const secRows = await operationsApiRequest('/api/sections');
             if (Array.isArray(secRows)) window.dbSectionsCache = secRows;
-        } catch (_) { }
+        } catch { }
     }
 
     const entries = [
@@ -1377,7 +1377,7 @@ function canonicalFacultyKey(nameStr) {
 
 function resolveLoggedInFacultyRecord() {
     let userInfo = null;
-    try { userInfo = JSON.parse(localStorage.getItem('user_info') || 'null'); } catch (_) { }
+    try { userInfo = JSON.parse(localStorage.getItem('user_info') || 'null'); } catch { }
     const uname = String((userInfo && userInfo.username) || localStorage.getItem('sece_logged_in_user') || '').trim().toLowerCase();
     const profile = window.currentFacultyProfile;
     if (profile && (!profile.userUsername || profile.userUsername.toLowerCase() === uname)) {
@@ -1698,7 +1698,7 @@ window.refreshActiveAcademicCalendar = async function (force = false) {
                 const raw = await res.json().catch(() => null);
                 window._activeAcademicCalendar = (raw && raw.id != null && raw.active !== false) ? raw : null;
             }
-        } catch (_) { }
+        } catch { }
         const nextCalSig = JSON.stringify({
             id: window._activeAcademicCalendar?.id || null,
             updatedAt: window._activeAcademicCalendar?.updatedAt || null,
@@ -1712,14 +1712,14 @@ window.refreshActiveAcademicCalendar = async function (force = false) {
         if (prevCalSig !== nextCalSig) {
             window._coverageHistoryCache = null;
         }
-        try { renderStaffAvailability(); } catch (_) { }
-        try { updateLeaveButtonState(); } catch (_) { }
-        try { window.onLeaveDateRangeChange?.('calendar'); } catch (_) { }
-        try { window.renderLeaveDatePeriodsPreview?.(); } catch (_) { }
-        try { if (document.getElementById('tabPeriodInterchange')) window.refreshPeriodInterchangeTab?.(); } catch (_) { }
-        try { window.renderMyUpcomingLeavesList?.(); } catch (_) { }
-        try { window.refreshCoverageHistoryIfOpen?.(); } catch (_) { }
-        try { window.updateAnnouncementTicker?.(); } catch (_) { }
+        try { renderStaffAvailability(); } catch { }
+        try { updateLeaveButtonState(); } catch { }
+        try { window.onLeaveDateRangeChange?.('calendar'); } catch { }
+        try { window.renderLeaveDatePeriodsPreview?.(); } catch { }
+        try { if (document.getElementById('tabPeriodInterchange')) window.refreshPeriodInterchangeTab?.(); } catch { }
+        try { window.renderMyUpcomingLeavesList?.(); } catch { }
+        try { window.refreshCoverageHistoryIfOpen?.(); } catch { }
+        try { window.updateAnnouncementTicker?.(); } catch { }
         return window._activeAcademicCalendar || null;
     })();
     try {
@@ -2145,7 +2145,7 @@ function _getClassHandlingTeachersMap(sectionName, targetSemester = null) {
                 });
             });
         }
-    } catch (_) { }
+    } catch { }
 
     // 4. Local Faculty Personal / Admin-edited Faculty Timetables referencing this class
     try {
@@ -2160,7 +2160,7 @@ function _getClassHandlingTeachersMap(sectionName, targetSemester = null) {
                 const rawFacTt = localStorage.getItem(lsKey);
                 if (!rawFacTt) continue;
                 let parsed = null;
-                try { parsed = JSON.parse(rawFacTt); } catch (_) { }
+                try { parsed = JSON.parse(rawFacTt); } catch { }
                 if (!parsed || typeof parsed !== 'object') continue;
                 Object.entries(parsed).forEach(([dKey, dayObj]) => {
                     if (dKey.startsWith('_') || !dayObj || typeof dayObj !== 'object') return;
@@ -2176,7 +2176,7 @@ function _getClassHandlingTeachersMap(sectionName, targetSemester = null) {
                 });
             }
         });
-    } catch (_) { }
+    } catch { }
 
     return map;
 }
@@ -2239,7 +2239,7 @@ function _getHandlingClassesForTeacher(staffRec) {
                     });
                 }
             }
-        } catch (_) { }
+        } catch { }
     }
     return classes;
 }
@@ -2843,7 +2843,7 @@ function findPeriodsForStaffOnDay(staffName, dayName) {
                     }
                 }
             });
-        } catch (_) { }
+        } catch { }
     }
 
     return results.sort((a, b) => a.pIdx - b.pIdx);
@@ -4541,7 +4541,7 @@ async function respondToCoverageRequest(key, accept) {
             try {
                 const updatedNotifs = JSON.parse(e.newValue || '[]');
                 _periodNotifCache = Array.isArray(updatedNotifs) ? updatedNotifs : [];
-            } catch (_) { _periodNotifCache = []; }
+            } catch { _periodNotifCache = []; }
             window._lastBadgeCount = -1;
             window._lastTickerHtml = '';
             if (typeof updateWebsiteNotificationBadge === 'function') updateWebsiteNotificationBadge(_periodNotifCache);
@@ -5443,7 +5443,7 @@ async function initSubstitutionModal() {
                         if (Array.isArray(parsed?.columns) && parsed.columns.length > 0) {
                             return { columns: parsed.columns, headers: parsed.headers || {} };
                         }
-                    } catch (_) { }
+                    } catch { }
                 }
             }
 
@@ -5455,7 +5455,7 @@ async function initSubstitutionModal() {
                     if (Array.isArray(scoped?.columns) && scoped.columns.length > 0) {
                         return { columns: scoped.columns, headers: scoped.headers || {} };
                     }
-                } catch (_) { }
+                } catch { }
             }
 
             if (lowSec && normSem == null && window._studentDashboardLayoutBySection[lowSec]?.columns?.length) {
@@ -5475,7 +5475,7 @@ async function initSubstitutionModal() {
                         if (Array.isArray(parsed?.columns) && parsed.columns.length > 0) {
                             return { columns: parsed.columns, headers: parsed.headers || {} };
                         }
-                    } catch (_) { }
+                    } catch { }
                 }
             }
             if (cleanSec) {
@@ -5493,7 +5493,7 @@ async function initSubstitutionModal() {
                             return { columns: manualCols, headers: manualData?._headers || {} };
                         }
                     }
-                } catch (_) { }
+                } catch { }
             }
             return { columns: _defaultSectionTtColumns(), headers: {} };
         }
@@ -6796,7 +6796,7 @@ async function initSubstitutionModal() {
             try {
                 userInfo = JSON.parse(localStorage.getItem('user_info'));
                 if (userInfo && userInfo.username) username = userInfo.username;
-            } catch (e) { }
+            } catch { }
             if (!username) return null;
 
             if (username === '25cs316') {
@@ -6878,7 +6878,7 @@ async function initSubstitutionModal() {
                     }</td></tr>`;
             }
 
-            visibleStudents.forEach((s, idx) => {
+            visibleStudents.forEach(s => {
                 const username = s.username || s.roll;
                 const tr = document.createElement('tr');
                 if (isStudent) {
@@ -7283,7 +7283,7 @@ async function initSubstitutionModal() {
             try {
                 builtInVenueOverrides = JSON.parse(localStorage.getItem('sece_builtin_venue_overrides') || '{}');
                 hiddenBuiltInVenues = JSON.parse(localStorage.getItem('sece_hidden_builtin_venues') || '[]');
-            } catch (e) { }
+            } catch { }
 
             const customList = (Array.isArray(adminResources.venues) ? adminResources.venues : []).map(v => ({
                 name: typeof _canonicalizeVenueName === 'function' ? _canonicalizeVenueName(v.name || v || '') : String(v.name || v || '').trim(),
@@ -7627,7 +7627,7 @@ async function initSubstitutionModal() {
                         sessionStorage.removeItem('sece_advisor_verified_session');
                     }
                 }
-            } catch (_) { }
+            } catch { }
 
             const userInput = document.getElementById('advisorLoginUsername');
             const passInput = document.getElementById('advisorLoginPassword');
@@ -7723,7 +7723,7 @@ async function initSubstitutionModal() {
                     mentorRole,
                     faculty
                 }));
-            } catch (_) { }
+            } catch { }
 
             document.getElementById('classAdvisorLoginForm').reset();
             const loginModal = bootstrap.Modal.getInstance(document.getElementById('classAdvisorLoginModal'));
@@ -7953,7 +7953,7 @@ async function initSubstitutionModal() {
                 window._caCurrentFaculty = faculty;
                 window.renderPublishClassFilesWidget?.('caPublishWidgetMount', section, faculty, true);
                 window.refreshClassAdvisorQuizBar?.(section);
-            } catch (e) {
+            } catch {
                 body.innerHTML = '<div class="alert alert-danger">Error loading students from server.</div>';
             }
         };
@@ -8068,7 +8068,7 @@ async function initSubstitutionModal() {
                         );
                     }
                     body.innerHTML = '';
-                    data.forEach((s, i) => {
+                    data.forEach(s => {
                         let username = s.registerNumber ? String(s.registerNumber).toLowerCase() : '-';
                         if (s.user && s.user.username) username = s.user.username;
 
@@ -8109,7 +8109,7 @@ async function initSubstitutionModal() {
                 } else {
                     body.innerHTML = '<tr><td colspan="12" class="text-center text-danger">Failed to fetch students.</td></tr>';
                 }
-            } catch (err) {
+            } catch {
                 body.innerHTML = '<tr><td colspan="11" class="text-center text-danger">Error connecting to server.</td></tr>';
             }
         };
@@ -8167,7 +8167,7 @@ async function initSubstitutionModal() {
                         const facultyList = await res.json();
                         const myUsername = String(localStorage.getItem('sece_logged_in_user') || '').toLowerCase();
 
-                        body.innerHTML = facultyList.map((f, i) => {
+                        body.innerHTML = facultyList.map(f => {
                             const username = f.user ? f.user.username : '';
                             const canEdit = (username.toLowerCase() === myUsername);
                             const deptName = f.department ? f.department.name : '-';
@@ -8186,7 +8186,7 @@ async function initSubstitutionModal() {
                     } else {
                         body.innerHTML = '<tr><td colSpan="5" class="text-center text-danger py-4">Failed to load faculty details.</td></tr>';
                     }
-                } catch (e) {
+                } catch {
                     body.innerHTML = '<tr><td colSpan="5" class="text-center text-danger py-4">Error connecting to server.</td></tr>';
                 }
             }
@@ -8258,7 +8258,7 @@ async function initSubstitutionModal() {
             try {
                 userInfo = JSON.parse(localStorage.getItem('user_info'));
                 if (userInfo && userInfo.username) username = userInfo.username;
-            } catch (e) { }
+            } catch { }
 
             try {
                 body.innerHTML = '<div class="text-center py-2"><div class="spinner-border text-success" role="status"></div></div>';
@@ -8269,7 +8269,7 @@ async function initSubstitutionModal() {
                     if (meRes && meRes.ok) {
                         backendStudent = await meRes.json();
                     }
-                } catch (_) { }
+                } catch { }
                 if (!backendStudent) {
                     const res = await fetchFn('/api/students');
                     if (res.ok) {
@@ -8332,7 +8332,7 @@ async function initSubstitutionModal() {
                 try {
                     const credRes = await apiFetch('/api/auth/me/credentials');
                     if (credRes && credRes.ok) ownCred = await credRes.json();
-                } catch (_) { }
+                } catch { }
                 const computedUsername = (ownCred && ownCred.username) || s.username || (s.roll ? String(s.roll).toLowerCase() : '-');
                 const password = (ownCred && ownCred.rawPassword) || s.rawPassword || getStoredPassword(computedUsername) || 'Check with Admin';
                 body.innerHTML = `
@@ -8386,7 +8386,7 @@ async function initSubstitutionModal() {
                     alertBox.className = 'alert alert-danger small py-2';
                     alertBox.innerText = 'Failed to update details.';
                 }
-            } catch (err) {
+            } catch {
                 alertBox.className = 'alert alert-danger small py-2';
                 alertBox.innerText = 'Error connecting to server.';
             }
@@ -8403,7 +8403,7 @@ async function initSubstitutionModal() {
                 if (userInfo && userInfo.role) {
                     return normalizeRole(userInfo.role);
                 }
-            } catch (e) { }
+            } catch { }
             return '';
         }
 
@@ -8540,7 +8540,7 @@ async function initSubstitutionModal() {
             try {
                 const saved = JSON.parse(localStorage.getItem(RESOURCES_STORAGE_KEY) || 'null');
                 return _sanitizeAdminResourcesObject(saved);
-            } catch (_) { return { subjects: [], venues: [] }; }
+            } catch { return { subjects: [], venues: [] }; }
         }
         let adminResources = loadAdminResources();
         window.adminResources = adminResources;
@@ -9015,7 +9015,7 @@ async function initSubstitutionModal() {
                 if (typeof renderCourseRefTable === 'function') renderCourseRefTable();
             }
             if (typeof window.renderFacultyDetailsView === 'function') {
-                try { window.renderFacultyDetailsView(); } catch (_) { }
+                try { window.renderFacultyDetailsView(); } catch { }
             }
         };
 
@@ -9147,7 +9147,7 @@ async function initSubstitutionModal() {
                     renderAdminResourcesUI(true);
                     if (typeof populateEditSubjectSelect === 'function') populateEditSubjectSelect();
                     if (typeof populateEditVenueSelect === 'function') populateEditVenueSelect();
-                } catch (_) { }
+                } catch { }
             })();
 
             try {
@@ -9221,7 +9221,7 @@ async function initSubstitutionModal() {
                 try {
                     builtInOverrides = JSON.parse(localStorage.getItem('sece_builtin_subject_overrides') || '{}');
                     hiddenBuiltIns = JSON.parse(localStorage.getItem('sece_hidden_builtin_subjects') || '[]');
-                } catch (e) { }
+                } catch { }
 
                 // Combine custom + built-in subjects and categorize cleanly by Semester (Sem 1..Sem 8, General) with one uniform row format
                 const semGroups = new Map();
@@ -9334,7 +9334,7 @@ async function initSubstitutionModal() {
                 let builtInVenueOverrides = {};
                 try {
                     builtInVenueOverrides = JSON.parse(localStorage.getItem('sece_builtin_venue_overrides') || '{}');
-                } catch (e) { }
+                } catch { }
 
                 // Render ALL venues (previous/built-in, TT-extracted, and newly custom-added) with ONE identical uniform format & text style
                 const formatVenueRow = (v, mode, idArg, isEdited) => {
@@ -9450,7 +9450,7 @@ async function initSubstitutionModal() {
             } else {
                 originalCode = id;
                 let overrides = {};
-                try { overrides = JSON.parse(localStorage.getItem('sece_builtin_subject_overrides') || '{}'); } catch (e) { }
+                try { overrides = JSON.parse(localStorage.getItem('sece_builtin_subject_overrides') || '{}'); } catch { }
                 subject = overrides[id];
                 if (!subject) {
                     // Need to find it from built-in defaults if not overridden yet. We can grab it from courseReferenceList
@@ -9548,7 +9548,7 @@ async function initSubstitutionModal() {
                         }
                     } else {
                         let overrides = {};
-                        try { overrides = JSON.parse(localStorage.getItem('sece_builtin_subject_overrides') || '{}'); } catch (e) { }
+                        try { overrides = JSON.parse(localStorage.getItem('sece_builtin_subject_overrides') || '{}'); } catch { }
                         overrides[origCode] = { code, title, faculty, venue };
                         localStorage.setItem('sece_builtin_subject_overrides', JSON.stringify(overrides));
                     }
@@ -9609,7 +9609,7 @@ async function initSubstitutionModal() {
             } else {
                 if (!confirm('Are you sure you want to hide this built-in subject? It will not appear in the View Subjects list but will still function in the timetable.')) return;
                 let hidden = [];
-                try { hidden = JSON.parse(localStorage.getItem('sece_hidden_builtin_subjects') || '[]'); } catch (e) { }
+                try { hidden = JSON.parse(localStorage.getItem('sece_hidden_builtin_subjects') || '[]'); } catch { }
                 if (!hidden.includes(id)) {
                     hidden.push(id);
                     localStorage.setItem('sece_hidden_builtin_subjects', JSON.stringify(hidden));
@@ -9632,7 +9632,7 @@ async function initSubstitutionModal() {
             } else {
                 originalName = id;
                 let overrides = {};
-                try { overrides = JSON.parse(localStorage.getItem('sece_builtin_venue_overrides') || '{}'); } catch (e) { }
+                try { overrides = JSON.parse(localStorage.getItem('sece_builtin_venue_overrides') || '{}'); } catch { }
                 venue = overrides[id] || { name: id, type: 'Built-in', block: '', capacity: '' };
             }
 
@@ -9694,7 +9694,7 @@ async function initSubstitutionModal() {
                         saveAdminResources();
                     } else {
                         let overrides = {};
-                        try { overrides = JSON.parse(localStorage.getItem('sece_builtin_venue_overrides') || '{}'); } catch (e) { }
+                        try { overrides = JSON.parse(localStorage.getItem('sece_builtin_venue_overrides') || '{}'); } catch { }
                         overrides[origName] = { name, type: typeVal, block, capacity };
                         localStorage.setItem('sece_builtin_venue_overrides', JSON.stringify(overrides));
                     }
@@ -9739,7 +9739,7 @@ async function initSubstitutionModal() {
             } else {
                 if (!confirm('Are you sure you want to hide this built-in venue?')) return;
                 let hidden = [];
-                try { hidden = JSON.parse(localStorage.getItem('sece_hidden_builtin_venues') || '[]'); } catch (e) { }
+                try { hidden = JSON.parse(localStorage.getItem('sece_hidden_builtin_venues') || '[]'); } catch { }
                 if (!hidden.includes(id)) {
                     hidden.push(id);
                     localStorage.setItem('sece_hidden_builtin_venues', JSON.stringify(hidden));
@@ -9775,7 +9775,7 @@ async function initSubstitutionModal() {
             try {
                 overrides = JSON.parse(localStorage.getItem('sece_builtin_subject_overrides') || '{}');
                 hidden = JSON.parse(localStorage.getItem('sece_hidden_builtin_subjects') || '[]');
-            } catch (e) { }
+            } catch { }
 
             const byCode = new Map();
             const upsertMap = (item) => {
@@ -9992,7 +9992,7 @@ async function initSubstitutionModal() {
                                     credits: 3
                                 })
                             }).catch(() => {});
-                        } catch (syncErr) {
+                        } catch {
                             dbFailedCount++;
                         }
                     }
@@ -10263,7 +10263,7 @@ async function initSubstitutionModal() {
                                 })
                             });
                             if (!opRes || !opRes.ok) dbFailedCount++;
-                        } catch (syncErr) {
+                        } catch {
                             dbFailedCount++;
                         }
                     }
@@ -10675,7 +10675,7 @@ async function initSubstitutionModal() {
                             });
                         });
                     }
-                } catch (_) { }
+                } catch { }
             }
 
             let detectedSemester = null;
@@ -11068,7 +11068,7 @@ async function initSubstitutionModal() {
         function _buildLiveFacultyTimetableExportData() {
             const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
             let saved = {};
-            try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch (_) { }
+            try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch { }
             loadFacultyTtColumns(saved);
             const gridCols = Array.isArray(facultyTtColumns) && facultyTtColumns.length ? facultyTtColumns : _defaultSectionTtColumns();
             const gridHeaders = saved._headers || {};
@@ -11153,7 +11153,7 @@ async function initSubstitutionModal() {
                 ctx.fillText(lbl, 0, 0);
                 ctx.restore();
                 return canvas.toDataURL('image/png');
-            } catch (_) {
+            } catch {
                 return '';
             }
         }
@@ -11482,7 +11482,7 @@ async function initSubstitutionModal() {
                 })).filter(n => n.date >= todayDateStr());
                 try {
                     localStorage.setItem(PERIOD_NOTIFICATIONS_KEY, JSON.stringify(_periodNotifCache));
-                } catch (_) { }
+                } catch { }
                 updateWebsiteNotificationBadge(_periodNotifCache);
                 return _periodNotifCache;
             } catch (e) {
@@ -11490,7 +11490,7 @@ async function initSubstitutionModal() {
                 try {
                     const a = JSON.parse(localStorage.getItem(PERIOD_NOTIFICATIONS_KEY) || '[]');
                     return Array.isArray(a) ? a : [];
-                } catch (_) { return []; }
+                } catch { return []; }
             }
         }
 
@@ -11537,7 +11537,7 @@ async function initSubstitutionModal() {
                 const today = todayDateStr();
                 const a = JSON.parse(localStorage.getItem(PERIOD_NOTIFICATIONS_KEY) || '[]');
                 return Array.isArray(a) ? a.filter(n => n && (!n.date || String(n.date) >= today)) : [];
-            } catch (_) { return []; }
+            } catch { return []; }
         }
 
         async function savePeriodNotificationToAPI(notif) {
@@ -12192,7 +12192,7 @@ async function initSubstitutionModal() {
                     // Preserve current selected tab when refreshing, defaulting to STUDENT on initial open
                     window.switchCredTab(window._credCurrentRole || 'STUDENT');
 
-                } catch (e) {
+                } catch {
                     tbody.innerHTML = '<tr><td colSpan="7" class="text-center text-danger py-4">Error loading data.</td></tr>';
                 }
             };
@@ -12319,7 +12319,7 @@ async function initSubstitutionModal() {
                         const data = await res.json().catch(() => ({}));
                         showToast('Reset Failed', data.error || 'Failed to reset password', 'danger');
                     }
-                } catch (e) {
+                } catch {
                     showToast('Network Error', 'Network error while resetting password', 'danger');
                 }
             };
@@ -12340,7 +12340,7 @@ async function initSubstitutionModal() {
                     } else {
                         tbody.innerHTML = '<tr><td colSpan="5" class="text-center text-danger py-4">Failed to load faculty details.</td></tr>';
                     }
-                } catch (e) {
+                } catch {
                     tbody.innerHTML = '<tr><td colSpan="5" class="text-center text-danger py-4">Error connecting to server.</td></tr>';
                 }
             };
@@ -12449,7 +12449,7 @@ async function initSubstitutionModal() {
 
                         if (adminBody) adminBody.innerHTML = renderRows();
                     }
-                } catch (err) {
+                } catch {
                     if (adminBody) adminBody.innerHTML = '<tr><td colspan="9" class="text-center text-danger">Error loading faculty details.</td></tr>';
                 }
             };
@@ -12466,7 +12466,7 @@ async function initSubstitutionModal() {
                     if (m2) m2.hide();
                     const m3 = bootstrap.Modal.getInstance(document.getElementById('manageFacultyModal'));
                     if (m3) m3.hide();
-                } catch (e) { }
+                } catch { }
 
                 window.currentEditFacultyDepartment = t.department;
 
@@ -12533,7 +12533,7 @@ async function initSubstitutionModal() {
                             const adminFacModal = new bootstrap.Modal(document.getElementById('adminFacultyDetailsModal'));
                             adminFacModal.show();
                             if (window.searchAdminFacultyDetails) window.searchAdminFacultyDetails();
-                        } catch (e) { }
+                        } catch { }
                     } else {
                         alert('Failed to update faculty details. ' + await res.text());
                     }
@@ -12684,7 +12684,7 @@ async function initSubstitutionModal() {
                 } catch (e) { console.error('Failed to load sections', e); }
             }
 
-            window.submitManageStudentForm = async function (e) {
+            window.submitManageStudentForm = async function () {
                 const fName = document.getElementById('msFirstName').value;
                 const rollNoInput = document.getElementById('msLastName').value;
                 const regNo = document.getElementById('msRegNo').value.replace(/\D/g, '').slice(0, 12);
@@ -12756,7 +12756,7 @@ async function initSubstitutionModal() {
                         alertBox.classList.add('alert-danger');
                         alertBox.innerText = errText || 'Failed to add student. Please check the details and try again.';
                     }
-                } catch (err) {
+                } catch {
                     alertBox.classList.add('alert-danger');
                     alertBox.innerText = 'Error connecting to server.';
                 }
@@ -12843,14 +12843,14 @@ async function initSubstitutionModal() {
                         try {
                             const errJson = await res.json();
                             if (errJson && errJson.error) msg = errJson.error;
-                        } catch (_) {
+                        } catch {
                             const txt = await res.text().catch(() => '');
                             if (txt) msg = txt;
                         }
                         alertBox.classList.add('alert-danger');
                         alertBox.innerText = msg;
                     }
-                } catch (err) {
+                } catch {
                     alertBox.classList.add('alert-danger');
                     alertBox.innerText = 'Error connecting to server.';
                 }
@@ -12886,7 +12886,7 @@ async function initSubstitutionModal() {
                     } else {
                         alert('Failed to delete student.');
                     }
-                } catch (err) {
+                } catch {
                     alert('Error connecting to server.');
                 }
             };
@@ -13052,7 +13052,7 @@ async function initSubstitutionModal() {
             };
 
             // Fix for Bootstrap modal aria-hidden focus warning
-            document.addEventListener('hide.bs.modal', function (event) {
+            document.addEventListener('hide.bs.modal', function () {
                 if (document.activeElement) {
                     document.activeElement.blur();
                 }
@@ -13166,7 +13166,7 @@ async function initSubstitutionModal() {
                             });
                         }
                     }
-                } catch (_) { }
+                } catch { }
 
                 const fillSelect = (el, defaultLabel, values, currentVal) => {
                     if (!el) return;
@@ -13234,7 +13234,7 @@ async function initSubstitutionModal() {
                     return;
                 }
 
-                visibleStudents.forEach((s, idx) => {
+                visibleStudents.forEach(s => {
                     const tr = document.createElement('tr');
                     const roll = s.registerNumber || s.roll || '-';
                     const stuRollNo = s.rollNumber || '-';
@@ -13400,7 +13400,7 @@ async function initSubstitutionModal() {
                         } else {
                             facultyList = window.staffDirectory || [];
                         }
-                    } catch (e) {
+                    } catch {
                         facultyList = window.staffDirectory || [];
                     }
                 }
@@ -13520,7 +13520,7 @@ async function initSubstitutionModal() {
                         n.source !== 'substitution' &&
                         n.source !== 'admin_faculty_tt_change' &&
                         _isNotificationVisibleToCurrentUser(n, role, null, studentSec)
-                    ));
+                    )).slice().sort((a, b) => Number(b?._id || 0) - Number(a?._id || 0));
                     otherNotifs.forEach(n => {
                         const whenText = formatAlertDateText(n.date, n.day);
                         const periodLabel = `Period ${n.period} (${n.section})`;
@@ -13646,7 +13646,7 @@ async function initSubstitutionModal() {
                         } else {
                             secSel.innerHTML = '<option value="">Error loading sections</option>';
                         }
-                    } catch (e) {
+                    } catch {
                         secSel.innerHTML = '<option value="">Error loading sections</option>';
                     }
                 }
@@ -13937,7 +13937,7 @@ async function initSubstitutionModal() {
                         if (res.ok) {
                             student = await res.json();
                         }
-                    } catch (e) { }
+                    } catch { }
                 }
                 if (!student) {
                     student = studentsRoster.find(s => s.id === id || s.roll === id || s.registerNumber === id);
@@ -13996,7 +13996,7 @@ async function initSubstitutionModal() {
                             if (inst) inst.hide();
                         }
                     }
-                } catch (e) { }
+                } catch { }
 
                 const esHostelFields = document.getElementById('esHostelFields');
                 if (esHostelFields) {
@@ -14014,7 +14014,7 @@ async function initSubstitutionModal() {
                 }
             };
 
-            window.submitEditStudentForm = async function (e) {
+            window.submitEditStudentForm = async function () {
                 const id = document.getElementById('esId').value;
                 const fName = document.getElementById('esFirstName').value;
                 const rollNoInput = document.getElementById('esLastName').value;
@@ -14128,7 +14128,7 @@ async function initSubstitutionModal() {
                         try {
                             const errJson = await res.json();
                             if (errJson && errJson.error) msg = errJson.error;
-                        } catch (_) {
+                        } catch {
                             const txt = await res.text().catch(() => '');
                             if (txt) msg = txt;
                         }
@@ -14453,7 +14453,7 @@ async function initSubstitutionModal() {
                                 return;
                             }
                         }
-                    } catch (_) { }
+                    } catch { }
                 }
                 const parsed = JSON.parse(localStorage.getItem('builder_tt_cols') || 'null');
                 if (parsed && Array.isArray(parsed) && parsed.length > 0 && !_isLegacyStaleCollegeSchedule(parsed)) {
@@ -14735,7 +14735,7 @@ async function initSubstitutionModal() {
                         const scopedKey = _ttBuiltStorageKey(section, targetSem, targetAy);
                         const savedScopedStr = localStorage.getItem(scopedKey);
                         if (savedScopedStr) {
-                            try { savedData = JSON.parse(savedScopedStr); } catch (e) { }
+                            try { savedData = JSON.parse(savedScopedStr); } catch { }
                         }
                         if (!savedData) {
                             const fallbackStr = localStorage.getItem(`sece_tt_built_${section}`);
@@ -14747,7 +14747,7 @@ async function initSubstitutionModal() {
                                     if ((candSem && candSem === targetSem) && (candAy && _ayMatches(candAy, targetAy))) {
                                         savedData = cand;
                                     }
-                                } catch (e) { }
+                                } catch { }
                             }
                         }
                         if ((!savedData || !savedData.grid) && Array.isArray(options?.entriesOverride) && options.entriesOverride.length > 0) {
@@ -15157,7 +15157,7 @@ async function initSubstitutionModal() {
                                 timetableLayoutJson: layoutStrNow
                             });
                             window.sectionSemesterLayoutsCache = nextCache;
-                        } catch (_) { }
+                        } catch { }
                         if (typeof window._syncAdminResourcesFromSavedTimetable === 'function') {
                             window._syncAdminResourcesFromSavedTimetable(
                                 data.grid,
@@ -15465,7 +15465,7 @@ async function initSubstitutionModal() {
                                     window._dbTeachersSynced = true;
                                 }
                             }
-                        } catch (_) { }
+                        } catch { }
                     }
                     const facDedupSummary = typeof window._analyzeAndDeduplicateExtractedFaculty === 'function'
                         ? window._analyzeAndDeduplicateExtractedFaculty(ttData, window._uatTeachersCache)
@@ -15626,7 +15626,7 @@ async function initSubstitutionModal() {
                             if (errJson && errJson.error) {
                                 errText = errJson.error;
                             }
-                        } catch (e) { }
+                        } catch { }
                         throw new Error(errText || _INVALID_TT_FILE_MSG);
                     }
 
@@ -15722,7 +15722,7 @@ async function initSubstitutionModal() {
 
                     const rawText = await response.text();
                     let json = {};
-                    try { json = rawText ? JSON.parse(rawText) : {}; } catch (e) { }
+                    try { json = rawText ? JSON.parse(rawText) : {}; } catch { }
 
                     if (!response.ok) {
                         throw new Error(json.error || json.message || `Server returned HTTP ${response.status}`);
@@ -16063,7 +16063,7 @@ async function initSubstitutionModal() {
                 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
                 let saved = {};
-                try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch (e) { }
+                try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch { }
 
                 loadFacultyTtColumns(typeof saved !== 'undefined' ? saved : null);
                 const thead = document.getElementById('myTimetableHead');
@@ -16120,7 +16120,7 @@ async function initSubstitutionModal() {
                 if (!container) return;
 
                 let saved = {};
-                try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch (e) { }
+                try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch { }
 
                 loadFacultyTtColumns(typeof saved !== 'undefined' ? saved : null);
 
@@ -16207,7 +16207,7 @@ async function initSubstitutionModal() {
                     });
                     const rawText = res ? await res.text().catch(() => '') : '';
                     let body = {};
-                    try { body = rawText ? JSON.parse(rawText) : {}; } catch (_) { }
+                    try { body = rawText ? JSON.parse(rawText) : {}; } catch { }
 
                     if (!res || !res.ok) {
                         const errMsg = body.error || body.message || `Failed to save timetable (HTTP ${res ? res.status : 'ERR'}).`;
@@ -16232,7 +16232,7 @@ async function initSubstitutionModal() {
                             if (typeof syncLeavePlannerSectionTimetables === 'function') {
                                 await syncLeavePlannerSectionTimetables(studentSync.affectedSections || [], true);
                             }
-                        } catch (_) { }
+                        } catch { }
                     }
                     return { ok: true, syncedToDb: true, data: body };
                 }
@@ -16363,7 +16363,7 @@ async function initSubstitutionModal() {
                         const data = await res.json();
                         window.applyDownloadTtVisibility(data.downloadTtEnabled !== false);
                     }
-                } catch (e) { }
+                } catch { }
             };
 
             window.toggleDownloadTtEnabled = async function (enabled) {
@@ -16404,7 +16404,7 @@ async function initSubstitutionModal() {
                     const uname = String(localStorage.getItem('sece_logged_in_user') || 'faculty').toUpperCase();
                     const ttKey = 'faculty_personal_tt_' + uname.toLowerCase();
                     let saved = {};
-                    try { saved = JSON.parse(localStorage.getItem(ttKey) || '{}'); } catch (e) { }
+                    try { saved = JSON.parse(localStorage.getItem(ttKey) || '{}'); } catch { }
 
                     loadFacultyTtColumns(typeof saved !== 'undefined' ? saved : null);
 
@@ -16513,7 +16513,7 @@ async function initSubstitutionModal() {
                 let savedCols = null;
                 try {
                     savedCols = JSON.parse(localStorage.getItem('mc_tt_cols_' + sectionKey));
-                } catch (e) { }
+                } catch { }
 
                 if (savedCols && Array.isArray(savedCols) && savedCols.length > 0 && !_isLegacyStaleCollegeSchedule(savedCols)) {
                     mcTtColumns = savedCols;
@@ -16596,7 +16596,7 @@ async function initSubstitutionModal() {
                         saved = JSON.parse(raw);
                         hasSavedData = true;
                     }
-                } catch (e) { }
+                } catch { }
 
                 // If no saved data in localStorage, fetch from backend API
                 if (!hasSavedData) {
@@ -16774,7 +16774,7 @@ async function initSubstitutionModal() {
                     } else {
                         alert(data.message || data.error || 'Failed to change password.');
                     }
-                } catch (err) {
+                } catch {
                     alert("An error occurred while changing password.");
                 }
             };
@@ -16791,7 +16791,7 @@ async function initSubstitutionModal() {
                 try {
                     const userInfo = JSON.parse(localStorage.getItem('user_info'));
                     if (userInfo && userInfo.username) username = userInfo.username;
-                } catch (e) { }
+                } catch { }
 
                 try {
                     body.innerHTML = '<div class="text-center py-2"><div class="spinner-border text-info" role="status"></div></div>';
@@ -16806,7 +16806,7 @@ async function initSubstitutionModal() {
                             try {
                                 const credRes = await fetchFn('/api/auth/me/credentials');
                                 if (credRes && credRes.ok) ownCred = await credRes.json();
-                            } catch (_) { }
+                            } catch { }
                             const computedUsername = (ownCred && ownCred.username) || (f.user ? f.user.username : username);
                             const password = (ownCred && ownCred.rawPassword) || getStoredPassword(computedUsername) || 'password123';
                             const deptName = f.department ? f.department.name : '-';
@@ -17066,7 +17066,7 @@ async function initSubstitutionModal() {
                             return { ok: false, reason: `Signed-in session has role ${payload.role} instead of ROLE_ADMIN. Please sign out and sign in with the Admin account.` };
                         }
                     }
-                } catch (_) { /* ignore decode issues and let backend validate */ }
+                } catch { /* ignore decode issues and let backend validate */ }
                 return { ok: true, token: raw };
             }
 
@@ -17162,7 +17162,7 @@ async function initSubstitutionModal() {
                         try {
                             const errJson = await response.json();
                             if (errJson && errJson.error) msg = errJson.error;
-                        } catch (_) {
+                        } catch {
                             const detail = await response.text().catch(() => '');
                             if (detail) msg = detail;
                         }
@@ -17736,7 +17736,7 @@ async function initSubstitutionModal() {
                             try {
                                 const errObj = res ? await res.json() : null;
                                 if (errObj && (errObj.message || errObj.error)) msg = errObj.message || errObj.error;
-                            } catch (e) { }
+                            } catch { }
                             reasons.push(`Row ${idx + 2} (${regNo}): ${msg}`);
                         }
                     }
@@ -17948,7 +17948,7 @@ async function initSubstitutionModal() {
                             try {
                                 const errObj = res ? await res.json() : null;
                                 if (errObj && (errObj.message || errObj.error)) msg = errObj.message || errObj.error;
-                            } catch (e) { }
+                            } catch { }
                             reasons.push(`Row ${idx + 2} (${firstName}): ${msg}`);
                         }
                     }
@@ -18102,7 +18102,7 @@ async function initSubstitutionModal() {
             window.downloadFacultyTimetableExcel = function () {
                 try {
                     let saved = {};
-                    try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch (e) { }
+                    try { saved = JSON.parse(localStorage.getItem(_getFacultyTTKey()) || '{}'); } catch { }
                     loadFacultyTtColumns(saved);
 
                     const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -18470,7 +18470,7 @@ async function initSubstitutionModal() {
                 try {
                     const v = JSON.parse(str);
                     return v && typeof v === 'object' ? v : fallback;
-                } catch (_) {
+                } catch {
                     return fallback;
                 }
             }
@@ -18882,7 +18882,7 @@ async function initSubstitutionModal() {
                 try {
                     const ui = JSON.parse(localStorage.getItem('user_info') || '{}');
                     if (ui && ui.name) userNameAlt = String(ui.name).trim().toLowerCase();
-                } catch (_) { }
+                } catch { }
                 const myRec = typeof resolveLoggedInFacultyRecord === 'function' ? resolveLoggedInFacultyRecord() : null;
 
                 const all = loadPeriodNotifications();
@@ -19413,7 +19413,7 @@ async function initSubstitutionModal() {
                             .replace(/\s+/g, ' ')
                             .trim()
                     );
-                } catch (_) { }
+                } catch { }
 
                 cells2D.forEach((rowCols, rowIdx) => {
                     const toLines = (list) => {
@@ -20122,7 +20122,7 @@ async function initSubstitutionModal() {
                         const batchM = mTxt.match(/Batch\s*[:=-]?\s*(\d{4})/i);
                         if (batchM) meta.batchStartYear = batchM[1];
                         return meta;
-                    } catch (_) {
+                    } catch {
                         return {};
                     }
                 };
@@ -20602,7 +20602,7 @@ async function initSubstitutionModal() {
                                     window._dbTeachersSynced = true;
                                 }
                             }
-                        } catch (_) { }
+                        } catch { }
                     }
                     const uatFacDedup = typeof window._analyzeAndDeduplicateExtractedFaculty === 'function'
                         ? window._analyzeAndDeduplicateExtractedFaculty(ttData, window._uatTeachersCache)
@@ -21067,7 +21067,7 @@ async function initSubstitutionModal() {
                                 });
                                 sourceLabel = 'Local Builder';
                             }
-                        } catch (_) { }
+                        } catch { }
                     }
                 }
 
@@ -21801,7 +21801,7 @@ async function initSubstitutionModal() {
                             profile = await res.json();
                             window._myTeacherProfile = profile;
                         }
-                    } catch (_) { }
+                    } catch { }
                 }
 
                 const titleEl = document.querySelector('#publishClassFilesModal .modal-title');
@@ -21925,7 +21925,7 @@ async function initSubstitutionModal() {
                     if (!res || !res.ok) throw new Error('Load failed');
                     const docs = await res.json();
                     listEl.innerHTML = _renderClassDocsList(docs, true, section, targetId, viewScope);
-                } catch (_) {
+                } catch {
                     listEl.innerHTML = '<div class="text-danger small">Could not load published files.</div>';
                 }
             };
@@ -21968,7 +21968,7 @@ async function initSubstitutionModal() {
                     if (!res || !res.ok) throw new Error('Could not fetch');
                     const docs = await res.json();
                     bodyEl.innerHTML = _renderClassDocsList(docs, false, currentSection || 'your class');
-                } catch (_) {
+                } catch {
                     bodyEl.innerHTML = '<div class="text-muted small">No published files available.</div>';
                 }
             };
@@ -22186,7 +22186,7 @@ async function initSubstitutionModal() {
                         const v = String(opt.value || '').trim().toUpperCase();
                         if (v && v !== 'ALL' && !/select/i.test(v)) addDept(v, opt.textContent || v);
                     });
-                } catch (_) { }
+                } catch { }
 
                 // 1. Live DB API data first
                 if (apiData && typeof apiData === 'object') {
@@ -22643,7 +22643,7 @@ async function initSubstitutionModal() {
                         }
                     }
                     keysToDrop.forEach(k => localStorage.removeItem(k));
-                } catch (_) { }
+                } catch { }
             }
 
             function _conflictResStaffKey(teacherName) {
@@ -24217,7 +24217,7 @@ async function initSubstitutionModal() {
                     findPeriodsForStaffOnDay(myName, weekday).forEach(p => {
                         addScheduled(p.pIdx, p.section, p.subject, p.venue);
                     });
-                } catch (_) { }
+                } catch { }
             }
 
             scheduledMap.forEach(slot => {
@@ -24473,7 +24473,7 @@ async function initSubstitutionModal() {
                     const list = await ttMeRes.json().catch(() => []);
                     if (Array.isArray(list)) teacherEntries = list;
                 }
-            } catch (_) { }
+            } catch { }
         }
 
         if (includeHistorySectionTimetables && Array.isArray(sections) && currentUserRole === 'FACULTY') {
@@ -24549,7 +24549,7 @@ async function initSubstitutionModal() {
                             });
                         });
                     });
-                } catch (_) { }
+                } catch { }
             };
             const targetTeachers = currentUserRole === 'ADMIN'
                 ? (Array.isArray(teachers) ? teachers : [])
@@ -24563,7 +24563,7 @@ async function initSubstitutionModal() {
                         const dto = await res.json().catch(() => null);
                         if (dto?.dataJson) parsePersonalGrid(dto.dataJson, t);
                     }
-                } catch (_) { }
+                } catch { }
             }));
             if (personalTtEntries.length > 0 && currentUserRole === 'FACULTY') {
                 teacherEntries = [...teacherEntries, ...personalTtEntries];
@@ -24684,7 +24684,7 @@ async function initSubstitutionModal() {
                     el.addEventListener('hidden.bs.modal', done, { once: true });
                     try {
                         bootstrap.Modal.getOrCreateInstance(el).hide();
-                    } catch (_) {
+                    } catch {
                         done();
                     }
                     setTimeout(done, 250);
@@ -27367,11 +27367,11 @@ async function initSubstitutionModal() {
 
         _acadCalActiveRecord = activeCal;
         window._activeAcademicCalendar = activeCal;
-        try { renderStaffAvailability(); } catch (_) { }
-        try { updateLeaveButtonState(); } catch (_) { }
-        try { window.renderLeaveDatePeriodsPreview?.(); } catch (_) { }
+        try { renderStaffAvailability(); } catch { }
+        try { updateLeaveButtonState(); } catch { }
+        try { window.renderLeaveDatePeriodsPreview?.(); } catch { }
         if (_acadCalBlobUrl) {
-            try { URL.revokeObjectURL(_acadCalBlobUrl); } catch (_) { }
+            try { URL.revokeObjectURL(_acadCalBlobUrl); } catch { }
             _acadCalBlobUrl = null;
         }
         if (dlLink) dlLink.classList.add('d-none');
@@ -27453,7 +27453,7 @@ async function initSubstitutionModal() {
                     } else {
                         viewerEl.innerHTML = '<div class="text-muted small">Uploaded file preview unavailable.</div>';
                     }
-                } catch (_) {
+                } catch {
                     viewerEl.innerHTML = '<div class="text-muted small">Could not preview uploaded file.</div>';
                 }
             }
@@ -27556,7 +27556,7 @@ async function initSubstitutionModal() {
             return { text: rawTxt, score: rawTxt ? (conf + bonus) : -1 };
         };
         try {
-            try { await worker.setParameters({ tessedit_pageseg_mode: '6' }); } catch (_) { }
+            try { await worker.setParameters({ tessedit_pageseg_mode: '6' }); } catch { }
             for (let i = 0; i < cells.length; i++) {
                 const c = cells[i];
                 if (!c?.imageDataUrl) continue;
@@ -27573,7 +27573,7 @@ async function initSubstitutionModal() {
                             const candSingle = scoreOcrCandidate(resSingle);
                             if (candSingle.score > best.score) best = candSingle;
                         } finally {
-                            try { await worker.setParameters({ tessedit_pageseg_mode: '6' }); } catch (_) { }
+                            try { await worker.setParameters({ tessedit_pageseg_mode: '6' }); } catch { }
                         }
                     }
                     if (c.altImageDataUrl) {
@@ -27599,7 +27599,7 @@ async function initSubstitutionModal() {
                 }
             }
         } finally {
-            try { await worker.terminate(); } catch (_) { }
+            try { await worker.terminate(); } catch { }
         }
         return { extractedText: textParts.join('\n').trim(), cellAnnotations: annotations };
     }
@@ -28199,9 +28199,10 @@ async function initSubstitutionModal() {
                 }
                 return;
             }
+            const _interchangeFetch = typeof apiFetch === 'function' ? apiFetch : fetch;
             const [slotsRes, reqRes] = await Promise.all([
-                apiFetch(`/api/operations/interchange/day-slots?date=${encodeURIComponent(targetDate)}`),
-                apiFetch('/api/operations/interchange/requests')
+                _interchangeFetch(`/api/operations/interchange/day-slots?date=${encodeURIComponent(targetDate)}`),
+                _interchangeFetch('/api/operations/interchange/requests')
             ]);
             if (slotsRes?.ok) {
                 _interchangeDayData = await slotsRes.json();

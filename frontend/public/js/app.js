@@ -81,39 +81,6 @@ async function handleLogin(e) {
 }
 window.handleLogin = handleLogin;
 
-
-// Reset Password Handler (Available for all Admin, Faculty, and Students)
-async function handleResetPassword(e) {
-    e.preventDefault();
-    const username = document.getElementById('resetUsername').value;
-    const email = document.getElementById('resetEmail').value;
-    const newPassword = document.getElementById('resetNewPassword').value;
-    const alertBox = document.getElementById('resetAlert');
-
-    try {
-        const res = await fetch(`/api/auth/reset-password?username=${encodeURIComponent(username)}&email=${encodeURIComponent(email)}&newPassword=${encodeURIComponent(newPassword)}`, {
-            method: 'POST'
-        });
-
-        if (res.ok) {
-            const data = await res.json();
-            alertBox.classList.remove('d-none', 'alert-danger');
-            alertBox.classList.add('alert-success');
-            alertBox.innerText = data.message || "Password reset successfully! You can now log in.";
-            document.getElementById('resetPasswordForm').reset();
-        } else {
-            const err = await res.json();
-            alertBox.classList.remove('d-none', 'alert-success');
-            alertBox.classList.add('alert-danger');
-            alertBox.innerText = err.message || "Failed to reset password. Verify username and email.";
-        }
-    } catch (err) {
-        alertBox.classList.remove('d-none', 'alert-success');
-        alertBox.classList.add('alert-danger');
-        alertBox.innerText = "Error connecting to server.";
-    }
-}
-
 function logout() {
     if (typeof window.logoutUser === 'function') {
         window.logoutUser();
@@ -223,94 +190,6 @@ async function populateSectionDropdowns() {
             const secs = await res.json();
             secs.forEach(s => regSecSelect.add(new Option(s.sectionName, s.id)));
         }
-    }
-}
-
-// Registration for Phone SMS and Email Notifications
-async function handleNotificationRegistration(e) {
-    e.preventDefault();
-    const name = document.getElementById('regUserName').value;
-    const email = document.getElementById('regUserEmail').value;
-    const phone = document.getElementById('regUserPhone').value;
-    const role = document.getElementById('regUserRole').value;
-    const sectionId = document.getElementById('regUserSection').value;
-    const alertBox = document.getElementById('regNotificationAlert');
-
-    try {
-        const url = `/api/notifications/register?name=${encodeURIComponent(name)}&email=${encodeURIComponent(email)}&phone=${encodeURIComponent(phone)}&role=${role}&sectionId=${sectionId}`;
-        const res = await fetch(url, { method: 'POST' });
-
-        if (res.ok) {
-            alertBox.classList.remove('d-none', 'alert-danger');
-            alertBox.classList.add('alert-success');
-            alertBox.innerText = `✅ Registered phone (${phone}) & email for period notifications!`;
-            document.getElementById('notificationRegForm').reset();
-        } else {
-            alertBox.classList.remove('d-none', 'alert-success');
-            alertBox.classList.add('alert-danger');
-            alertBox.innerText = "Failed to register notifications.";
-        }
-    } catch (err) {
-        alertBox.classList.remove('d-none', 'alert-success');
-        alertBox.classList.add('alert-danger');
-        alertBox.innerText = "Error connecting to server.";
-    }
-}
-
-// Add Section (Faculty & Admin access)
-async function handleAddSection(e) {
-    e.preventDefault();
-    const secName = document.getElementById('addSecName').value;
-    const sem = document.getElementById('addSecSem').value;
-    const count = document.getElementById('addSecCount').value;
-
-    try {
-        const res = await apiFetch('/api/sections', {
-            method: 'POST',
-            body: JSON.stringify({ sectionName: secName, semester: parseInt(sem), studentCount: parseInt(count), course: { id: 1 } })
-        });
-        if (res.ok) {
-            const modalEl = document.getElementById('addSectionModal');
-            const modal = bootstrap.Modal.getInstance(modalEl);
-            if (modal) modal.hide();
-            loadSections();
-            alert("Section added successfully!");
-        }
-    } catch (err) {
-        alert("Failed to add section");
-    }
-}
-
-// Add Student (Faculty & Admin access)
-async function handleAddStudent(e) {
-    e.preventDefault();
-    const regNo = document.getElementById('addStudReg').value;
-    const name = document.getElementById('addStudName').value;
-    const email = document.getElementById('addStudEmail').value;
-    const sem = document.getElementById('addStudSem').value;
-
-    try {
-        const res = await apiFetch('/api/students', {
-            method: 'POST',
-            body: JSON.stringify({
-                registerNumber: regNo,
-                name: name,
-                email: email,
-                semester: parseInt(sem),
-                department: { id: 1 },
-                course: { id: 1 },
-                section: { id: 1 }
-            })
-        });
-        if (res.ok) {
-            const modalEl = document.getElementById('addStudentModal');
-            const modal = bootstrap.Modal.getInstance(modalEl);
-            if (modal) modal.hide();
-            loadStudents();
-            alert("Student added successfully!");
-        }
-    } catch (err) {
-        alert("Failed to add student");
     }
 }
 
@@ -606,6 +485,7 @@ async function toggleAvailability(teacherId, day, slotId, status) {
     });
     loadFacultyAvailabilities();
 }
+window.toggleAvailability = toggleAvailability;
 
 // Delete functions (Faculty & Admin permissions)
 window.deleteTeacher = async function(id) {
@@ -614,7 +494,7 @@ window.deleteTeacher = async function(id) {
             const res = await apiFetch(`/api/teachers/${id}`, { method: 'DELETE' });
             if (res.ok) { loadTeachers(); } 
             else { const err = await res.text().catch(()=>''); alert("Error: " + err); }
-        } catch (e) { alert("Network error."); }
+        } catch { alert("Network error."); }
     }
 }
 window.deleteStudent = async function(id) {
@@ -623,7 +503,7 @@ window.deleteStudent = async function(id) {
             const res = await apiFetch(`/api/students/${id}`, { method: 'DELETE' });
             if (res.ok) { loadStudents(); } 
             else { const err = await res.text().catch(()=>''); alert("Error: " + err); }
-        } catch (e) { alert("Network error."); }
+        } catch { alert("Network error."); }
     }
 }
 window.deleteDepartment = async function(id) {
@@ -632,7 +512,7 @@ window.deleteDepartment = async function(id) {
             const res = await apiFetch(`/api/departments/${id}`, { method: 'DELETE' });
             if (res.ok) { loadDepartments(); } 
             else { const err = await res.text().catch(()=>''); alert("Error: " + err); }
-        } catch (e) { alert("Network error."); }
+        } catch { alert("Network error."); }
     }
 }
 window.deleteSubject = async function(id) {
@@ -641,7 +521,7 @@ window.deleteSubject = async function(id) {
             const res = await apiFetch(`/api/subjects/${id}`, { method: 'DELETE' });
             if (res.ok) { loadSubjects(); } 
             else { const err = await res.text().catch(()=>''); alert("Error: " + err); }
-        } catch (e) { alert("Network error."); }
+        } catch { alert("Network error."); }
     }
 }
 window.deleteClassroom = async function(id) {
@@ -650,7 +530,7 @@ window.deleteClassroom = async function(id) {
             const res = await apiFetch(`/api/classrooms/${id}`, { method: 'DELETE' });
             if (res.ok) { loadClassrooms(); } 
             else { const err = await res.text().catch(()=>''); alert("Error: " + err); }
-        } catch (e) { alert("Network error."); }
+        } catch { alert("Network error."); }
     }
 }
 window.deleteLab = async function(id) {
@@ -659,7 +539,7 @@ window.deleteLab = async function(id) {
             const res = await apiFetch(`/api/laboratories/${id}`, { method: 'DELETE' });
             if (res.ok) { loadLabs(); } 
             else { const err = await res.text().catch(()=>''); alert("Error: " + err); }
-        } catch (e) { alert("Network error."); }
+        } catch { alert("Network error."); }
     }
 }
 window.deleteSection = async function(id) {
@@ -668,7 +548,7 @@ window.deleteSection = async function(id) {
             const res = await apiFetch(`/api/sections/${id}`, { method: 'DELETE' });
             if (res.ok) { loadSections(); } 
             else { const err = await res.text().catch(()=>''); alert("Error: " + err); }
-        } catch (e) { alert("Network error."); }
+        } catch { alert("Network error."); }
     }
 }
 window.deleteTimeSlot = async function(id) {
@@ -677,7 +557,7 @@ window.deleteTimeSlot = async function(id) {
             const res = await apiFetch(`/api/timeslots/${id}`, { method: 'DELETE' });
             if (res.ok) { loadTimeSlots(); } 
             else { const err = await res.text().catch(()=>''); alert("Error: " + err); }
-        } catch (e) { alert("Network error."); }
+        } catch { alert("Network error."); }
     }
 }
 

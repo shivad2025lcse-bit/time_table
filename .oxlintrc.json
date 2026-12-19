@@ -1,0 +1,24 @@
+{
+  "$schema": "./frontend/node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "oxc"],
+  "env": {
+    "browser": true,
+    "es2022": true
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/target/**",
+    "**/_archive/**",
+    "**/Time-Table-Viewer/**",
+    "**/src/main/resources/static/**",
+    "**/public/js/vendor/**"
+  ],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/react-in-jsx-scope": "off",
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    "no-unused-vars": ["warn", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+    "no-useless-escape": "warn"
+  }
+}

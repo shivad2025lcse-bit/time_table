@@ -833,7 +833,7 @@
                 const sel = document.getElementById('facReqSectionSelect');
                 if (sel) sel.innerHTML = secs.map(s => `<option value="${s.id}">${esc(s.sectionName)}</option>`).join('');
             }
-        } catch (_) { }
+        } catch { }
         await window.loadFacultyEffectiveTempView();
     };
 

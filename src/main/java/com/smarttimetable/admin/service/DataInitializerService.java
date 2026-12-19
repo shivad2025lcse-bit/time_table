@@ -25,7 +25,6 @@ import com.smarttimetable.student.repository.StudentRepository;
 import com.smarttimetable.admin.repository.SubjectRepository;
 import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.admin.repository.TimeSlotRepository;
-import com.smarttimetable.advisor.repository.TimetableRepository;
 import com.smarttimetable.common.repository.UserRepository;
 import com.smarttimetable.common.util.IndianDegreeUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -74,9 +73,6 @@ public class DataInitializerService implements CommandLineRunner {
 
     @Autowired
     private AcademicYearRepository academicYearRepository;
-
-    @Autowired
-    private TimetableRepository timetableRepository;
 
     @Autowired
     private PasswordEncoder passwordEncoder;

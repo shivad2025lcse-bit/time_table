@@ -1269,7 +1269,7 @@ function _parseQuizOptions(rawOpts) {
         try {
             const parsed = JSON.parse(s);
             if (Array.isArray(parsed)) return parsed.map(o => String(o || '').trim()).filter(Boolean);
-        } catch (_) { }
+        } catch { }
     }
     return s.split(',').map(o => o.trim()).filter(Boolean);
 }
@@ -1380,7 +1380,7 @@ window.openFacultyQuizModal = async () => {
         } else {
             secSel.innerHTML = '<option value="">Error loading sections</option>';
         }
-    } catch (e) {
+    } catch {
         secSel.innerHTML = '<option value="">Error loading sections</option>';
     }
 
@@ -1449,7 +1449,7 @@ function _loadQuizAiTopicHistory(topic) {
     try {
         const parsed = JSON.parse(sessionStorage.getItem(_quizHistoryStorageKey(topic)) || '[]');
         return Array.isArray(parsed) ? parsed : [];
-    } catch (_) { return []; }
+    } catch { return []; }
 }
 
 function _appendQuizAiTopicHistory(topic, questions) {
@@ -1466,17 +1466,17 @@ function _appendQuizAiTopicHistory(topic, questions) {
     });
     try {
         sessionStorage.setItem(_quizHistoryStorageKey(topic), JSON.stringify(prev.slice(-260)));
-    } catch (_) { }
+    } catch { }
 }
 
 window.quizClearAiTopicHistory = () => {
     const topic = document.getElementById('aiTopic')?.value.trim() || '';
     if (topic) {
-        try { sessionStorage.removeItem(_quizHistoryStorageKey(topic)); } catch (_) { }
+        try { sessionStorage.removeItem(_quizHistoryStorageKey(topic)); } catch { }
     } else {
         try {
             Object.keys(sessionStorage).filter(k => k.startsWith('quiz_ai_hist_')).forEach(k => sessionStorage.removeItem(k));
-        } catch (_) { }
+        } catch { }
     }
     const statusEl = document.getElementById('fqAiStatusBadge');
     if (statusEl) {
@@ -2106,7 +2106,7 @@ window.quizLoadResults = async (quizId) => {
         weak = await weakRes.json();
         if (!Array.isArray(all)) all = [];
         if (!Array.isArray(weak)) weak = [];
-    } catch (err) {
+    } catch {
         body.innerHTML = '<div class="alert alert-danger small">Network error loading quiz results.</div>';
         return;
     }
@@ -2850,7 +2850,7 @@ window.quizStudentSubmit = async (e, isAutoTimeout = false) => {
             try {
                 const parsed = JSON.parse(rawErr);
                 if (parsed && parsed.error) errMsg = parsed.error;
-            } catch (_) {}
+            } catch {}
             if (res.status === 403) {
                 _quizActive = false;
                 _clearStudentQuizTimer();
@@ -3480,7 +3480,7 @@ window.quizSpeakFeedback = (text) => {
         utter.lang = _voiceMode === 'ta-IN' ? 'ta-IN' : 'en-IN';
         utter.rate = 0.98;
         window.speechSynthesis.speak(utter);
-    } catch (_) {}
+    } catch {}
 };
 
 window.quizSpeakSystemGuide = () => {
@@ -3499,7 +3499,7 @@ window.quizSpeakSystemGuide = () => {
 window.quizStopVoiceListening = () => {
     _voiceListening = false;
     if (_voiceRecognition) {
-        try { _voiceRecognition.onend = null; _voiceRecognition.stop(); } catch (_) {}
+        try { _voiceRecognition.onend = null; _voiceRecognition.stop(); } catch {}
         _voiceRecognition = null;
     }
     const btn = document.getElementById('fqVoiceMicBtn');
@@ -3565,7 +3565,7 @@ window.quizToggleVoiceListening = () => {
 
     rec.onend = () => {
         if (_voiceListening && _voiceEnabled) {
-            try { rec.start(); } catch (_) { quizStopVoiceListening(); }
+            try { rec.start(); } catch { quizStopVoiceListening(); }
         }
     };
 
@@ -4187,7 +4187,7 @@ window.refreshClassAdvisorQuizBar = async (sectionName) => {
             badge.className = 'badge bg-warning text-dark ms-1';
             badge.innerText = 'HIDDEN from Students';
         }
-    } catch (e) {
+    } catch {
         badge.className = 'badge bg-secondary ms-1';
         badge.innerText = 'Unavailable';
     }

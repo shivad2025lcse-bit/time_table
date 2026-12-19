@@ -65,7 +65,7 @@ export default function DashboardLayout() {
                 localStorage.removeItem("user_info");
                 localStorage.removeItem("sece_last_viewed_section");
                 localStorage.removeItem("sece_last_viewed_dept");
-            } catch (_) { }
+            } catch { }
             window.currentUserRole = null;
             window.location.assign("/login");
         });
