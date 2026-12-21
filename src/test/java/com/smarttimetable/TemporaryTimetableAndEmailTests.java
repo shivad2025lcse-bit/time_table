@@ -3524,6 +3524,10 @@ class TemporaryTimetableAndEmailTests {
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-27\",\"endDate\":\"2027-03-27\",\"text\":\"Traflunv\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-04-07\",\"endDate\":\"2027-04-07\",\"text\":\"Telugu NE Yen Holiday\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-04-14\",\"endDate\":\"2027-04-14\",\"text\":\"CT Tarik New Veatittolidny\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-05-01\",\"endDate\":\"2027-05-01\",\"text\":\"May Dayy Sat Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-05-17\",\"endDate\":\"2027-05-17\",\"text\":\"Bakrid Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-06-15\",\"endDate\":\"2027-06-15\",\"text\":\"Ni Ghareany Holiday\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-07-03\",\"endDate\":\"2027-07-03\",\"text\":\"Bh NHtu Rny\"},"
                     + "{\"kind\":\"VACATION\",\"date\":\"2026-12-26\",\"endDate\":\"2027-01-03\",\"text\":\"OLALIN ITU ZDWI1L.LVL0 IB UD UL.LUL)\"}"
                     + "]";
             mockMvc.perform(post("/api/academic-calendar/" + calId + "/reextract")
@@ -3556,6 +3560,17 @@ class TemporaryTimetableAndEmailTests {
             assertThat(repairedByDate).containsEntry("2027-03-27", "Holiday");
             assertThat(repairedByDate).containsEntry("2027-04-07", "Telugu New Year Holiday");
             assertThat(repairedByDate).containsEntry("2027-04-14", "Tamil New Year Holiday");
+            assertThat(repairedByDate).containsEntry("2027-05-01", "May Day / Sat Holiday");
+            assertThat(repairedByDate).containsEntry("2027-05-17", "Bakrid Holiday");
+            assertThat(repairedByDate).containsEntry("2027-06-15", "Muharram Holiday");
+            assertThat(repairedByDate).containsEntry("2027-07-03", "Saturday Holiday");
+            var parsedIcs = com.smarttimetable.admin.service.HolidayReferenceApiClient.parseIcsEvents(
+                    "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:20270616\nSUMMARY:Muharram/Ashura (tentative)\nEND:VEVENT\nEND:VCALENDAR\n");
+            assertThat(com.smarttimetable.admin.service.HolidayReferenceApiClient.reconcileWithReferenceMap(
+                    "Ni Ghareany Holiday", java.time.LocalDate.of(2027, 6, 15), parsedIcs)).isEqualTo("Muharram Holiday");
+            assertThat(com.smarttimetable.admin.service.HolidayReferenceApiClient.reconcileWithReferenceMap(
+                    "Xyz Abc", java.time.LocalDate.of(2028, 3, 29),
+                    Map.of(java.time.LocalDate.of(2028, 3, 29), List.of("Ugadi")))).isEqualTo("Telugu New Year Holiday");
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2026, 12, 28), "II CSE C").get("reason"))).isEqualTo("Winter / Declared Vacation");
 
             // Re-extract with cell-level OCR annotations covering year opening dates & 1st Sat working override

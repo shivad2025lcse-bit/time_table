@@ -39,6 +39,9 @@ public class AcademicCalendarService {
     @Autowired(required = false)
     private PeriodNotificationRepository periodNotificationRepository;
 
+    @Autowired(required = false)
+    private HolidayReferenceApiClient holidayReferenceApiClient;
+
     @Value("${app.timezone:Asia/Kolkata}")
     private String configuredTimezone = "Asia/Kolkata";
 
@@ -1393,18 +1396,12 @@ public class AcademicCalendarService {
         return tok;
     }
 
-    private static String repairCalendarHolidayLabel(String label, LocalDate date) {
-        String s = label == null ? "" : label.trim().replaceAll("\\.$", "").trim();
-        if (date != null && date.getDayOfWeek() == DayOfWeek.SATURDAY) {
-            String low = s.toLowerCase(Locale.ENGLISH);
-            if (low.matches(".*\\bsaturday\\b.*\\bholiday\\b.*") || low.matches("^[a-z]{5,10}y,?\\s+(?:holiday|holly|lolidiy|flotitay|hatiuiy).*")) {
-                boolean forStudents = low.contains("student");
-                return forStudents ? "Saturday Holiday (for students)" : "Saturday Holiday";
-            }
-        }
-        if (s.matches("(?i)^new\\s+y(?:[aeu]{1,2}r|er)\\s+flotitay$")) return "New Year Holiday";
-        if (s.matches("(?i)^(?:[1il]\\s+)?halt\\s*l?$")) return "Holiday";
-        return s.isEmpty() ? "Declared Holiday" : s;
+    private HolidayReferenceApiClient resolveHolidayReferenceClient() {
+        return holidayReferenceApiClient != null ? holidayReferenceApiClient : HolidayReferenceApiClient.getDefault();
+    }
+
+    private String repairCalendarHolidayLabel(String label, LocalDate date) {
+        return resolveHolidayReferenceClient().resolveVerifiedHolidayLabel(label, date);
     }
 
     private static boolean looksGarbledOcr(String text) {
