@@ -227,12 +227,12 @@ public class FacultyTimetableSyncService {
                     continue;
                 }
                 desiredByUser
-                        .computeIfAbsent(uname, _ -> new LinkedHashMap<>())
-                        .computeIfAbsent(day, _ -> new LinkedHashMap<>())
-                        .computeIfAbsent(pKey, _ -> new LinkedHashSet<>())
+                        .computeIfAbsent(uname, k -> new LinkedHashMap<>())
+                        .computeIfAbsent(day, k -> new LinkedHashMap<>())
+                        .computeIfAbsent(pKey, k -> new LinkedHashSet<>())
                         .add(cellValue);
                 if (entry.getSection() != null) {
-                    sectionsByUser.computeIfAbsent(uname, _ -> new ArrayList<>()).add(entry.getSection());
+                    sectionsByUser.computeIfAbsent(uname, k -> new ArrayList<>()).add(entry.getSection());
                 }
             }
         }
@@ -564,7 +564,7 @@ public class FacultyTimetableSyncService {
             if (day == null || slotNum == null) continue;
             String secName = existing.getSection().getSectionName().trim().replaceAll("\\s+", " ");
             String key = secName.toUpperCase(Locale.ROOT) + "|" + day + "|" + slotNum;
-            activeBySecDaySlot.computeIfAbsent(key, _ -> new ArrayList<>()).add(existing);
+            activeBySecDaySlot.computeIfAbsent(key, k -> new ArrayList<>()).add(existing);
 
             boolean ownedByActor = (existing.getTeacher() != null && Objects.equals(existing.getTeacher().getId(), actorTeacher.getId()))
                     || resolveTeachersForEntry(existing, allTeachers).stream()
@@ -1574,7 +1574,7 @@ public class FacultyTimetableSyncService {
         List<TimetableEntry> noSection = new ArrayList<>();
         for (TimetableEntry e : allEntries) {
             if (e.getSection() != null && e.getSection().getId() != null) {
-                bySection.computeIfAbsent(e.getSection().getId(), _ -> new ArrayList<>()).add(e);
+                bySection.computeIfAbsent(e.getSection().getId(), k -> new ArrayList<>()).add(e);
             } else {
                 noSection.add(e);
             }
@@ -1711,7 +1711,7 @@ public class FacultyTimetableSyncService {
         try {
             Map<String, Object> map = jsonMapper.readValue(dataJson, new TypeReference<LinkedHashMap<String, Object>>() {});
             return map != null ? map : new LinkedHashMap<>();
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return new LinkedHashMap<>();
         }
     }

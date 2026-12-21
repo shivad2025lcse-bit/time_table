@@ -68,7 +68,7 @@ public class TemporaryTimetableService {
     public ZoneId getCollegeZone() {
         try {
             return ZoneId.of(configuredTimezone != null && !configuredTimezone.isBlank() ? configuredTimezone : "Asia/Kolkata");
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return ZoneId.of("Asia/Kolkata");
         }
     }

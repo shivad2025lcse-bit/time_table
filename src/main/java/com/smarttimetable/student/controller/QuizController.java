@@ -178,7 +178,7 @@ public class QuizController {
             Long sectionId = null;
             Object rawSec = request.get("sectionId");
             if (rawSec != null && !rawSec.toString().isBlank()) {
-                try { sectionId = Long.parseLong(rawSec.toString().trim()); } catch (NumberFormatException _) { /* ignored */ }
+                try { sectionId = Long.parseLong(rawSec.toString().trim()); } catch (NumberFormatException ignored) { /* ignored */ }
             }
 
             AiQuizGeneratorService.GenerationResult result = aiQuizGeneratorService.generateQuestionsWithMeta(
@@ -326,7 +326,7 @@ public class QuizController {
         try {
             Long targetStudentId = null;
             if (body != null && body.get("studentId") != null && !String.valueOf(body.get("studentId")).isBlank()) {
-                try { targetStudentId = Long.parseLong(String.valueOf(body.get("studentId")).trim()); } catch (NumberFormatException _) { /* ignored */ }
+                try { targetStudentId = Long.parseLong(String.valueOf(body.get("studentId")).trim()); } catch (NumberFormatException ignored) { /* ignored */ }
             }
             if (isStudentOnly(authentication)) {
                 Student me = resolveStudentActor(authentication);

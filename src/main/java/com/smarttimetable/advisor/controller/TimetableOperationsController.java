@@ -332,7 +332,7 @@ public class TimetableOperationsController {
                         try {
                                 Long tId = Long.valueOf(String.valueOf(body.get("teacherId")).trim());
                                 targetTeacher = teacherRepository.findById(tId).orElse(null);
-                        } catch (NumberFormatException _) {
+                        } catch (NumberFormatException ignored) {
                                 return ResponseEntity.badRequest().body(Map.of("error", "Invalid teacherId."));
                         }
                 }
@@ -349,7 +349,7 @@ public class TimetableOperationsController {
                         if (body.get("toDate") != null && !String.valueOf(body.get("toDate")).isBlank()) {
                                 toDate = java.time.LocalDate.parse(String.valueOf(body.get("toDate")).trim());
                         }
-                } catch (java.time.format.DateTimeParseException _) {
+                } catch (java.time.format.DateTimeParseException ignored) {
                         return ResponseEntity.badRequest().body(Map.of("error", "Invalid date format. Expected YYYY-MM-DD."));
                 }
                 if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
@@ -905,7 +905,7 @@ public class TimetableOperationsController {
                 if (payload.get("periodNumber") != null && !payload.get("periodNumber").toString().isBlank()) {
                         try {
                                 periodNumber = Integer.valueOf(payload.get("periodNumber").toString().trim());
-                        } catch (NumberFormatException _) {
+                        } catch (NumberFormatException ignored) {
                                 return ResponseEntity.badRequest().body(Map.of("error", "Invalid periodNumber."));
                         }
                 }
@@ -971,7 +971,7 @@ public class TimetableOperationsController {
                 if (date != null && !date.isBlank()) {
                         try {
                                 targetDate = java.time.LocalDate.parse(date.trim());
-                        } catch (Exception _) {
+                        } catch (Exception ignored) {
                                 return ResponseEntity.badRequest().body(Map.of("error", "Invalid date format (expected YYYY-MM-DD)."));
                         }
                 }
@@ -1034,7 +1034,7 @@ public class TimetableOperationsController {
                 java.time.LocalDate date;
                 try {
                         date = java.time.LocalDate.parse(String.valueOf(payload.getOrDefault("date", "")).trim());
-                } catch (Exception _) {
+                } catch (Exception ignored) {
                         return ResponseEntity.badRequest().body(Map.of("error", "Valid interchange date (YYYY-MM-DD) is required."));
                 }
                 String sectionName = payload.get("sectionName") != null ? payload.get("sectionName").toString().trim() : "";
@@ -1107,7 +1107,7 @@ public class TimetableOperationsController {
                 if (raw == null || raw.toString().isBlank()) return null;
                 try {
                         return Integer.valueOf(raw.toString().trim());
-                } catch (NumberFormatException _) {
+                } catch (NumberFormatException ignored) {
                         return null;
                 }
         }
@@ -1116,7 +1116,7 @@ public class TimetableOperationsController {
                 if (raw == null || raw.toString().isBlank()) return null;
                 try {
                         return Long.valueOf(raw.toString().trim());
-                } catch (NumberFormatException _) {
+                } catch (NumberFormatException ignored) {
                         return null;
                 }
         }

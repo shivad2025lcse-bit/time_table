@@ -75,7 +75,7 @@ public class FacultyLeaveController {
             return (configuredTimezone != null && !configuredTimezone.isBlank())
                     ? java.time.ZoneId.of(configuredTimezone.trim())
                     : java.time.ZoneId.of("Asia/Kolkata");
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return java.time.ZoneId.of("Asia/Kolkata");
         }
     }
@@ -127,7 +127,7 @@ public class FacultyLeaveController {
         try {
             date = LocalDate.parse(String.valueOf(payload.get("date")));
             teacherId = Long.valueOf(String.valueOf(payload.get("teacherId")));
-        } catch (DateTimeParseException | NumberFormatException _) {
+        } catch (DateTimeParseException | NumberFormatException ignored) {
             return ResponseEntity.badRequest().body(Map.of("error", "A valid leave date and teacherId are required."));
         }
         Teacher teacher = teacherRepository.findById(teacherId).orElse(null);
@@ -167,7 +167,7 @@ public class FacultyLeaveController {
         Long teacherId;
         try {
             teacherId = Long.valueOf(String.valueOf(payload.get("teacherId")));
-        } catch (NumberFormatException _) {
+        } catch (NumberFormatException ignored) {
             return ResponseEntity.badRequest().body(Map.of("error", "A valid teacherId is required."));
         }
         Teacher teacher = teacherRepository.findById(teacherId).orElse(null);
@@ -203,7 +203,7 @@ public class FacultyLeaveController {
                     } else {
                         targetDates.add(parsed);
                     }
-                } catch (DateTimeParseException _) {
+                } catch (DateTimeParseException ignored) {
                     return ResponseEntity.badRequest().body(Map.of("error", "Invalid leave date in dates list: " + d));
                 }
             }
@@ -215,7 +215,7 @@ public class FacultyLeaveController {
                 toDate = payload.get("toDate") != null && !String.valueOf(payload.get("toDate")).isBlank()
                         ? LocalDate.parse(String.valueOf(payload.get("toDate")))
                         : fromDate;
-            } catch (DateTimeParseException _) {
+            } catch (DateTimeParseException ignored) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Valid fromDate/toDate or dates list are required."));
             }
             if (toDate.isBefore(fromDate)) {
@@ -354,13 +354,13 @@ public class FacultyLeaveController {
 
         java.util.Set<Long> leaveIdSet = parseIdSet(payload.get("leaveIds"));
         if (payload.get("leaveId") != null) {
-            try { leaveIdSet.add(Long.valueOf(String.valueOf(payload.get("leaveId")))); } catch (NumberFormatException _) { /* ignored */ }
+            try { leaveIdSet.add(Long.valueOf(String.valueOf(payload.get("leaveId")))); } catch (NumberFormatException ignored) { /* ignored */ }
         }
         java.util.Set<Long> subIdSet = parseIdSet(payload.get("substitutionIds"));
 
         Long teacherId = null;
         if (payload.get("teacherId") != null && !String.valueOf(payload.get("teacherId")).isBlank()) {
-            try { teacherId = Long.valueOf(String.valueOf(payload.get("teacherId"))); } catch (NumberFormatException _) { /* ignored */ }
+            try { teacherId = Long.valueOf(String.valueOf(payload.get("teacherId"))); } catch (NumberFormatException ignored) { /* ignored */ }
         }
 
         List<FacultyLeave> leavesToUpdate = new java.util.ArrayList<>();
@@ -374,7 +374,7 @@ public class FacultyLeaveController {
         if (datesObj instanceof List<?> rawDates && !rawDates.isEmpty()) {
             java.util.Set<LocalDate> filterDates = new java.util.HashSet<>();
             for (Object d : rawDates) {
-                try { filterDates.add(LocalDate.parse(String.valueOf(d).trim())); } catch (DateTimeParseException _) { /* ignored */ }
+                try { filterDates.add(LocalDate.parse(String.valueOf(d).trim())); } catch (DateTimeParseException ignored) { /* ignored */ }
             }
             if (!filterDates.isEmpty()) {
                 leavesToUpdate.removeIf(lv -> lv.getDate() == null || !filterDates.contains(lv.getDate()));
@@ -396,7 +396,7 @@ public class FacultyLeaveController {
             if (saved.getTeacher() != null && saved.getTeacher().getId() != null && saved.getDate() != null) {
                 Long tid = saved.getTeacher().getId();
                 teachersById.putIfAbsent(tid, saved.getTeacher());
-                datesByTeacherId.computeIfAbsent(tid, _ -> new java.util.ArrayList<>()).add(saved.getDate());
+                datesByTeacherId.computeIfAbsent(tid, k -> new java.util.ArrayList<>()).add(saved.getDate());
             }
         }
 
@@ -550,7 +550,7 @@ public class FacultyLeaveController {
         java.util.Set<Long> set = new java.util.LinkedHashSet<>();
         if (rawObj instanceof List<?> list) {
             for (Object o : list) {
-                try { set.add(Long.valueOf(String.valueOf(o).trim())); } catch (NumberFormatException _) { /* ignored */ }
+                try { set.add(Long.valueOf(String.valueOf(o).trim())); } catch (NumberFormatException ignored) { /* ignored */ }
             }
         }
         return set;
@@ -723,7 +723,7 @@ public class FacultyLeaveController {
                     return parsed.plusHours(12);
                 }
                 return parsed;
-            } catch (DateTimeParseException _) {
+            } catch (DateTimeParseException ignored) {
                 // Try the next supported timetable time format.
             }
         }

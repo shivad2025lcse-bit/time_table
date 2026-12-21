@@ -250,7 +250,7 @@ public class TeacherController {
         if (s.isEmpty()) return null;
         try {
             return Long.valueOf(s);
-        } catch (NumberFormatException _) {
+        } catch (NumberFormatException ignored) {
             return null;
         }
     }

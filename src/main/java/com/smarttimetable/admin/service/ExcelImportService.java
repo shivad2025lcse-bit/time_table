@@ -246,7 +246,7 @@ public class ExcelImportService {
                 continue;
             }
 
-            Map<String, String> dayGrid = gridData.computeIfAbsent(day, _ -> new LinkedHashMap<>());
+            Map<String, String> dayGrid = gridData.computeIfAbsent(day, k -> new LinkedHashMap<>());
             for (Map.Entry<Integer, Integer> mapping : colToPeriod.entrySet()) {
                 int colIdx = mapping.getKey();
                 int period = mapping.getValue();
@@ -291,8 +291,8 @@ public class ExcelImportService {
         for (Map.Entry<String, Map<String, String>> dayEntry : gridData.entrySet()) {
             String day = dayEntry.getKey();
             Map<String, String> periods = dayEntry.getValue();
-            Map<String, String> effRow = effectiveGrid.computeIfAbsent(day, _ -> new LinkedHashMap<>());
-            Map<String, String> newRow = newOnlyGrid.computeIfAbsent(day, _ -> new LinkedHashMap<>());
+            Map<String, String> effRow = effectiveGrid.computeIfAbsent(day, k -> new LinkedHashMap<>());
+            Map<String, String> newRow = newOnlyGrid.computeIfAbsent(day, k -> new LinkedHashMap<>());
             for (Map.Entry<String, String> cellEntry : periods.entrySet()) {
                 String pKey = cellEntry.getKey();
                 String val = cellEntry.getValue();
@@ -317,7 +317,7 @@ public class ExcelImportService {
             Integer sn = ex.getTimeSlot() != null ? ex.getTimeSlot().getSlotNumber() : null;
             if (d != null && sn != null) {
                 String pKey = sn == 8 ? "ACT" : ("P" + sn);
-                effectiveGrid.computeIfAbsent(d, _ -> new LinkedHashMap<>())
+                effectiveGrid.computeIfAbsent(d, k -> new LinkedHashMap<>())
                         .putIfAbsent(pKey, formatTimetableEntryCell(ex));
             }
         }
@@ -944,7 +944,7 @@ public class ExcelImportService {
         if (raw instanceof Number n) return n.intValue();
         try {
             return Integer.valueOf(raw.toString().trim());
-        } catch (NumberFormatException _) {
+        } catch (NumberFormatException ignored) {
             return null;
         }
     }
@@ -1004,7 +1004,7 @@ public class ExcelImportService {
             normItem.put("_day", day);
             normItem.put("_slotNumber", slotNum);
             normItem.put("_teacherName", teacherRaw);
-            reassignmentsBySectionId.computeIfAbsent(fromSec.getId(), _ -> new ArrayList<>()).add(normItem);
+            reassignmentsBySectionId.computeIfAbsent(fromSec.getId(), k -> new ArrayList<>()).add(normItem);
         }
 
         List<String> updatedSections = new ArrayList<>();
@@ -1295,15 +1295,15 @@ public class ExcelImportService {
                     boolean inBefore = oldSlot != null && oldSlot.teachersById().containsKey(tid);
                     boolean inAfter = newSlot != null && newSlot.teachersById().containsKey(tid);
                     if (!inBefore && inAfter && newSlot != null) {
-                        changesByTeacherId.computeIfAbsent(tid, _ -> new ArrayList<>())
+                        changesByTeacherId.computeIfAbsent(tid, k -> new ArrayList<>())
                                 .add("Assigned " + newSlot.label() + " (" + newSlot.detailsSummary() + ")");
                     } else if (inBefore && !inAfter && oldSlot != null) {
-                        changesByTeacherId.computeIfAbsent(tid, _ -> new ArrayList<>())
+                        changesByTeacherId.computeIfAbsent(tid, k -> new ArrayList<>())
                                 .add("Removed " + oldSlot.label() + " (" + oldSlot.subject() + ")");
                     } else if (inBefore && inAfter && oldSlot != null && newSlot != null) {
                         if (!normTextEq(oldSlot.subject(), newSlot.subject())
                                 || !normTextEq(oldSlot.venue(), newSlot.venue())) {
-                            changesByTeacherId.computeIfAbsent(tid, _ -> new ArrayList<>())
+                            changesByTeacherId.computeIfAbsent(tid, k -> new ArrayList<>())
                                     .add("Updated " + newSlot.label() + " (" + newSlot.detailsSummary() + ")");
                         }
                     }
@@ -2009,7 +2009,7 @@ public class ExcelImportService {
                     fac = sanitizeOcrFacultyText(fac);
                     ven = isValidVenueName(ven) ? canonicalizeVenueName(ven) : "";
                     String k = shortName.toUpperCase(Locale.ROOT);
-                    Map<String, String> prev = uniqueCourses.computeIfAbsent(k, _ -> {
+                    Map<String, String> prev = uniqueCourses.computeIfAbsent(k, ignoredKey -> {
                         Map<String, String> m = new LinkedHashMap<>();
                         m.put("shortName", shortName);
                         m.put("subjectCode", "");

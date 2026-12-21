@@ -54,7 +54,7 @@ public class AcademicCalendarController {
         MediaType mediaType;
         try {
             mediaType = MediaType.parseMediaType(cal.getContentType());
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             mediaType = MediaType.APPLICATION_OCTET_STREAM;
         }
         HttpHeaders headers = new HttpHeaders();

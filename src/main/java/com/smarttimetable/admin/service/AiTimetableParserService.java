@@ -82,7 +82,7 @@ public class AiTimetableParserService {
         try {
             BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytes));
             return img != null && img.getWidth() > 20 && img.getHeight() > 20;
-        } catch (IOException _) {
+        } catch (IOException ignored) {
             return false;
         }
     }
@@ -156,7 +156,7 @@ public class AiTimetableParserService {
                 }
                 try {
                     rawPdfText = new PDFTextStripper().getText(document);
-                } catch (Exception _) {
+                } catch (Exception ignored) {
                     rawPdfText = "";
                 }
                 PDFRenderer renderer = new PDFRenderer(document);
@@ -169,7 +169,7 @@ public class AiTimetableParserService {
                 pdfParsed = extractFromPdf(document);
             } catch (IllegalArgumentException iae) {
                 throw iae;
-            } catch (IOException _) {
+            } catch (IOException ignored) {
                 throw new IllegalArgumentException(INVALID_TIMETABLE_MSG);
             }
         } else {
@@ -895,7 +895,7 @@ public class AiTimetableParserService {
                 } else {
                     int startH = -1;
                     if (!timeStr.isEmpty()) {
-                        try { startH = Integer.parseInt(timeStr.split("\\.")[0].trim()); } catch (Exception _) { /* ignored */ }
+                        try { startH = Integer.parseInt(timeStr.split("\\.")[0].trim()); } catch (Exception ignored) { /* ignored */ }
                     }
                     if (startH == 10 && !teaUsed) {
                         bKey = "TEA"; bLabel = "Tea Break"; teaUsed = true;

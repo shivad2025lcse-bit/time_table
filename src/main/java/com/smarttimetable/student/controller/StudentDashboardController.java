@@ -353,7 +353,7 @@ public class StudentDashboardController {
                 return t.plusHours(12);
             }
             return t;
-        } catch (DateTimeParseException _) {
+        } catch (DateTimeParseException ignored) {
             return LocalTime.MIN;
         }
     }
@@ -449,7 +449,7 @@ public class StudentDashboardController {
                     ? objectMapper
                     : new com.fasterxml.jackson.databind.ObjectMapper();
             return om.readValue(layoutJson, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return null;
         }
     }
@@ -486,7 +486,7 @@ public class StudentDashboardController {
                 slotNum = 8;
             } else if (upKey.matches("^P\\d+.*")) {
                 String digits = upKey.replaceAll("^P(\\d+).*$", "$1");
-                try { slotNum = Integer.valueOf(digits); } catch (NumberFormatException _) { /* ignored */ }
+                try { slotNum = Integer.valueOf(digits); } catch (NumberFormatException ignored) { /* ignored */ }
             }
 
             LocalTime[] range = parseCollegeTimeRange(defTime);
@@ -555,7 +555,7 @@ public class StudentDashboardController {
             int min = Integer.parseInt(hm[1]);
             if (hr >= 1 && hr <= 6) hr += 12; // afternoon college slots 01:00..06:59
             return LocalTime.of(hr, min);
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return null;
         }
     }

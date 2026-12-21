@@ -923,7 +923,7 @@ public class AiQuizGeneratorService {
                         index.seedExisting(pq.getQuestionText(), pq.getTopicConcept(), pq.getCorrectAnswer());
                     }
                 }
-            } catch (Exception _) { /* ignored */
+            } catch (Exception ignored) { /* ignored */
             }
         }
         return index;
@@ -932,7 +932,7 @@ public class AiQuizGeneratorService {
     private void recordRecentStems(String topic, String difficulty, List<QuizQuestion> generated) {
         if (generated == null || generated.isEmpty()) return;
         String key = bucketKey(topic, difficulty);
-        Deque<String> queue = recentStemsByBucket.computeIfAbsent(key, _ -> new ArrayDeque<>());
+        Deque<String> queue = recentStemsByBucket.computeIfAbsent(key, k -> new ArrayDeque<>());
         synchronized (queue) {
             for (QuizQuestion q : generated) {
                 String stem = normalizeStem(q.getQuestionText());

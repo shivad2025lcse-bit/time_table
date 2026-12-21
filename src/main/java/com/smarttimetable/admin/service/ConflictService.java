@@ -89,22 +89,22 @@ public class ConflictService {
 
             if (realTeacher) {
                 String key = "T_" + e.getTeacher().getId() + "_" + slotKey;
-                teacherSlotMap.computeIfAbsent(key, _ -> new ArrayList<>()).add(e);
+                teacherSlotMap.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
             }
 
             if (e.getClassroom() != null) {
                 String key = "R_" + e.getClassroom().getId() + "_" + slotKey;
-                roomSlotMap.computeIfAbsent(key, _ -> new ArrayList<>()).add(e);
+                roomSlotMap.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
             }
 
             if (e.getLaboratory() != null && !isSharedVirtualLab(e.getLaboratory().getLabName())) {
                 String key = "L_" + e.getLaboratory().getId() + "_" + slotKey;
-                labSlotMap.computeIfAbsent(key, _ -> new ArrayList<>()).add(e);
+                labSlotMap.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
             }
 
             if (e.getSection() != null) {
                 String key = "S_" + e.getSection().getId() + "_" + slotKey;
-                sectionSlotMap.computeIfAbsent(key, _ -> new ArrayList<>()).add(e);
+                sectionSlotMap.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
             }
 
             if (realTeacher) {

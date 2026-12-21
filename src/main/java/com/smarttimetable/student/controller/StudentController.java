@@ -76,7 +76,7 @@ public class StudentController {
     public ResponseEntity<?> createStudent(@RequestBody Student student) {
         try {
             return ResponseEntity.ok(studentService.saveStudent(student));
-        } catch (org.springframework.dao.DataIntegrityViolationException _) {
+        } catch (org.springframework.dao.DataIntegrityViolationException ignored) {
             return ResponseEntity.badRequest().body("Failed: A student with this Register Number or Email already exists!");
         } catch (Exception e) {
             return ResponseEntity.badRequest().body("Failed: " + e.getMessage());
@@ -99,7 +99,7 @@ public class StudentController {
                         return ResponseEntity.ok(studentService.updateStudentDetails(existing, studentDetails, !isStudent));
                     } catch (IllegalArgumentException e) {
                         return ResponseEntity.badRequest().body(java.util.Map.of("error", e.getMessage()));
-                    } catch (org.springframework.dao.DataIntegrityViolationException _) {
+                    } catch (org.springframework.dao.DataIntegrityViolationException ignored) {
                         return ResponseEntity.badRequest().body(java.util.Map.of("error", "A student with this Register Number or Email already exists!"));
                     }
                 })

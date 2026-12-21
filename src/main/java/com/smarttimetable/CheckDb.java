@@ -17,7 +17,7 @@ public class CheckDb {
 
     @Bean
     public static CommandLineRunner run(UserRepository userRepo, StudentRepository studentRepo) {
-        return _ -> {
+        return ignored -> {
             for (User u : userRepo.findAll()) {
                 log.info("USER: {} ID={}", u.getUsername(), u.getId());
             }

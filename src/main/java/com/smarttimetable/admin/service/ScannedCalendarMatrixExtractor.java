@@ -56,7 +56,7 @@ final class ScannedCalendarMatrixExtractor {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             ImageIO.write(img, "png", baos);
             return baos.toByteArray();
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return null;
         }
     }
@@ -88,7 +88,7 @@ final class ScannedCalendarMatrixExtractor {
                 if (maxDate == null || me.isAfter(maxDate)) maxDate = me;
                 all.addAll(extractFromGrid(grid));
             }
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             // Best-effort visual extraction; text/AI extractors remain active
         }
         out.put("holidays", all);
@@ -150,7 +150,7 @@ final class ScannedCalendarMatrixExtractor {
                     cells.addAll(extractColoredCellCrops(grid));
                 }
             }
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             // Optional cell-level OCR enhancement
         }
         out.put("cells", cells);
@@ -736,7 +736,7 @@ final class ScannedCalendarMatrixExtractor {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             ImageIO.write(scaled, "png", baos);
             return "data:image/png;base64," + Base64.getEncoder().encodeToString(baos.toByteArray());
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return null;
         }
     }

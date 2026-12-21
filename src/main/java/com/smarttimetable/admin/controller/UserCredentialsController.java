@@ -48,7 +48,7 @@ public class UserCredentialsController {
                 users = userRepository.findAll().stream()
                         .filter(u -> u.getRole() == r)
                         .collect(Collectors.toList());
-            } catch (IllegalArgumentException _) {
+            } catch (IllegalArgumentException ignored) {
                 return ResponseEntity.badRequest().body(Collections.emptyList());
             }
         } else {

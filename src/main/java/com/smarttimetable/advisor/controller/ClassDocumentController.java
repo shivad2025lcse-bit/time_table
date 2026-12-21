@@ -207,7 +207,7 @@ public class ClassDocumentController {
             if (doc.getContentType() != null && !doc.getContentType().isBlank()) {
                 parsedType = MediaType.parseMediaType(doc.getContentType());
             }
-        } catch (Exception _) { /* ignored */ }
+        } catch (Exception ignored) { /* ignored */ }
         if (doc.getFileData() == null || doc.getFileData().length == 0) {
             return ResponseEntity.notFound().build();
         }

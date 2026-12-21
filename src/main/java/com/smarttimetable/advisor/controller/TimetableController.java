@@ -81,7 +81,7 @@ public class TimetableController {
                     ? objectMapper
                     : new com.fasterxml.jackson.databind.ObjectMapper();
             return om.writeValueAsString(layout);
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return null;
         }
     }
@@ -128,7 +128,7 @@ public class TimetableController {
             Integer batchStartYear = null;
             try {
                 batchStartYear = parseOptionalInteger(request.get("batchStartYear"));
-            } catch (NumberFormatException _) { /* ignored */ }
+            } catch (NumberFormatException ignored) { /* ignored */ }
             java.util.Map<String, java.util.Map<String, String>> gridData = safeGridMap(request.get("grid"));
             List<java.util.Map<String, Object>> courseCatalog = safeMapList(request.get("courseCatalog"));
             String layoutJson = extractLayoutJson(request);
@@ -527,7 +527,7 @@ public class TimetableController {
             Integer batchStartYear = null;
             try {
                 batchStartYear = parseOptionalInteger(request.get("batchStartYear"));
-            } catch (NumberFormatException _) { /* ignored */ }
+            } catch (NumberFormatException ignored) { /* ignored */ }
             java.util.Map<String, java.util.Map<String, String>> gridData = safeGridMap(request.get("grid"));
             List<java.util.Map<String, Object>> courseCatalog = safeMapList(request.get("courseCatalog"));
             String layoutJson = extractLayoutJson(request);

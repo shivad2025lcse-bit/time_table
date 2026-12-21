@@ -155,11 +155,11 @@ public class AcademicCalendarService {
                 if (!existing.isEmpty() && !onlyGeneric) continue;
                 try {
                     reextractFromStoredFile(cal.getId(), null);
-                } catch (Exception _) {
+                } catch (Exception ignored) {
                     // Isolate single-row failure
                 }
             }
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             // Never block application startup on optional background backfill
         }
     }
@@ -593,7 +593,7 @@ public class AcademicCalendarService {
             return (configuredTimezone != null && !configuredTimezone.isBlank())
                     ? ZoneId.of(configuredTimezone.trim())
                     : ZoneId.of("Asia/Kolkata");
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return ZoneId.of("Asia/Kolkata");
         }
     }
@@ -940,7 +940,7 @@ public class AcademicCalendarService {
         try {
             List<Map<String, Object>> parsed = objectMapper.readValue(json, new TypeReference<List<Map<String, Object>>>() {});
             return parsed != null ? parsed : new ArrayList<>();
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return new ArrayList<>();
         }
     }
@@ -1064,7 +1064,7 @@ public class AcademicCalendarService {
             stripper.setSortByPosition(true);
             String txt = stripper.getText(doc);
             return txt != null ? txt : "";
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return "";
         }
     }
@@ -1291,7 +1291,7 @@ public class AcademicCalendarService {
                     }
                 }
             }
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             // Fall back to visual grid extraction
         }
         return out;
@@ -1466,7 +1466,7 @@ public class AcademicCalendarService {
                 Month month = Month.valueOf(mym.group(1).toUpperCase(Locale.ENGLISH));
                 int year = Integer.parseInt(mym.group(2));
                 discoveredBounds.add(LocalDate.of(year, month, 1));
-            } catch (Exception _) { /* ignored */ }
+            } catch (Exception ignored) { /* ignored */ }
         }
         if (!discoveredBounds.isEmpty()) {
             discoveredBounds.sort(LocalDate::compareTo);
@@ -1595,7 +1595,7 @@ public class AcademicCalendarService {
             }
             Map<String, Object> parsed = objectMapper.readValue(rawText, new TypeReference<Map<String, Object>>() {});
             return parsed != null ? parsed : fallback;
-        } catch (Exception _) {
+        } catch (Exception ignored) {
             return fallback;
         }
     }
@@ -1605,7 +1605,7 @@ public class AcademicCalendarService {
         String clean = raw.trim();
         try {
             return LocalDate.parse(clean);
-        } catch (DateTimeParseException _) {
+        } catch (DateTimeParseException ignored) {
             LocalDate dmy = parseDmyDate(clean);
             if (dmy != null) return dmy;
             return parseMonthNameDate(clean);
@@ -1622,7 +1622,7 @@ public class AcademicCalendarService {
                 DateTimeFormatter.ofPattern("dd.MM.yy"))) {
             try {
                 return LocalDate.parse(normalized, f);
-            } catch (DateTimeParseException _) { /* ignored */ }
+            } catch (DateTimeParseException ignored) { /* ignored */ }
         }
         return null;
     }
@@ -1636,7 +1636,7 @@ public class AcademicCalendarService {
             if (m != null) {
                 try {
                     return LocalDate.of(Integer.parseInt(dmy.group(3)), m, Integer.parseInt(dmy.group(1)));
-                } catch (Exception _) { /* ignored */ }
+                } catch (Exception ignored) { /* ignored */ }
             }
         }
         Matcher mdy = Pattern.compile("^([A-Za-z]+)\\s+(\\d{1,2})\\s+(20\\d{2})$").matcher(clean);
@@ -1645,7 +1645,7 @@ public class AcademicCalendarService {
             if (m != null) {
                 try {
                     return LocalDate.of(Integer.parseInt(mdy.group(3)), m, Integer.parseInt(mdy.group(2)));
-                } catch (Exception _) { /* ignored */ }
+                } catch (Exception ignored) { /* ignored */ }
             }
         }
         return null;
