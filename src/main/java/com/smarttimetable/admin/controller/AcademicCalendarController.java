@@ -54,7 +54,7 @@ public class AcademicCalendarController {
         MediaType mediaType;
         try {
             mediaType = MediaType.parseMediaType(cal.getContentType());
-        } catch (Exception ex) {
+        } catch (Exception _) {
             mediaType = MediaType.APPLICATION_OCTET_STREAM;
         }
         HttpHeaders headers = new HttpHeaders();
@@ -84,7 +84,7 @@ public class AcademicCalendarController {
             if (file == null || file.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Calendar file is required."));
             }
-            byte[] png = calendarService.renderPreviewPng(file.getBytes(), file.getContentType());
+            byte[] png = AcademicCalendarService.renderPreviewPng(file.getBytes(), file.getContentType());
             if (png == null || png.length == 0) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Unable to render preview image from uploaded file."));
             }
@@ -114,7 +114,7 @@ public class AcademicCalendarController {
             if (file == null || file.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Calendar file is required."));
             }
-            return ResponseEntity.ok(calendarService.prepareOcrRegions(
+            return ResponseEntity.ok(AcademicCalendarService.prepareOcrRegions(
                     file.getBytes(), file.getContentType(), startDate, academicYear, semesterType));
         } catch (Exception ex) {
             return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage() != null ? ex.getMessage() : "OCR cell preparation failed."));

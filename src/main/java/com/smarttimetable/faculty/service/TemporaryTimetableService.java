@@ -68,7 +68,7 @@ public class TemporaryTimetableService {
     public ZoneId getCollegeZone() {
         try {
             return ZoneId.of(configuredTimezone != null && !configuredTimezone.isBlank() ? configuredTimezone : "Asia/Kolkata");
-        } catch (Exception e) {
+        } catch (Exception _) {
             return ZoneId.of("Asia/Kolkata");
         }
     }
@@ -819,8 +819,8 @@ public class TemporaryTimetableService {
                 .filter(c -> changeType == null || c.getChangeType() == changeType)
                 .filter(c -> statusFilter == null || c.getStatus() == statusFilter)
                 .filter(c -> facultyQuery == null || facultyQuery.isBlank()
-                        || str(c.getOriginalFacultyName()).toLowerCase().contains(facultyQuery.toLowerCase())
-                        || str(c.getReplacementFacultyName()).toLowerCase().contains(facultyQuery.toLowerCase()))
+                        || str(c.getOriginalFacultyName()).toLowerCase(Locale.ROOT).contains(facultyQuery.toLowerCase(Locale.ROOT))
+                        || str(c.getReplacementFacultyName()).toLowerCase(Locale.ROOT).contains(facultyQuery.toLowerCase(Locale.ROOT)))
                 .map(this::toDto)
                 .toList();
 
@@ -938,7 +938,7 @@ public class TemporaryTimetableService {
                 effCode = effSub;
             }
         }
-        String low = effSub.toLowerCase();
+        String low = effSub.toLowerCase(Locale.ROOT);
         String category = ("CANCELLED".equalsIgnoreCase(effSub) || "FREE".equalsIgnoreCase(effSub)) ? "cat-cancelled"
                 : ("cat-theory");
         if (!"CANCELLED".equalsIgnoreCase(effSub) && !"FREE".equalsIgnoreCase(effSub)
@@ -1034,7 +1034,7 @@ public class TemporaryTimetableService {
         auditLogRepository.save(logEntry);
     }
 
-    private String describeChangeSummary(TemporaryTimetableChange c) {
+    private static String describeChangeSummary(TemporaryTimetableChange c) {
         return c.getChangeType() + " | " + c.getSectionName() + " P" + c.getPeriodNumber()
                 + " | " + c.getStartDate() + (c.getEndDate().equals(c.getStartDate()) ? "" : ".." + c.getEndDate())
                 + (!str(c.getUpdatedSubjectName()).isEmpty() ? " | Sub: " + c.getUpdatedSubjectName() : "")
@@ -1044,7 +1044,7 @@ public class TemporaryTimetableService {
 
     private record DateRange(LocalDate start, LocalDate end) {}
 
-    private List<DateRange> resolveDateRanges(Map<String, Object> req) {
+    private static List<DateRange> resolveDateRanges(Map<String, Object> req) {
         List<DateRange> ranges = new ArrayList<>();
         Object datesObj = req.get("dates");
         if (datesObj instanceof List<?> list && !list.isEmpty()) {
@@ -1101,13 +1101,13 @@ public class TemporaryTimetableService {
                 .findFirst().orElse(null);
     }
 
-    private String resolvePermFacultyName(TimetableEntry e) {
+    private static String resolvePermFacultyName(TimetableEntry e) {
         if (e.getAssignedFaculty() != null && !e.getAssignedFaculty().isBlank()) return e.getAssignedFaculty().trim();
         if (e.getTeacher() != null) return teacherDisplayName(e.getTeacher());
         return "-";
     }
 
-    private String resolvePermVenueName(TimetableEntry e) {
+    private static String resolvePermVenueName(TimetableEntry e) {
         if (e.getAssignedVenue() != null && !e.getAssignedVenue().isBlank()) return e.getAssignedVenue().trim();
         if (e.getClassroom() != null) return str(e.getClassroom().getRoomNumber());
         if (e.getLaboratory() != null) return str(e.getLaboratory().getLabName());
@@ -1122,25 +1122,25 @@ public class TemporaryTimetableService {
                 .findFirst().orElse(null);
     }
 
-    private String teacherDisplayName(Teacher t) {
+    private static String teacherDisplayName(Teacher t) {
         if (t == null) return "";
         if (t.getDisplayName() != null && !t.getDisplayName().isBlank()) return t.getDisplayName().trim();
         return (str(t.getFirstName()) + " " + str(t.getLastName())).trim();
     }
 
-    private TemporaryChangeType parseChangeType(Object raw) {
+    private static TemporaryChangeType parseChangeType(Object raw) {
         if (raw == null || String.valueOf(raw).isBlank()) return TemporaryChangeType.SUBJECT_CHANGE;
-        return TemporaryChangeType.valueOf(String.valueOf(raw).trim().toUpperCase());
+        return TemporaryChangeType.valueOf(String.valueOf(raw).trim().toUpperCase(Locale.ROOT));
     }
 
-    private Integer parsePeriod(Object raw) {
+    private static Integer parsePeriod(Object raw) {
         if (raw == null || String.valueOf(raw).isBlank()) throw new IllegalArgumentException("Period number is required.");
         int p = Integer.parseInt(String.valueOf(raw).trim());
         if (p < 1 || p > 10) throw new IllegalArgumentException("Period number must be between 1 and 10.");
         return p;
     }
 
-    private LocalDate parseDate(Object raw) {
+    private static LocalDate parseDate(Object raw) {
         if (raw == null) return null;
         String s = String.valueOf(raw).trim();
         if (s.isEmpty()) return null;
@@ -1162,11 +1162,11 @@ public class TemporaryTimetableService {
         return classroomRepository.findById(Long.valueOf(idObj.toString())).orElse(null);
     }
 
-    private String toDayName(LocalDate d) {
+    private static String toDayName(LocalDate d) {
         return d.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH);
     }
 
-    private String romanYearForSection(Section s) {
+    private static String romanYearForSection(Section s) {
         String[] r = {"", "I Year", "II Year", "III Year", "IV Year"};
         if (s.getYear() != null && s.getYear() >= 1 && s.getYear() <= 4) return r[s.getYear()];
         return s.getSemester() != null && s.getSemester() >= 1 && s.getSemester() <= 8 ? r[(s.getSemester() + 1) / 2] : "II Year";
@@ -1205,23 +1205,23 @@ public class TemporaryTimetableService {
         }
     }
 
-    private String normalizeName(String v) {
+    private static String normalizeName(String v) {
         String s = str(v)
                 .replaceAll("(?i)^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s*", "")
                 .replaceAll("(?i),?\\s*\\b(?:AP|ASP|Prof|Asst|Assoc)\\b.*$", "")
                 .replaceAll("\\s+", " ")
                 .trim()
-                .toLowerCase();
+                .toLowerCase(Locale.ROOT);
         return s;
     }
 
-    private String normalizeVenue(String v) {
-        String c = str(v).toUpperCase();
+    private static String normalizeVenue(String v) {
+        String c = str(v).toUpperCase(Locale.ROOT);
         if (c.isEmpty() || "-".equals(c) || "TBA".equals(c) || "FREE".equals(c) || "ONLINE".equals(c)) return "";
         return c.replaceAll("\\s+", " ");
     }
 
-    private String str(Object o) {
+    private static String str(Object o) {
         return o == null ? "" : String.valueOf(o).trim();
     }
 }

@@ -11,6 +11,8 @@ import org.apache.pdfbox.pdmodel.graphics.image.PDImage;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
@@ -29,6 +31,8 @@ import java.util.regex.Pattern;
 
 @Service
 public class AiTimetableParserService {
+
+    private static final Logger log = LoggerFactory.getLogger(AiTimetableParserService.class);
 
     @Value("${gemini.api.key:}")
     private String geminiApiKey;
@@ -78,7 +82,7 @@ public class AiTimetableParserService {
         try {
             BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytes));
             return img != null && img.getWidth() > 20 && img.getHeight() > 20;
-        } catch (IOException e) {
+        } catch (IOException _) {
             return false;
         }
     }
@@ -90,7 +94,7 @@ public class AiTimetableParserService {
         Set<String> matchedDays = new HashSet<>();
         Matcher dayMatcher = DAY_WORD_PATTERN.matcher(rawText);
         while (dayMatcher.find()) {
-            matchedDays.add(dayMatcher.group(1).toLowerCase().substring(0, 3));
+            matchedDays.add(dayMatcher.group(1).toLowerCase(Locale.ROOT).substring(0, 3));
         }
         if (matchedDays.size() < 2) {
             return false;
@@ -133,8 +137,8 @@ public class AiTimetableParserService {
             throw new IllegalArgumentException("Uploaded file is empty.");
         }
 
-        String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
-        String contentType = file.getContentType() != null ? file.getContentType().toLowerCase() : "";
+        String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase(Locale.ROOT) : "";
+        String contentType = file.getContentType() != null ? file.getContentType().toLowerCase(Locale.ROOT) : "";
         if (!isSupportedUpload(originalName, contentType)) {
             throw new IllegalArgumentException(INVALID_TIMETABLE_MSG);
         }
@@ -152,7 +156,7 @@ public class AiTimetableParserService {
                 }
                 try {
                     rawPdfText = new PDFTextStripper().getText(document);
-                } catch (Exception ignored) {
+                } catch (Exception _) {
                     rawPdfText = "";
                 }
                 PDFRenderer renderer = new PDFRenderer(document);
@@ -165,7 +169,7 @@ public class AiTimetableParserService {
                 pdfParsed = extractFromPdf(document);
             } catch (IllegalArgumentException iae) {
                 throw iae;
-            } catch (IOException ioe) {
+            } catch (IOException _) {
                 throw new IllegalArgumentException(INVALID_TIMETABLE_MSG);
             }
         } else {
@@ -213,11 +217,11 @@ public class AiTimetableParserService {
                     parsed.put("needsClientOcr", false);
                     return parsed;
                 }
-                System.err.println("[AiTimetableParser] Gemini vision returned an incomplete timetable, falling back to client OCR.");
+                log.warn("[AiTimetableParser] Gemini vision returned an incomplete timetable, falling back to client OCR.");
             } catch (IllegalArgumentException ex) {
                 throw ex;
             } catch (Exception ex) {
-                System.err.println("[AiTimetableParser] Gemini vision failed, falling back to client OCR: " + ex.getMessage());
+                log.warn("[AiTimetableParser] Gemini vision failed, falling back to client OCR: {}", ex.getMessage());
             }
         }
 
@@ -463,7 +467,7 @@ public class AiTimetableParserService {
 
     // ── Main PDF Extractor ────────────────────────────────────────────────────
 
-    private PdfParseResult extractFromPdf(PDDocument document) throws IOException {
+    private static PdfParseResult extractFromPdf(PDDocument document) throws IOException {
         PdfParseResult res = new PdfParseResult();
         PDPage page = document.getPage(0);
         float pageWidth = page.getCropBox().getWidth();
@@ -520,6 +524,7 @@ public class AiTimetableParserService {
                 if (word.length() > 0) {
                     tokens.add(new WordToken(startX, endX, avgY / count, word.toString().trim()));
                 }
+                super.writeString(text, textPositions);
             }
         };
         stripper.setStartPage(1);
@@ -762,7 +767,7 @@ public class AiTimetableParserService {
         return res;
     }
 
-    private void extractPdfDynamicColumns(
+    private static void extractPdfDynamicColumns(
             List<WordToken> tokens,
             List<HLine> horizLines,
             List<VLine> vertLines,
@@ -890,7 +895,7 @@ public class AiTimetableParserService {
                 } else {
                     int startH = -1;
                     if (!timeStr.isEmpty()) {
-                        try { startH = Integer.parseInt(timeStr.split("\\.")[0].trim()); } catch (Exception ignored) {}
+                        try { startH = Integer.parseInt(timeStr.split("\\.")[0].trim()); } catch (Exception _) { /* ignored */ }
                     }
                     if (startH == 10 && !teaUsed) {
                         bKey = "TEA"; bLabel = "Tea Break"; teaUsed = true;
@@ -916,7 +921,7 @@ public class AiTimetableParserService {
         }
     }
 
-    private boolean hasVerticalDividerInRow(List<VLine> verts, float boundaryX, float topY, float botY) {
+    private static boolean hasVerticalDividerInRow(List<VLine> verts, float boundaryX, float topY, float botY) {
         float rowH = Math.max(8f, botY - topY);
         for (VLine v : verts) {
             if (Math.abs(v.x - boundaryX) <= 6.0f) {
@@ -929,12 +934,12 @@ public class AiTimetableParserService {
         return false;
     }
 
-    private WordToken[] findPeriodHeaderTokens(List<WordToken> tokens, float firstRowTopY, float dayColRightX) {
+    private static WordToken[] findPeriodHeaderTokens(List<WordToken> tokens, float firstRowTopY, float dayColRightX) {
         // Look at tokens above Monday within 110pt
         List<WordToken> candidates = new ArrayList<>();
         for (WordToken t : tokens) {
             if (t.y < firstRowTopY && t.y >= firstRowTopY - 110f && t.centerX() > dayColRightX) {
-                String clean = t.text.trim().toUpperCase().replaceAll("^P", "");
+                String clean = t.text.trim().toUpperCase(Locale.ROOT).replaceAll("^P", "");
                 if (clean.matches("^[1-7]$")) {
                     candidates.add(t);
                 }
@@ -961,7 +966,7 @@ public class AiTimetableParserService {
             WordToken[] found = new WordToken[7];
             int matched = 0;
             for (WordToken t : grp) {
-                int num = Integer.parseInt(t.text.trim().toUpperCase().replaceAll("^P", ""));
+                int num = Integer.parseInt(t.text.trim().toUpperCase(Locale.ROOT).replaceAll("^P", ""));
                 if (found[num - 1] == null) {
                     found[num - 1] = t;
                     matched++;
@@ -981,7 +986,7 @@ public class AiTimetableParserService {
         return null;
     }
 
-    private Map<String, String> extractMetadata(List<WordToken> tokens, float firstRowTopY) {
+    private static Map<String, String> extractMetadata(List<WordToken> tokens, float firstRowTopY) {
         Map<String, String> meta = new LinkedHashMap<>();
         List<WordToken> headerTokens = new ArrayList<>();
         for (WordToken t : tokens) {
@@ -1005,8 +1010,8 @@ public class AiTimetableParserService {
         Matcher secM = Pattern.compile("\\b(I|II|III|IV)\\s+(CSE|IT|AI\\s*&\\s*DS|AI\\s*&\\s*ML|AIDS|AIML|ECE|EEE|MECH|CSBS|CIVIL)\\s+([A-Z])\\b").matcher(text);
         if (secM.find()) {
             meta.put("year", secM.group(1).trim());
-            meta.put("department", secM.group(2).replaceAll("\\s+", "").toUpperCase());
-            meta.put("sectionCode", secM.group(3).trim().toUpperCase());
+            meta.put("department", secM.group(2).replaceAll("\\s+", "").toUpperCase(Locale.ROOT));
+            meta.put("sectionCode", secM.group(3).trim().toUpperCase(Locale.ROOT));
             meta.put("sectionName", meta.get("year") + " " + meta.get("department") + " " + meta.get("sectionCode"));
         }
 
@@ -1087,7 +1092,7 @@ public class AiTimetableParserService {
         return meta;
     }
 
-    private Integer parseRomanOrIntSemester(String raw) {
+    private static Integer parseRomanOrIntSemester(String raw) {
         if (raw == null) return null;
         String u = raw.trim().toUpperCase(Locale.ROOT);
         return switch (u) {
@@ -1103,7 +1108,7 @@ public class AiTimetableParserService {
         };
     }
 
-    private Map<String, String[]> extractReferenceTable(List<WordToken> tokens, float lastRowBotY,
+    private static Map<String, String[]> extractReferenceTable(List<WordToken> tokens, float lastRowBotY,
                                                         List<HLine> horizLines, List<VLine> vertLines) {
         Map<String, String[]> ref = new LinkedHashMap<>();
         List<WordToken> below = new ArrayList<>();
@@ -1120,7 +1125,7 @@ public class AiTimetableParserService {
 
         List<List<WordToken>> rows = groupIntoYRows(below, 4.5f);
         for (List<WordToken> row : rows) {
-            String rowStr = joinTokens(row).toLowerCase();
+            String rowStr = joinTokens(row).toLowerCase(Locale.ROOT);
             if (rowStr.contains("short name") && (rowStr.contains("faculty") || rowStr.contains("venue"))) {
                 headerY = row.get(0).y;
                 break;
@@ -1149,7 +1154,7 @@ public class AiTimetableParserService {
         // Find end of reference table (Timetable Coordinator / Principal footer)
         float refEndY = Float.MAX_VALUE;
         for (List<WordToken> row : rows) {
-            String up = joinTokens(row).toUpperCase();
+            String up = joinTokens(row).toUpperCase(Locale.ROOT);
             if (row.get(0).y > headerY + 5f && (up.contains("TIMETABLE COORDINATOR") || up.contains("DEAN ACADEMICS") || up.contains("PRINCIPAL"))) {
                 refEndY = row.get(0).y - 2f;
                 break;
@@ -1225,7 +1230,7 @@ public class AiTimetableParserService {
                     registerRefEntry(ref, shortName, rawTitleColText, fac, ven);
                 }
                 if (!blockFaculty.isEmpty() || !blockVenue.isEmpty()) {
-                    ref.putIfAbsent(shortName.toLowerCase(), new String[]{blockFaculty, blockVenue});
+                    ref.putIfAbsent(shortName.toLowerCase(Locale.ROOT), new String[]{blockFaculty, blockVenue});
                 }
             }
             return ref;
@@ -1236,7 +1241,7 @@ public class AiTimetableParserService {
         for (List<WordToken> row : rows) {
             if (row.get(0).y <= headerY + 2f) continue;
             if (row.get(0).y >= refEndY) break;
-            String up = joinTokens(row).toUpperCase();
+            String up = joinTokens(row).toUpperCase(Locale.ROOT);
             if (up.contains("THEORY COURSES") || up.contains("PRACTICAL COURSES") || up.contains("ADDITIONAL HOURS")
                     || up.contains("MANDATORY COURSE") || up.contains("DEVELOPMENT COURSE")) {
                 continue;
@@ -1253,9 +1258,9 @@ public class AiTimetableParserService {
         return ref;
     }
 
-    private void registerRefEntry(Map<String, String[]> ref, String shortName, String rawTitleStr, String fac, String ven) {
+    private static void registerRefEntry(Map<String, String[]> ref, String shortName, String rawTitleStr, String fac, String ven) {
         if (fac.isEmpty() && ven.isEmpty() && (rawTitleStr == null || rawTitleStr.isBlank())) return;
-        String baseKey = shortName.toLowerCase();
+        String baseKey = shortName.toLowerCase(Locale.ROOT);
         String titleLower = rawTitleStr != null ? rawTitleStr.toLowerCase(Locale.ROOT) : "";
         String effShort = shortName;
         if (titleLower.contains("laboratory") || titleLower.contains("practical")) {
@@ -1288,7 +1293,7 @@ public class AiTimetableParserService {
         }
     }
 
-    private String collectColText(List<WordToken> tokens, float minX, float maxX) {
+    private static String collectColText(List<WordToken> tokens, float minX, float maxX) {
         List<WordToken> hits = new ArrayList<>();
         for (WordToken t : tokens) {
             if (t.centerX() > minX && t.centerX() <= maxX) hits.add(t);
@@ -1297,7 +1302,7 @@ public class AiTimetableParserService {
         return joinTokens(hits);
     }
 
-    private List<String> collectColLines(List<WordToken> tokens, float minX, float maxX) {
+    private static List<String> collectColLines(List<WordToken> tokens, float minX, float maxX) {
         List<WordToken> hits = new ArrayList<>();
         for (WordToken t : tokens) {
             if (t.centerX() > minX && t.centerX() <= maxX) hits.add(t);
@@ -1311,7 +1316,7 @@ public class AiTimetableParserService {
         return lines;
     }
 
-    private String cleanFacultyLines(List<String> lines) {
+    private static String cleanFacultyLines(List<String> lines) {
         List<String> names = new ArrayList<>();
         for (String line : lines) {
             String cleaned = line.replaceAll(",.*$", "")
@@ -1328,7 +1333,7 @@ public class AiTimetableParserService {
         return String.join(" / ", names);
     }
 
-    private List<List<WordToken>> groupIntoYRows(List<WordToken> tokens, float tolerance) {
+    private static List<List<WordToken>> groupIntoYRows(List<WordToken> tokens, float tolerance) {
         List<List<WordToken>> rows = new ArrayList<>();
         for (WordToken t : tokens) {
             if (rows.isEmpty() || Math.abs(rows.get(rows.size() - 1).get(0).y - t.y) > tolerance) {
@@ -1345,7 +1350,7 @@ public class AiTimetableParserService {
         return rows;
     }
 
-    private String joinTokens(List<WordToken> row) {
+    private static String joinTokens(List<WordToken> row) {
         StringBuilder sb = new StringBuilder();
         for (WordToken t : row) {
             if (sb.length() > 0) sb.append(" ");
@@ -1354,17 +1359,17 @@ public class AiTimetableParserService {
         return sb.toString().trim();
     }
 
-    private Map<String, String> enrichCell(String raw, Map<String, String[]> refLookup, Map<String, String> meta) {
+    private static Map<String, String> enrichCell(String raw, Map<String, String[]> refLookup, Map<String, String> meta) {
         String clean = raw.replaceAll("\\s+", " ").trim();
         String[] parts = clean.split("[,|]+");
         String sub = parts.length > 0 ? parts[0].trim() : clean;
         String faculty = parts.length > 1 ? parts[1].trim() : "";
         String venue = parts.length > 2 ? parts[2].trim() : "";
 
-        String[] match = refLookup.get(sub.toLowerCase());
+        String[] match = refLookup.get(sub.toLowerCase(Locale.ROOT));
         if (match == null) {
             // Try base name before parentheses e.g. "JAVA (Practical)" -> "java"
-            String base = sub.replaceAll("\\(.*?\\)", "").trim().toLowerCase();
+            String base = sub.replaceAll("\\(.*?\\)", "").trim().toLowerCase(Locale.ROOT);
             match = refLookup.get(base);
         }
         if (match != null) {
@@ -1377,9 +1382,9 @@ public class AiTimetableParserService {
         return makeCell(sub, faculty, venue);
     }
 
-    private String detectExactDayName(String text) {
+    private static String detectExactDayName(String text) {
         if (text == null) return null;
-        String lower = text.trim().toLowerCase();
+        String lower = text.trim().toLowerCase(Locale.ROOT);
         if (lower.equals("mon") || lower.equals("monday")) return "Monday";
         if (lower.equals("tue") || lower.equals("tues") || lower.equals("tuesday")) return "Tuesday";
         if (lower.equals("wed") || lower.equals("wednesday")) return "Wednesday";
@@ -1389,7 +1394,7 @@ public class AiTimetableParserService {
         return null;
     }
 
-    private Map<String, String> makeCell(String sub, String faculty, String venue) {
+    private static Map<String, String> makeCell(String sub, String faculty, String venue) {
         Map<String, String> cell = new LinkedHashMap<>();
         cell.put("sub", sub);
         cell.put("code", "");

@@ -81,19 +81,19 @@ public class TimetableController {
                     ? objectMapper
                     : new com.fasterxml.jackson.databind.ObjectMapper();
             return om.writeValueAsString(layout);
-        } catch (Exception e) {
+        } catch (Exception _) {
             return null;
         }
     }
 
-    private boolean parseOptionalBoolean(Object raw) {
+    private static boolean parseOptionalBoolean(Object raw) {
         if (raw == null) return false;
         if (raw instanceof Boolean b) return b;
         String s = raw.toString().trim();
         return "true".equalsIgnoreCase(s) || "1".equals(s) || "yes".equalsIgnoreCase(s);
     }
 
-    private Integer parseOptionalInteger(Object raw) {
+    private static Integer parseOptionalInteger(Object raw) {
         if (raw == null) return null;
         String s = raw.toString().trim();
         if (s.isEmpty() || "null".equalsIgnoreCase(s)) return null;
@@ -128,7 +128,7 @@ public class TimetableController {
             Integer batchStartYear = null;
             try {
                 batchStartYear = parseOptionalInteger(request.get("batchStartYear"));
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException _) { /* ignored */ }
             java.util.Map<String, java.util.Map<String, String>> gridData = safeGridMap(request.get("grid"));
             List<java.util.Map<String, Object>> courseCatalog = safeMapList(request.get("courseCatalog"));
             String layoutJson = extractLayoutJson(request);
@@ -371,7 +371,7 @@ public class TimetableController {
         String studentAy = null;
         final boolean isStudentRole = authentication != null && authentication.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"));
-        if (isStudentRole) {
+        if (authentication != null && isStudentRole) {
             String username = authentication.getName();
             User user = userRepository.findByUsername(username)
                     .or(() -> userRepository.findAllByUsernameIgnoreCase(username).stream().findFirst())
@@ -527,7 +527,7 @@ public class TimetableController {
             Integer batchStartYear = null;
             try {
                 batchStartYear = parseOptionalInteger(request.get("batchStartYear"));
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException _) { /* ignored */ }
             java.util.Map<String, java.util.Map<String, String>> gridData = safeGridMap(request.get("grid"));
             List<java.util.Map<String, Object>> courseCatalog = safeMapList(request.get("courseCatalog"));
             String layoutJson = extractLayoutJson(request);

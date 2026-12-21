@@ -4,6 +4,8 @@ import com.smarttimetable.advisor.entity.Section;
 import com.smarttimetable.student.entity.StudentNotificationRegistration;
 import com.smarttimetable.advisor.repository.SectionRepository;
 import com.smarttimetable.student.repository.StudentNotificationRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -13,6 +15,8 @@ import java.util.Map;
 
 @Service
 public class NotificationService {
+
+    private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
 
     @Autowired
     private StudentNotificationRepository notificationRepository;
@@ -76,20 +80,22 @@ public class NotificationService {
         result.put("message", message);
         result.put("status", "SUCCESS");
 
-        System.out.println("==================================================");
-        System.out.println("📱 SMS PERIOD NOTIFICATION BROADCAST (SRI ESHWAR COLLEGE)");
-        System.out.println("Section: " + (section != null ? section.getSectionName() : "All Sections"));
-        System.out.println("Subject/Period: " + subjectName + " | " + day + " (" + timeSlotLabel + ")");
-        System.out.println("SMS Message: " + message);
-        System.out.println("Phone Recipients (" + subscribers.size() + "):");
-        for (StudentNotificationRegistration s : subscribers) {
-            if (s.getPhone() != null && !s.getPhone().isEmpty()) {
-                System.out.println("  - Sending SMS to Phone: " + s.getPhone() + " (" + s.getStudentName() + " - " + s.getUserRole() + ")");
-            } else {
-                System.out.println("  - Sending Email to: " + s.getEmail() + " (" + s.getStudentName() + ")");
+        if (log.isInfoEnabled()) {
+            log.info("==================================================");
+            log.info("SMS PERIOD NOTIFICATION BROADCAST (SRI ESHWAR COLLEGE)");
+            log.info("Section: {}", section != null ? section.getSectionName() : "All Sections");
+            log.info("Subject/Period: {} | {} ({})", subjectName, day, timeSlotLabel);
+            log.info("SMS Message: {}", message);
+            log.info("Phone Recipients ({}):", subscribers.size());
+            for (StudentNotificationRegistration s : subscribers) {
+                if (s.getPhone() != null && !s.getPhone().isEmpty()) {
+                    log.info("  - Sending SMS to Phone: {} ({} - {})", s.getPhone(), s.getStudentName(), s.getUserRole());
+                } else {
+                    log.info("  - Sending Email to: {} ({})", s.getEmail(), s.getStudentName());
+                }
             }
+            log.info("==================================================");
         }
-        System.out.println("==================================================");
 
         return result;
     }

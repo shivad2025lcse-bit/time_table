@@ -167,14 +167,14 @@ public class TimetableOperationsService {
         return coverageRepo.findAll();
     }
 
-    private String normalizeCoverageKeyPart(String val) {
+    private static String normalizeCoverageKeyPart(String val) {
         if (val == null) return "";
-        return val.trim().replaceAll("[_\\-]+", " ").replaceAll("\\s+", " ").toLowerCase();
+        return val.trim().replaceAll("[_\\-]+", " ").replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
     }
 
-    private String normalizeRequesterName(String val) {
+    private static String normalizeRequesterName(String val) {
         if (val == null) return "";
-        return val.trim().toLowerCase()
+        return val.trim().toLowerCase(Locale.ROOT)
                 .replaceAll("^(dr|mr|mrs|ms|prof)\\.?\\s+", "")
                 .replaceAll("\\s+", " ");
     }
@@ -187,7 +187,7 @@ public class TimetableOperationsService {
         String targetNorm = normalizeRequesterName(facultyName);
         boolean hadPriorApproval = false;
         for (PeriodNotification existing : notificationRepo.findAll()) {
-            String src = existing.getSource() != null ? existing.getSource().trim().toLowerCase() : "";
+            String src = existing.getSource() != null ? existing.getSource().trim().toLowerCase(Locale.ROOT) : "";
             if (!"leave_approved".equals(src) && !"leave_rejected".equals(src)) continue;
             LocalDate d = existing.getDate();
             if (d == null || d.isBefore(start) || d.isAfter(toDate)) continue;
@@ -229,7 +229,7 @@ public class TimetableOperationsService {
         if (req.getDate() != null
                 && req.getSectionName() != null && req.getPeriodIndex() != null) {
             String targetSec = normalizeCoverageKeyPart(req.getSectionName());
-            String newStatus = req.getStatus() != null ? req.getStatus().trim().toUpperCase() : "OPEN";
+            String newStatus = req.getStatus() != null ? req.getStatus().trim().toUpperCase(Locale.ROOT) : "OPEN";
             String newReqBy = normalizeRequesterName(req.getRequestedBy());
 
             List<CoverageRequest> slotRows = coverageRepo.findAll().stream()
@@ -289,8 +289,7 @@ public class TimetableOperationsService {
             Integer periodIndex,
             Long keepCoverageId,
             Long keepSubId,
-            String approvedSubFaculty,
-            String adminName) {
+            String approvedSubFaculty) {
         if (date == null || sectionName == null || periodIndex == null) return 0;
         String targetSec = normalizeCoverageKeyPart(sectionName);
         String winnerNorm = normalizeRequesterName(approvedSubFaculty);
@@ -304,7 +303,7 @@ public class TimetableOperationsService {
             if (keepCoverageId != null && keepCoverageId.equals(other.getId())) continue;
 
             String otherReqBy = other.getRequestedBy();
-            String otherStatus = other.getStatus() != null ? other.getStatus().trim().toUpperCase() : "OPEN";
+            String otherStatus = other.getStatus() != null ? other.getStatus().trim().toUpperCase(Locale.ROOT) : "OPEN";
             boolean sameWinner = !winnerNorm.isEmpty() && winnerNorm.equals(normalizeRequesterName(otherReqBy));
             if (sameWinner && keepCoverageId == null && !"DISMISSED".equals(otherStatus)) {
                 other.setStatus("ACCEPTED");
@@ -352,7 +351,7 @@ public class TimetableOperationsService {
         if (notificationRepo == null || date == null || dismissedFaculty == null || dismissedFaculty.isBlank()) return;
         int pNum = periodIndex != null ? periodIndex + 1 : 0;
         String cleanDay = dayLabel != null && !dayLabel.isBlank() ? dayLabel
-                : date.getDayOfWeek().name().charAt(0) + date.getDayOfWeek().name().substring(1).toLowerCase();
+                : date.getDayOfWeek().name().charAt(0) + date.getDayOfWeek().name().substring(1).toLowerCase(Locale.ROOT);
         String winnerLabel = (approvedSubFaculty != null && !approvedSubFaculty.isBlank()) ? approvedSubFaculty : "another faculty";
 
         PeriodNotification n = new PeriodNotification();
@@ -517,7 +516,7 @@ public class TimetableOperationsService {
     }
 
     public FacultyTimetable saveFacultyTimetable(String username, String dataJson, String updatedBy) {
-        String normalized = username.trim().toLowerCase();
+        String normalized = username.trim().toLowerCase(Locale.ROOT);
         FacultyTimetable ft = facultyTimetableRepo.findByUsernameIgnoreCase(normalized)
                 .orElseGet(FacultyTimetable::new);
         ft.setUsername(normalized);
@@ -527,13 +526,13 @@ public class TimetableOperationsService {
         return facultyTimetableRepo.save(ft);
     }
 
-    private String toRomanYear(Section section, String[] tokens) {
+    private static String toRomanYear(Section section, String[] tokens) {
         String[] romans = { "", "I", "II", "III", "IV" };
         if (section.getYear() != null && section.getYear() >= 1 && section.getYear() <= 4) {
             return romans[section.getYear()];
         }
         if (tokens.length > 0 && tokens[0].matches("(?i)^(I|II|III|IV)$")) {
-            return tokens[0].toUpperCase();
+            return tokens[0].toUpperCase(Locale.ROOT);
         }
         if (section.getSemester() != null && section.getSemester() >= 1 && section.getSemester() <= 8) {
             return romans[(section.getSemester() + 1) / 2];
@@ -541,7 +540,7 @@ public class TimetableOperationsService {
         return "II";
     }
 
-    private void addVenueIfPresent(Map<String, Map<String, Object>> venues, String rawName, String building,
+    private static void addVenueIfPresent(Map<String, Map<String, Object>> venues, String rawName, String building,
             String type) {
         if (rawName == null)
             return;
@@ -564,7 +563,7 @@ public class TimetableOperationsService {
         }
     }
 
-    private boolean isValidSuggestionSubject(String label) {
+    private static boolean isValidSuggestionSubject(String label) {
         if (label == null) return false;
         String clean = label.trim();
         if (clean.isEmpty() || "FREE".equalsIgnoreCase(clean) || "TBA".equalsIgnoreCase(clean)) return false;
@@ -574,13 +573,13 @@ public class TimetableOperationsService {
         return !clean.matches("(?i)^(?:ff|sf|tf|gf|lh|cr|lab)\\s*-?\\s*\\d+[a-z]?$");
     }
 
-    private String cleanSuggestionFacultyName(String raw) {
+    private static String cleanSuggestionFacultyName(String raw) {
         if (raw == null) return "";
         String s = ExcelImportService.sanitizeOcrFacultyText(raw);
         return ExcelImportService.isValidOcrFacultyToken(s) ? s : "";
     }
 
-    private String canonicalSuggestionStaffKey(String raw) {
+    private static String canonicalSuggestionStaffKey(String raw) {
         String clean = cleanSuggestionFacultyName(raw);
         if (clean.isEmpty()) return "";
         String noTitle = clean.replaceAll("^(?:(?:dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s*)+", "")
@@ -618,7 +617,7 @@ public class TimetableOperationsService {
                     : "";
             String deptCode = cs.getDepartmentCode() != null ? cs.getDepartmentCode().trim().toUpperCase(Locale.ROOT) : "";
             Integer sem = cs.getSemester();
-            String sk = label.toUpperCase() + "|" + deptCode + "|" + (sem != null ? sem : "");
+            String sk = label.toUpperCase(Locale.ROOT) + "|" + deptCode + "|" + (sem != null ? sem : "");
             Map<String, Object> m = subjectMap.computeIfAbsent(sk, _ -> new LinkedHashMap<>());
             m.put("label", label);
             m.put("code", cs.getSubjectCode() != null ? cs.getSubjectCode().trim() : label);
@@ -637,7 +636,7 @@ public class TimetableOperationsService {
             if (!isValidSuggestionSubject(rawLabel))
                 continue;
             String deptCode = (s.getDepartment() != null && s.getDepartment().getCode() != null)
-                    ? s.getDepartment().getCode().trim().toUpperCase()
+                    ? s.getDepartment().getCode().trim().toUpperCase(Locale.ROOT)
                     : "";
             Integer sem = s.getSemester();
             String facultyName = "";
@@ -648,7 +647,7 @@ public class TimetableOperationsService {
                         : ((t.getFirstName() != null ? t.getFirstName() : "") + " "
                                 + (t.getLastName() != null ? t.getLastName() : "")).trim();
             }
-            String sk = rawLabel.toUpperCase() + "|" + deptCode + "|" + (sem != null ? sem : "");
+            String sk = rawLabel.toUpperCase(Locale.ROOT) + "|" + deptCode + "|" + (sem != null ? sem : "");
             Map<String, Object> m = subjectMap.computeIfAbsent(sk, _ -> new LinkedHashMap<>());
             m.putIfAbsent("label", rawLabel);
             String curCode = String.valueOf(m.getOrDefault("code", "")).trim();
@@ -680,7 +679,7 @@ public class TimetableOperationsService {
             String staffKey = canonicalSuggestionStaffKey(cleanDisp);
             if (staffKey.isEmpty()) staffKey = cleanDisp.toUpperCase(Locale.ROOT);
             String deptCode = (t.getDepartment() != null && t.getDepartment().getCode() != null)
-                    ? t.getDepartment().getCode().trim().toUpperCase()
+                    ? t.getDepartment().getCode().trim().toUpperCase(Locale.ROOT)
                     : "";
             String handling = t.getSubjectHandling() != null ? t.getSubjectHandling().trim() : "";
             String empId = t.getEmployeeId() != null ? t.getEmployeeId().trim() : "";
@@ -765,7 +764,7 @@ public class TimetableOperationsService {
                             : "";
                     Integer secSem = entry.getSemester() != null ? entry.getSemester()
                             : (entry.getSection() != null ? entry.getSection().getSemester() : null);
-                    String sk = subLabel.toUpperCase() + "|" + secDept + "|" + (secSem != null ? secSem : "");
+                    String sk = subLabel.toUpperCase(Locale.ROOT) + "|" + secDept + "|" + (secSem != null ? secSem : "");
                     Map<String, Object> sm = subjectMap.computeIfAbsent(sk, _ -> {
                         Map<String, Object> m = new LinkedHashMap<>();
                         m.put("label", subLabel);
@@ -787,7 +786,7 @@ public class TimetableOperationsService {
         }
 
         for (Department d : departmentRepo.findAll()) {
-            String code = d.getCode() != null ? d.getCode().trim().toUpperCase() : "";
+            String code = d.getCode() != null ? d.getCode().trim().toUpperCase(Locale.ROOT) : "";
             if (code.isEmpty())
                 continue;
             Map<String, Object> m = deptMap.computeIfAbsent(code, _ -> new LinkedHashMap<>());
@@ -800,18 +799,18 @@ public class TimetableOperationsService {
             String secName = s.getSectionName() != null ? s.getSectionName().trim() : "";
             if (secName.isEmpty() || secName.matches("^\\d+\\s+CSE\\s+II\\s+CSE.*"))
                 continue;
-            if (!seenSecNames.add(secName.toUpperCase()))
+            if (!seenSecNames.add(secName.toUpperCase(Locale.ROOT)))
                 continue;
 
             String[] tokens = secName.split("\\s+");
             String dept = (s.getCourse() != null && s.getCourse().getDepartment() != null
                     && s.getCourse().getDepartment().getCode() != null)
-                            ? s.getCourse().getDepartment().getCode().trim().toUpperCase()
-                            : (tokens.length >= 2 ? tokens[1].toUpperCase() : "CSE");
+                            ? s.getCourse().getDepartment().getCode().trim().toUpperCase(Locale.ROOT)
+                            : (tokens.length >= 2 ? tokens[1].toUpperCase(Locale.ROOT) : "CSE");
             String year = toRomanYear(s, tokens);
             String secCode = (s.getSectionIdentifier() != null && !s.getSectionIdentifier().isBlank())
-                    ? s.getSectionIdentifier().trim().toUpperCase()
-                    : (tokens.length >= 3 ? String.join(" ", Arrays.copyOfRange(tokens, 2, tokens.length)).toUpperCase()
+                    ? s.getSectionIdentifier().trim().toUpperCase(Locale.ROOT)
+                    : (tokens.length >= 3 ? String.join(" ", Arrays.copyOfRange(tokens, 2, tokens.length)).toUpperCase(Locale.ROOT)
                             : secName);
 
             deptMap.computeIfAbsent(dept, _ -> {
@@ -865,7 +864,7 @@ public class TimetableOperationsService {
         return LocalTime.now(collegeClock);
     }
 
-    private String resolveSectionSlotTimingLabel(Section section, com.smarttimetable.admin.entity.TimeSlot ts, int slotNum) {
+    private static String resolveSectionSlotTimingLabel(Section section, com.smarttimetable.admin.entity.TimeSlot ts, int slotNum) {
         if (section != null && section.getTimetableLayoutJson() != null && !section.getTimetableLayoutJson().isBlank()) {
             try {
                 JsonNode root = INTERCHANGE_JSON_MAPPER.readTree(section.getTimetableLayoutJson());
@@ -873,7 +872,7 @@ public class TimetableOperationsService {
                 if (hdr.isTextual() && !hdr.asText().isBlank()) {
                     return hdr.asText().trim();
                 }
-            } catch (Exception ignored) { }
+            } catch (Exception _) { /* ignored */ }
         }
         if (ts != null && ts.getStartTime() != null && !ts.getStartTime().isBlank()
                 && ts.getEndTime() != null && !ts.getEndTime().isBlank()) {
@@ -884,7 +883,7 @@ public class TimetableOperationsService {
                 : ("Period " + slotNum);
     }
 
-    private LocalTime parseCollegeClockTime(String rawTime) {
+    private static LocalTime parseCollegeClockTime(String rawTime) {
         if (rawTime == null || rawTime.isBlank()) return null;
         String norm = rawTime.trim().toUpperCase(Locale.ROOT).replace('.', ':');
         java.util.regex.Matcher m = java.util.regex.Pattern
@@ -905,7 +904,7 @@ public class TimetableOperationsService {
         return LocalTime.of(hour, minute);
     }
 
-    private LocalTime resolvePeriodEndTime(Section section, com.smarttimetable.admin.entity.TimeSlot ts, int slotNum) {
+    private static LocalTime resolvePeriodEndTime(Section section, com.smarttimetable.admin.entity.TimeSlot ts, int slotNum) {
         String label = resolveSectionSlotTimingLabel(section, ts, slotNum);
         if (label.contains("-")) {
             String[] parts = label.split("-");
@@ -933,11 +932,11 @@ public class TimetableOperationsService {
         return collegeNowTime().isAfter(end);
     }
 
-    private String toInterchangeDayName(LocalDate date) {
+    private static String toInterchangeDayName(LocalDate date) {
         return date == null ? "" : date.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH);
     }
 
-    private String resolveTeacherName(Teacher t) {
+    private static String resolveTeacherName(Teacher t) {
         if (t == null) return "";
         if (t.getDisplayName() != null && !t.getDisplayName().isBlank()) return t.getDisplayName().trim();
         String fn = t.getFirstName() != null ? t.getFirstName().trim() : "";
@@ -958,7 +957,7 @@ public class TimetableOperationsService {
         return self.getEmployeeId() != null && self.getEmployeeId().trim().equalsIgnoreCase(candidateName.trim());
     }
 
-    private boolean samePersonTokens(String a, String b) {
+    private static boolean samePersonTokens(String a, String b) {
         if (a.equals(b)) return true;
         String[] ta = a.replace(".", " ").trim().split("\\s+");
         String[] tb = b.replace(".", " ").trim().split("\\s+");
@@ -988,14 +987,14 @@ public class TimetableOperationsService {
         return null;
     }
 
-    private String resolveEntryFacultyName(TimetableEntry e, Teacher resolvedTeacher) {
+    private static String resolveEntryFacultyName(TimetableEntry e, Teacher resolvedTeacher) {
         if (e != null && e.getAssignedFaculty() != null && !e.getAssignedFaculty().isBlank()) {
             return e.getAssignedFaculty().trim();
         }
         return resolvedTeacher != null ? resolveTeacherName(resolvedTeacher) : "";
     }
 
-    private String resolveEntrySubjectName(TimetableEntry e) {
+    private static String resolveEntrySubjectName(TimetableEntry e) {
         if (e == null || e.getSubject() == null) return "";
         if (e.getSubject().getSubjectName() != null && !e.getSubject().getSubjectName().isBlank()) {
             return e.getSubject().getSubjectName().trim();
@@ -1003,7 +1002,7 @@ public class TimetableOperationsService {
         return e.getSubject().getSubjectCode() != null ? e.getSubject().getSubjectCode().trim() : "";
     }
 
-    private String resolveEntryVenueName(TimetableEntry e) {
+    private static String resolveEntryVenueName(TimetableEntry e) {
         if (e == null) return "";
         if (e.getAssignedVenue() != null && !e.getAssignedVenue().isBlank()) return e.getAssignedVenue().trim();
         if (e.getClassroom() != null && e.getClassroom().getRoomNumber() != null) return e.getClassroom().getRoomNumber().trim();
@@ -1198,7 +1197,7 @@ public class TimetableOperationsService {
         return out;
     }
 
-    private boolean matchesNameLoose(String a, String b) {
+    private static boolean matchesNameLoose(String a, String b) {
         if (a == null || b == null || a.isBlank() || b.isBlank()) return false;
         return samePersonTokens(normalizeRequesterName(a), normalizeRequesterName(b));
     }

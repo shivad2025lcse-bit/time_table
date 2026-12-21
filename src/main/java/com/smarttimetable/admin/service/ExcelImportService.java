@@ -38,6 +38,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.InputStream;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -382,10 +383,12 @@ public class ExcelImportService {
         return sectionRepository.save(created);
     }
 
-    private List<List<String>> readTabularRows(MultipartFile file) throws Exception {
+    private static List<List<String>> readTabularRows(MultipartFile file) throws Exception {
         String filename = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase(Locale.ROOT) : "";
         if (filename.endsWith(".csv")) {
-            return parseCsvRows(file.getInputStream());
+            try (InputStream is = file.getInputStream()) {
+                return parseCsvRows(is);
+            }
         }
         try (Workbook workbook = WorkbookFactory.create(file.getInputStream())) {
             if (workbook.getNumberOfSheets() == 0) {
@@ -417,7 +420,7 @@ public class ExcelImportService {
         }
     }
 
-    private List<List<String>> parseCsvRows(java.io.InputStream in) throws Exception {
+    private static List<List<String>> parseCsvRows(java.io.InputStream in) throws Exception {
         List<List<String>> rows = new ArrayList<>();
         try (java.io.BufferedReader reader = new java.io.BufferedReader(
                 new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8))) {
@@ -455,7 +458,7 @@ public class ExcelImportService {
         return rows;
     }
 
-    private List<String> splitCsvRecord(String line) {
+    private static List<String> splitCsvRecord(String line) {
         List<String> cols = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         boolean inQuotes = false;
@@ -479,7 +482,7 @@ public class ExcelImportService {
         return cols;
     }
 
-    private int findDayColumn(List<String> headerRow) {
+    private static int findDayColumn(List<String> headerRow) {
         for (int c = 0; c < headerRow.size(); c++) {
             String h = headerRow.get(c).toLowerCase(Locale.ROOT).trim();
             if (h.equals("day") || h.contains("day")) return c;
@@ -487,7 +490,7 @@ public class ExcelImportService {
         return 0;
     }
 
-    private Map<Integer, Integer> parsePeriodColumnMap(List<String> headerRow) {
+    private static Map<Integer, Integer> parsePeriodColumnMap(List<String> headerRow) {
         Map<Integer, Integer> map = new LinkedHashMap<>();
         for (int c = 0; c < headerRow.size(); c++) {
             String raw = headerRow.get(c) == null ? "" : headerRow.get(c).trim();
@@ -510,7 +513,7 @@ public class ExcelImportService {
         return map;
     }
 
-    private String normalizeDayName(String rawDay) {
+    private static String normalizeDayName(String rawDay) {
         if (rawDay == null) return null;
         String k = rawDay.trim().toLowerCase(Locale.ROOT);
         if (k.startsWith("mon")) return "Monday";
@@ -522,7 +525,7 @@ public class ExcelImportService {
         return null;
     }
 
-    private String normalizePeriodCellValue(String cellVal) {
+    private static String normalizePeriodCellValue(String cellVal) {
         String clean = cellVal.trim();
         java.util.regex.Matcher paren = java.util.regex.Pattern
                 .compile("^(.+?)\\s*\\(([^)]+)\\)\\s*$")
@@ -771,7 +774,7 @@ public class ExcelImportService {
 
         String cleanDept = (deptCodeOrName != null && !deptCodeOrName.trim().isEmpty()) ? deptCodeOrName.trim() : "CSE";
         String cleanYear = (yearRomanOrNum != null && !yearRomanOrNum.trim().isEmpty()) ? yearRomanOrNum.trim() : "II";
-        String cleanSec = (secCode != null && !secCode.trim().isEmpty()) ? secCode.trim().toUpperCase() : "A";
+        String cleanSec = (secCode != null && !secCode.trim().isEmpty()) ? secCode.trim().toUpperCase(Locale.ROOT) : "A";
         String targetSectionName = (sectionName != null && !sectionName.trim().isEmpty())
                 ? sectionName.trim()
                 : (cleanYear + " " + cleanDept + " " + cleanSec);
@@ -785,7 +788,7 @@ public class ExcelImportService {
                 .or(() -> departmentRepository.findByName(cleanDept))
                 .orElseGet(() -> {
                     Department d = new Department();
-                    d.setCode(cleanDept.toUpperCase());
+                    d.setCode(cleanDept.toUpperCase(Locale.ROOT));
                     d.setName(cleanDept);
                     return departmentRepository.save(d);
                 });
@@ -824,7 +827,7 @@ public class ExcelImportService {
         String assignedAdvisorName = "";
         List<Teacher> allTeachers = teacherRepository.findAll();
         if (classAdvisorUsernameOrName != null && !classAdvisorUsernameOrName.trim().isEmpty()) {
-            String advKey = classAdvisorUsernameOrName.trim().toLowerCase();
+            String advKey = classAdvisorUsernameOrName.trim().toLowerCase(Locale.ROOT);
             Teacher matchedAdvisor = allTeachers.stream()
                     .filter(t -> (t.getUser() != null && t.getUser().getUsername() != null && t.getUser().getUsername().equalsIgnoreCase(advKey))
                             || (t.getEmployeeId() != null && t.getEmployeeId().equalsIgnoreCase(advKey))
@@ -887,7 +890,7 @@ public class ExcelImportService {
         return response;
     }
 
-    private boolean hasAnyResolution(List<Map<String, Object>> resolutions) {
+    private static boolean hasAnyResolution(List<Map<String, Object>> resolutions) {
         return resolutions != null && resolutions.stream()
                 .anyMatch(r -> r != null && ("reassign".equalsIgnoreCase(String.valueOf(r.getOrDefault("mode", "")).trim())
                         || "shared".equalsIgnoreCase(String.valueOf(r.getOrDefault("mode", "")).trim())));
@@ -936,17 +939,17 @@ public class ExcelImportService {
         return remaining;
     }
 
-    private Integer parseOptionalSlotNum(Object raw) {
+    private static Integer parseOptionalSlotNum(Object raw) {
         if (raw == null) return null;
         if (raw instanceof Number n) return n.intValue();
         try {
             return Integer.valueOf(raw.toString().trim());
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException _) {
             return null;
         }
     }
 
-    private String normalizeSectionLookup(String secName) {
+    private static String normalizeSectionLookup(String secName) {
         return secName == null ? "" : secName.replace('_', ' ').replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
     }
 
@@ -1080,7 +1083,7 @@ public class ExcelImportService {
         return updatedSections;
     }
 
-    private String formatTimetableEntryCell(TimetableEntry e) {
+    private static String formatTimetableEntryCell(TimetableEntry e) {
         if (e == null || e.getSubject() == null) return "";
         String sub = e.getSubject().getSubjectName() != null && !e.getSubject().getSubjectName().isBlank()
                 ? e.getSubject().getSubjectName().trim()
@@ -1314,7 +1317,7 @@ public class ExcelImportService {
             Teacher t = teachersById.get(entry.getKey());
             if (t == null) continue;
 
-            String uname = facultyTimetableSyncService.resolveCanonicalUsername(t);
+            String uname = FacultyTimetableSyncService.resolveCanonicalUsername(t);
             if (uname == null || uname.isBlank()) {
                 uname = (t.getEmployeeId() != null && !t.getEmployeeId().isBlank()) ? t.getEmployeeId().trim() : t.getName().trim();
             }
@@ -1475,8 +1478,8 @@ public class ExcelImportService {
         return slots;
     }
 
-    private int parseYearToInt(String y) {
-        String u = y.toUpperCase();
+    private static int parseYearToInt(String y) {
+        String u = y.toUpperCase(Locale.ROOT);
         if (u.equals("I") || u.startsWith("1")) return 1;
         if (u.equals("II") || u.startsWith("2")) return 2;
         if (u.equals("III") || u.startsWith("3")) return 3;
@@ -1492,8 +1495,8 @@ public class ExcelImportService {
                 return s;
             }
         }
-        String code = clean.toUpperCase().replaceAll("[^A-Z0-9]", "");
-        if (code.isEmpty()) code = "SUB" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
+        String code = clean.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+        if (code.isEmpty()) code = "SUB" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
         if (code.length() > 16) code = code.substring(0, 16);
         final String baseCode = code;
         boolean codeTaken = allSubjects.stream().anyMatch(s -> s.getSubjectCode() != null && s.getSubjectCode().equalsIgnoreCase(baseCode));
@@ -1531,7 +1534,7 @@ public class ExcelImportService {
         created.setSubjectName(clean);
         created.setDepartment(effectiveDept);
         created.setSemester(semester);
-        created.setType(clean.toUpperCase().contains("LAB") ? SubjectType.LAB : SubjectType.THEORY);
+        created.setType(clean.toUpperCase(Locale.ROOT).contains("LAB") ? SubjectType.LAB : SubjectType.THEORY);
         created = subjectRepository.save(created);
         allSubjects.add(created);
         return created;
@@ -1541,23 +1544,23 @@ public class ExcelImportService {
         return facultyTimetableSyncService.matchBestTeacher(facText, allTeachers);
     }
 
-    private Classroom matchClassroom(String venueText, List<Classroom> allRooms) {
+    private static Classroom matchClassroom(String venueText, List<Classroom> allRooms) {
         if (venueText == null || venueText.trim().isEmpty()) return null;
-        String q = venueText.trim().toLowerCase();
+        String q = venueText.trim().toLowerCase(Locale.ROOT);
         return allRooms.stream()
-                .filter(r -> r.getRoomNumber() != null && r.getRoomNumber().toLowerCase().equals(q))
+                .filter(r -> r.getRoomNumber() != null && r.getRoomNumber().toLowerCase(Locale.ROOT).equals(q))
                 .findFirst().orElse(null);
     }
 
-    private Laboratory matchLab(String venueText, List<Laboratory> allLabs) {
+    private static Laboratory matchLab(String venueText, List<Laboratory> allLabs) {
         if (venueText == null || venueText.trim().isEmpty()) return null;
-        String q = venueText.trim().toLowerCase();
+        String q = venueText.trim().toLowerCase(Locale.ROOT);
         Laboratory exact = allLabs.stream()
-                .filter(l -> l.getLabName() != null && l.getLabName().trim().toLowerCase().equals(q))
+                .filter(l -> l.getLabName() != null && l.getLabName().trim().toLowerCase(Locale.ROOT).equals(q))
                 .findFirst().orElse(null);
         if (exact != null || q.length() < 4) return exact;
         return allLabs.stream()
-                .filter(l -> l.getLabName() != null && l.getLabName().toLowerCase().contains(q))
+                .filter(l -> l.getLabName() != null && l.getLabName().toLowerCase(Locale.ROOT).contains(q))
                 .findFirst().orElse(null);
     }
 

@@ -81,11 +81,11 @@ public class AcademicCalendarService {
         return calendarRepository.findById(id);
     }
 
-    public byte[] renderPreviewPng(byte[] fileBytes, String contentType) {
+    public static byte[] renderPreviewPng(byte[] fileBytes, String contentType) {
         return ScannedCalendarMatrixExtractor.renderFirstPageAsPng(fileBytes, contentType);
     }
 
-    public Map<String, Object> prepareOcrRegions(
+    public static Map<String, Object> prepareOcrRegions(
             byte[] fileBytes, String contentType, LocalDate startDateHint, String academicYearHint, String semesterHint) {
         return ScannedCalendarMatrixExtractor.extractOcrRegions(
                 fileBytes, contentType, startDateHint, academicYearHint, semesterHint);
@@ -155,11 +155,11 @@ public class AcademicCalendarService {
                 if (!existing.isEmpty() && !onlyGeneric) continue;
                 try {
                     reextractFromStoredFile(cal.getId(), null);
-                } catch (Exception ignored) {
+                } catch (Exception _) {
                     // Isolate single-row failure
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception _) {
             // Never block application startup on optional background backfill
         }
     }
@@ -593,7 +593,7 @@ public class AcademicCalendarService {
             return (configuredTimezone != null && !configuredTimezone.isBlank())
                     ? ZoneId.of(configuredTimezone.trim())
                     : ZoneId.of("Asia/Kolkata");
-        } catch (Exception ignored) {
+        } catch (Exception _) {
             return ZoneId.of("Asia/Kolkata");
         }
     }
@@ -703,7 +703,7 @@ public class AcademicCalendarService {
         return null;
     }
 
-    private List<Integer> normalizeYearsList(Object rawYears) {
+    private static List<Integer> normalizeYearsList(Object rawYears) {
         if (rawYears == null) return List.of();
         TreeSet<Integer> yrs = new TreeSet<>();
         if (rawYears instanceof Collection<?> col) {
@@ -721,7 +721,7 @@ public class AcademicCalendarService {
         return new ArrayList<>(yrs);
     }
 
-    private void parseYearTokenInto(String token, Set<Integer> out) {
+    private static void parseYearTokenInto(String token, Set<Integer> out) {
         if (token == null) return;
         String u = token.trim().toUpperCase(Locale.ENGLISH);
         switch (u) {
@@ -733,7 +733,7 @@ public class AcademicCalendarService {
         }
     }
 
-    private boolean entryAppliesToYear(Map<String, Object> entry, Integer targetYear) {
+    private static boolean entryAppliesToYear(Map<String, Object> entry, Integer targetYear) {
         List<Integer> yrs = normalizeYearsList(entry != null ? entry.get("years") : null);
         if (yrs.isEmpty()) return true;
         if (targetYear == null) return false;
@@ -875,7 +875,7 @@ public class AcademicCalendarService {
         return Map.of("workingDay", true, "reason", "Working Day");
     }
 
-    private String formatYearsTag(List<Integer> years) {
+    private static String formatYearsTag(List<Integer> years) {
         if (years == null || years.isEmpty()) return "";
         List<String> labels = new ArrayList<>();
         for (Integer y : years) {
@@ -927,7 +927,7 @@ public class AcademicCalendarService {
         return dto;
     }
 
-    private boolean matchesHolidayDateRange(LocalDate target, Map<String, Object> entry) {
+    private static boolean matchesHolidayDateRange(LocalDate target, Map<String, Object> entry) {
         LocalDate start = parseFlexibleIsoDate(entry.get("date") != null ? String.valueOf(entry.get("date")) : null);
         if (start == null) return false;
         LocalDate end = parseFlexibleIsoDate(entry.get("endDate") != null ? String.valueOf(entry.get("endDate")) : null);
@@ -940,7 +940,7 @@ public class AcademicCalendarService {
         try {
             List<Map<String, Object>> parsed = objectMapper.readValue(json, new TypeReference<List<Map<String, Object>>>() {});
             return parsed != null ? parsed : new ArrayList<>();
-        } catch (Exception ignored) {
+        } catch (Exception _) {
             return new ArrayList<>();
         }
     }
@@ -961,7 +961,7 @@ public class AcademicCalendarService {
         return parseHolidaysList(String.valueOf(raw));
     }
 
-    private List<Map<String, Object>> normalizeHolidayEntries(List<Map<String, Object>> input) {
+    private static List<Map<String, Object>> normalizeHolidayEntries(List<Map<String, Object>> input) {
         if (input == null) return new ArrayList<>();
         Map<String, Map<String, Object>> dedup = new LinkedHashMap<>();
         for (Map<String, Object> raw : input) {
@@ -1058,13 +1058,13 @@ public class AcademicCalendarService {
         return "holiday".equals(label.trim().toLowerCase(Locale.ENGLISH));
     }
 
-    private String extractPdfTextSafely(byte[] pdfBytes) {
+    private static String extractPdfTextSafely(byte[] pdfBytes) {
         try (PDDocument doc = PDDocument.load(pdfBytes)) {
             PDFTextStripper stripper = new PDFTextStripper();
             stripper.setSortByPosition(true);
             String txt = stripper.getText(doc);
             return txt != null ? txt : "";
-        } catch (Exception e) {
+        } catch (Exception _) {
             return "";
         }
     }
@@ -1291,7 +1291,7 @@ public class AcademicCalendarService {
                     }
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception _) {
             // Fall back to visual grid extraction
         }
         return out;
@@ -1466,7 +1466,7 @@ public class AcademicCalendarService {
                 Month month = Month.valueOf(mym.group(1).toUpperCase(Locale.ENGLISH));
                 int year = Integer.parseInt(mym.group(2));
                 discoveredBounds.add(LocalDate.of(year, month, 1));
-            } catch (Exception ignored) {}
+            } catch (Exception _) { /* ignored */ }
         }
         if (!discoveredBounds.isEmpty()) {
             discoveredBounds.sort(LocalDate::compareTo);
@@ -1595,24 +1595,24 @@ public class AcademicCalendarService {
             }
             Map<String, Object> parsed = objectMapper.readValue(rawText, new TypeReference<Map<String, Object>>() {});
             return parsed != null ? parsed : fallback;
-        } catch (Exception ignored) {
+        } catch (Exception _) {
             return fallback;
         }
     }
 
-    private LocalDate parseFlexibleIsoDate(String raw) {
+    private static LocalDate parseFlexibleIsoDate(String raw) {
         if (raw == null || raw.isBlank() || "null".equalsIgnoreCase(raw.trim())) return null;
         String clean = raw.trim();
         try {
             return LocalDate.parse(clean);
-        } catch (DateTimeParseException ignored) {
+        } catch (DateTimeParseException _) {
             LocalDate dmy = parseDmyDate(clean);
             if (dmy != null) return dmy;
             return parseMonthNameDate(clean);
         }
     }
 
-    private LocalDate parseDmyDate(String raw) {
+    private static LocalDate parseDmyDate(String raw) {
         if (raw == null || raw.isBlank()) return null;
         String normalized = raw.trim().replace('/', '.').replace('-', '.');
         for (DateTimeFormatter f : List.of(
@@ -1622,12 +1622,12 @@ public class AcademicCalendarService {
                 DateTimeFormatter.ofPattern("dd.MM.yy"))) {
             try {
                 return LocalDate.parse(normalized, f);
-            } catch (DateTimeParseException ignored) {}
+            } catch (DateTimeParseException _) { /* ignored */ }
         }
         return null;
     }
 
-    private LocalDate parseMonthNameDate(String raw) {
+    private static LocalDate parseMonthNameDate(String raw) {
         if (raw == null || raw.isBlank()) return null;
         String clean = raw.trim().replaceAll("(\\d)(st|nd|rd|th)\\b", "$1").replace(".", "").replace(",", " ").replaceAll("\\s+", " ");
         Matcher dmy = Pattern.compile("^(\\d{1,2})\\s+([A-Za-z]+)\\s+(20\\d{2})$").matcher(clean);
@@ -1636,7 +1636,7 @@ public class AcademicCalendarService {
             if (m != null) {
                 try {
                     return LocalDate.of(Integer.parseInt(dmy.group(3)), m, Integer.parseInt(dmy.group(1)));
-                } catch (Exception ignored) {}
+                } catch (Exception _) { /* ignored */ }
             }
         }
         Matcher mdy = Pattern.compile("^([A-Za-z]+)\\s+(\\d{1,2})\\s+(20\\d{2})$").matcher(clean);
@@ -1645,7 +1645,7 @@ public class AcademicCalendarService {
             if (m != null) {
                 try {
                     return LocalDate.of(Integer.parseInt(mdy.group(3)), m, Integer.parseInt(mdy.group(2)));
-                } catch (Exception ignored) {}
+                } catch (Exception _) { /* ignored */ }
             }
         }
         return null;

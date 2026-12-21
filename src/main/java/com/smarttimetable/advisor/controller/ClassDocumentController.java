@@ -22,6 +22,7 @@ import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 
 @RestController
 @RequestMapping("/api/class-documents")
@@ -42,7 +43,7 @@ public class ClassDocumentController {
 
     private static final String ALL_CLASSES_SECTION = "ALL CLASSES";
 
-    private boolean hasAuthority(Authentication authentication, String role) {
+    private static boolean hasAuthority(Authentication authentication, String role) {
         return authentication != null && authentication.getAuthorities().stream()
                 .anyMatch(a -> role.equals(a.getAuthority()));
     }
@@ -76,8 +77,8 @@ public class ClassDocumentController {
             }
 
             String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "document";
-            String lowerName = originalName.toLowerCase();
-            String contentType = file.getContentType() != null ? file.getContentType().toLowerCase() : "";
+            String lowerName = originalName.toLowerCase(Locale.ROOT);
+            String contentType = file.getContentType() != null ? file.getContentType().toLowerCase(Locale.ROOT) : "";
 
             boolean isPdf = contentType.contains("pdf") || lowerName.endsWith(".pdf");
             boolean isImage = contentType.startsWith("image/")
@@ -206,7 +207,7 @@ public class ClassDocumentController {
             if (doc.getContentType() != null && !doc.getContentType().isBlank()) {
                 parsedType = MediaType.parseMediaType(doc.getContentType());
             }
-        } catch (Exception ignored) {}
+        } catch (Exception _) { /* ignored */ }
         if (doc.getFileData() == null || doc.getFileData().length == 0) {
             return ResponseEntity.notFound().build();
         }

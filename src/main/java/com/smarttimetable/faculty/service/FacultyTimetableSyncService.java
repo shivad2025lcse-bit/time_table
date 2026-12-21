@@ -842,7 +842,7 @@ public class FacultyTimetableSyncService {
         return subs;
     }
 
-    private boolean looksLikeVenueToken(String token, Set<String> knownVenuesLower, Set<String> knownAcademicSubjectsLower) {
+    private static boolean looksLikeVenueToken(String token, Set<String> knownVenuesLower, Set<String> knownAcademicSubjectsLower) {
         if (token == null || token.trim().isEmpty()) return false;
         String t = token.trim().toLowerCase(Locale.ROOT);
         if (PURE_ROOM_CODE_PATTERN.matcher(t).matches()) return true;
@@ -853,7 +853,7 @@ public class FacultyTimetableSyncService {
         return false;
     }
 
-    private List<String> splitFacultyCellSegments(
+    private static List<String> splitFacultyCellSegments(
             String rawCell,
             Map<String, Section> sectionByLowerName,
             Set<String> knownVenuesLower,
@@ -870,7 +870,7 @@ public class FacultyTimetableSyncService {
         return !validPieces.isEmpty() ? validPieces : List.of(rawCell);
     }
 
-    private ParsedFacultyCell parseFacultyCellSegment(
+    private static ParsedFacultyCell parseFacultyCellSegment(
             String segment,
             Map<String, Section> sectionByLowerName,
             Set<String> knownVenuesLower,
@@ -919,14 +919,14 @@ public class FacultyTimetableSyncService {
         return new ParsedFacultyCell(secToken, r0, venue);
     }
 
-    private boolean looksLikeSection(String token, Map<String, Section> sectionByLowerName) {
+    private static boolean looksLikeSection(String token, Map<String, Section> sectionByLowerName) {
         if (token == null || token.isBlank()) return false;
         String norm = token.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
         if (sectionByLowerName.containsKey(norm)) return true;
         return norm.matches("^(i|ii|iii|iv|[1-4])\\s+[a-z&.-]{2,10}\\s+[a-z0-9]{1,4}$");
     }
 
-    private String canonicalizeSectionLabel(String rawSection, Map<String, Section> sectionByLowerName) {
+    private static String canonicalizeSectionLabel(String rawSection, Map<String, Section> sectionByLowerName) {
         String clean = rawSection.trim().replaceAll("\\s+", " ");
         Section existing = sectionByLowerName.get(clean.toLowerCase(Locale.ROOT));
         if (existing != null && existing.getSectionName() != null) {
@@ -948,7 +948,7 @@ public class FacultyTimetableSyncService {
         return clean;
     }
 
-    private int inferSemesterFromSectionName(String secName) {
+    private static int inferSemesterFromSectionName(String secName) {
         if (secName == null || secName.isBlank()) return 3;
         String first = secName.trim().split("\\s+")[0].toUpperCase(Locale.ROOT);
         return switch (first) {
@@ -1077,7 +1077,7 @@ public class FacultyTimetableSyncService {
         return created;
     }
 
-    private Classroom matchClassroomForReverseSync(String venueText, List<Classroom> allRooms) {
+    private static Classroom matchClassroomForReverseSync(String venueText, List<Classroom> allRooms) {
         if (venueText == null || venueText.trim().isEmpty()) return null;
         String q = venueText.trim().toLowerCase(Locale.ROOT);
         return allRooms.stream()
@@ -1085,7 +1085,7 @@ public class FacultyTimetableSyncService {
                 .findFirst().orElse(null);
     }
 
-    private Laboratory matchLabForReverseSync(String venueText, List<Laboratory> allLabs) {
+    private static Laboratory matchLabForReverseSync(String venueText, List<Laboratory> allLabs) {
         if (venueText == null || venueText.trim().isEmpty()) return null;
         String q = venueText.trim().toLowerCase(Locale.ROOT);
         return allLabs.stream()
@@ -1299,7 +1299,7 @@ public class FacultyTimetableSyncService {
         return conflicts;
     }
 
-    private Map<String, Object> buildConflictMap(Teacher teacher, String requestedLabel, String day, int slotNum, TimetableEntry existing) {
+    private static Map<String, Object> buildConflictMap(Teacher teacher, String requestedLabel, String day, int slotNum, TimetableEntry existing) {
         String teacherLabel = (teacher.getDisplayName() != null && !teacher.getDisplayName().isBlank())
                 ? teacher.getDisplayName().trim()
                 : (teacher.getName() != null && !teacher.getName().isBlank() ? teacher.getName().trim() : requestedLabel);
@@ -1388,7 +1388,7 @@ public class FacultyTimetableSyncService {
         return matched;
     }
 
-    private Teacher matchSingleTeacher(String facText, List<Teacher> allTeachers) {
+    private static Teacher matchSingleTeacher(String facText, List<Teacher> allTeachers) {
         if (facText == null) return null;
         String cleaned = facText.trim();
         int commaIdx = cleaned.indexOf(',');
@@ -1411,7 +1411,7 @@ public class FacultyTimetableSyncService {
         return bestScore > 0 ? best : null;
     }
 
-    private int scoreTeacherMatch(String lowerRaw, String cleanedQuery, Teacher t) {
+    private static int scoreTeacherMatch(String lowerRaw, String cleanedQuery, Teacher t) {
         if (t.getUser() != null && t.getUser().getUsername() != null
                 && t.getUser().getUsername().trim().equalsIgnoreCase(lowerRaw)) {
             return 2000;
@@ -1505,7 +1505,7 @@ public class FacultyTimetableSyncService {
         return best;
     }
 
-    private int detectTitleGender(String raw) {
+    private static int detectTitleGender(String raw) {
         if (raw == null) return 0;
         String s = raw.trim().toLowerCase(Locale.ROOT);
         if (s.matches("^(?:mr)\\.?\\s*.*")) return 1;
@@ -1513,7 +1513,7 @@ public class FacultyTimetableSyncService {
         return 0;
     }
 
-    private String phoneticKey(String s) {
+    private static String phoneticKey(String s) {
         if (s == null) return "";
         String norm = s.toLowerCase(Locale.ROOT)
                 .replace("ck", "k")
@@ -1628,7 +1628,7 @@ public class FacultyTimetableSyncService {
         return result;
     }
 
-    private List<String> teacherCandidateNames(Teacher t) {
+    private static List<String> teacherCandidateNames(Teacher t) {
         List<String> names = new ArrayList<>(3);
         if (t.getDisplayName() != null && !t.getDisplayName().isBlank()) {
             String d = t.getDisplayName().trim();
@@ -1643,7 +1643,7 @@ public class FacultyTimetableSyncService {
         return names;
     }
 
-    private String stripLeadingTitle(String input) {
+    private static String stripLeadingTitle(String input) {
         String s = input == null ? "" : input.trim();
         String prev;
         do {
@@ -1653,13 +1653,13 @@ public class FacultyTimetableSyncService {
         return s;
     }
 
-    private String compactNameWithoutTitle(String input) {
+    private static String compactNameWithoutTitle(String input) {
         return stripLeadingTitle(input)
                 .toLowerCase(Locale.ROOT)
                 .replaceAll("[^a-z0-9]", "");
     }
 
-    private List<String> nameTokensWithoutTitle(String input) {
+    private static List<String> nameTokensWithoutTitle(String input) {
         String s = stripLeadingTitle(input).toLowerCase(Locale.ROOT);
         String[] parts = s.split("[^a-z0-9]+");
         List<String> out = new ArrayList<>();
@@ -1669,7 +1669,7 @@ public class FacultyTimetableSyncService {
         return out;
     }
 
-    public String resolveCanonicalUsername(Teacher t) {
+    public static String resolveCanonicalUsername(Teacher t) {
         if (t == null) return null;
         if (t.getUser() != null && t.getUser().getUsername() != null && !t.getUser().getUsername().isBlank()) {
             return t.getUser().getUsername().trim().toLowerCase(Locale.ROOT);
@@ -1680,7 +1680,7 @@ public class FacultyTimetableSyncService {
         return null;
     }
 
-    private String resolveVenueText(TimetableEntry entry) {
+    private static String resolveVenueText(TimetableEntry entry) {
         String v = firstNonBlank(
                 entry.getAssignedVenue(),
                 entry.getClassroom() != null ? entry.getClassroom().getRoomNumber() : null,
@@ -1693,7 +1693,7 @@ public class FacultyTimetableSyncService {
         return v;
     }
 
-    private String normalizeDay(String rawDay) {
+    private static String normalizeDay(String rawDay) {
         if (rawDay == null) return null;
         String clean = rawDay.trim();
         for (String d : VALID_DAYS) {
@@ -1704,19 +1704,19 @@ public class FacultyTimetableSyncService {
         return null;
     }
 
-    private Map<String, Object> parseJsonMap(String dataJson, ObjectMapper jsonMapper) {
+    private static Map<String, Object> parseJsonMap(String dataJson, ObjectMapper jsonMapper) {
         if (dataJson == null || dataJson.trim().isEmpty() || dataJson.trim().equals("{}")) {
             return new LinkedHashMap<>();
         }
         try {
             Map<String, Object> map = jsonMapper.readValue(dataJson, new TypeReference<LinkedHashMap<String, Object>>() {});
             return map != null ? map : new LinkedHashMap<>();
-        } catch (Exception e) {
+        } catch (Exception _) {
             return new LinkedHashMap<>();
         }
     }
 
-    private Map<String, String> extractAutoSyncedMap(Object obj) {
+    private static Map<String, String> extractAutoSyncedMap(Object obj) {
         Map<String, String> out = new LinkedHashMap<>();
         if (obj instanceof Map<?, ?> raw) {
             for (Map.Entry<?, ?> e : raw.entrySet()) {

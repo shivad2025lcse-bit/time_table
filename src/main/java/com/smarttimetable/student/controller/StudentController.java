@@ -76,7 +76,7 @@ public class StudentController {
     public ResponseEntity<?> createStudent(@RequestBody Student student) {
         try {
             return ResponseEntity.ok(studentService.saveStudent(student));
-        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+        } catch (org.springframework.dao.DataIntegrityViolationException _) {
             return ResponseEntity.badRequest().body("Failed: A student with this Register Number or Email already exists!");
         } catch (Exception e) {
             return ResponseEntity.badRequest().body("Failed: " + e.getMessage());
@@ -92,14 +92,14 @@ public class StudentController {
                             .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN") || a.getAuthority().equals("ROLE_FACULTY"));
                     boolean isStudent = !isPrivileged && authentication != null && authentication.getAuthorities().stream()
                             .anyMatch(a -> a.getAuthority().equals("ROLE_STUDENT"));
-                    if (isStudent && (existing.getUser() == null || !existing.getUser().getUsername().equalsIgnoreCase(authentication.getName()))) {
+                    if (authentication != null && isStudent && (existing.getUser() == null || !existing.getUser().getUsername().equalsIgnoreCase(authentication.getName()))) {
                         return ResponseEntity.status(403).build();
                     }
                     try {
                         return ResponseEntity.ok(studentService.updateStudentDetails(existing, studentDetails, !isStudent));
                     } catch (IllegalArgumentException e) {
                         return ResponseEntity.badRequest().body(java.util.Map.of("error", e.getMessage()));
-                    } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                    } catch (org.springframework.dao.DataIntegrityViolationException _) {
                         return ResponseEntity.badRequest().body(java.util.Map.of("error", "A student with this Register Number or Email already exists!"));
                     }
                 })

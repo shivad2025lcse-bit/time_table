@@ -244,13 +244,13 @@ public class TeacherController {
         ));
     }
 
-    private Long parseOptionalTeacherId(Object raw) {
+    private static Long parseOptionalTeacherId(Object raw) {
         if (raw == null) return null;
         String s = raw.toString().trim();
         if (s.isEmpty()) return null;
         try {
             return Long.valueOf(s);
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException _) {
             return null;
         }
     }

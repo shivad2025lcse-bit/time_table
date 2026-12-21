@@ -337,7 +337,7 @@ public class TimetableGeneratorService {
         return false;
     }
 
-    private void greedyScheduleFallback(
+    private static void greedyScheduleFallback(
             List<ScheduleTask> taskList,
             List<String> days,
             List<TimeSlot> slots,

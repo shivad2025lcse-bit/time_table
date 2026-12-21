@@ -63,7 +63,7 @@ public class TemporaryTimetableController {
         }
     }
 
-    private Map<String, Object> errorBody(Exception ex) {
+    private static Map<String, Object> errorBody(Exception ex) {
         String msg = (ex != null && ex.getMessage() != null && !ex.getMessage().isBlank())
                 ? ex.getMessage()
                 : "Operation failed.";

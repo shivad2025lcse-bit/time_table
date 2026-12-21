@@ -1,5 +1,7 @@
 target/
 _archive/
+time_table/
+.github/
 Time-Table-Viewer/
 frontend/dist/
 frontend/node_modules/

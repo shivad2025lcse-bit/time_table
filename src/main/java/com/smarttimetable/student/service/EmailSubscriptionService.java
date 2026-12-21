@@ -16,6 +16,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.Locale;
 
 @Service
 public class EmailSubscriptionService {
@@ -44,7 +45,7 @@ public class EmailSubscriptionService {
 
     @Transactional(noRollbackFor = IllegalArgumentException.class)
     public Map<String, Object> registerOrSendOtp(User user, String rawEmail) {
-        String email = rawEmail != null ? rawEmail.trim().toLowerCase() : "";
+        String email = rawEmail != null ? rawEmail.trim().toLowerCase(Locale.ROOT) : "";
         if (email.isEmpty() || !EMAIL_PATTERN.matcher(email).matches()) {
             throw new IllegalArgumentException("Please enter a valid email address.");
         }
@@ -170,10 +171,10 @@ public class EmailSubscriptionService {
         return res;
     }
 
-    public String hashOtp(String email, String otp) {
+    public static String hashOtp(String email, String otp) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = md.digest((email.trim().toLowerCase() + ":" + otp).getBytes(StandardCharsets.UTF_8));
+            byte[] bytes = md.digest((email.trim().toLowerCase(Locale.ROOT) + ":" + otp).getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(bytes);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to hash OTP", ex);

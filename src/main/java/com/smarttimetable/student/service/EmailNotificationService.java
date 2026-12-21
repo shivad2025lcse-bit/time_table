@@ -102,7 +102,7 @@ public class EmailNotificationService {
 
     private EffectiveMailSettings getEffectiveSettings() {
         EmailProviderConfig db = providerConfigRepository.findTopByOrderByIdDesc().orElse(null);
-        String mode = (db != null && db.getProvider() != null && !db.getProvider().isBlank()) ? db.getProvider().trim().toUpperCase() : (configuredProvider != null ? configuredProvider.trim().toUpperCase() : "AUTO");
+        String mode = (db != null && db.getProvider() != null && !db.getProvider().isBlank()) ? db.getProvider().trim().toUpperCase(Locale.ROOT) : (configuredProvider != null ? configuredProvider.trim().toUpperCase(Locale.ROOT) : "AUTO");
         String fAddr = (db != null && db.getFromAddress() != null && !db.getFromAddress().isBlank()) ? db.getFromAddress().trim() : fromAddress;
         String fName = (db != null && db.getFromName() != null && !db.getFromName().isBlank()) ? db.getFromName().trim() : fromName;
         String bKey = (db != null && db.getBrevoApiKey() != null && !db.getBrevoApiKey().isBlank()) ? db.getBrevoApiKey().trim() : (brevoApiKey != null ? brevoApiKey.trim() : "");
@@ -144,7 +144,7 @@ public class EmailNotificationService {
     @Transactional
     public Map<String, Object> saveProviderConfig(Map<String, Object> req, String actor) {
         EmailProviderConfig cfg = providerConfigRepository.findTopByOrderByIdDesc().orElseGet(EmailProviderConfig::new);
-        if (req.get("provider") != null) cfg.setProvider(req.get("provider").toString().trim().toUpperCase());
+        if (req.get("provider") != null) cfg.setProvider(req.get("provider").toString().trim().toUpperCase(Locale.ROOT));
         if (req.get("fromAddress") != null) cfg.setFromAddress(req.get("fromAddress").toString().trim());
         if (req.get("fromName") != null) cfg.setFromName(req.get("fromName").toString().trim());
         if (req.get("brevoApiKey") != null && !req.get("brevoApiKey").toString().trim().isEmpty()) {
@@ -171,7 +171,7 @@ public class EmailNotificationService {
                 actorUser,
                 actorUser != null ? actorUser.getUsername() : toEmail,
                 "ADMIN_TEST",
-                toEmail.trim().toLowerCase(),
+                toEmail.trim().toLowerCase(Locale.ROOT),
                 null,
                 1,
                 "ADMIN_TEST_EMAIL",
@@ -228,7 +228,7 @@ public class EmailNotificationService {
         String subject = buildEmailSubject(change, eventType);
 
         for (RecipientTarget target : recipients) {
-            String normalizedEmail = target.email().trim().toLowerCase();
+            String normalizedEmail = target.email().trim().toLowerCase(Locale.ROOT);
             boolean alreadySent = logRepository.existsByTemporaryChangeIdAndEmailIgnoreCaseAndEventTypeAndChangeRevisionAndNotificationStatusIn(
                     change.getId(), normalizedEmail, eventType, revision, DELIVERED_STATUSES
             );
@@ -251,7 +251,7 @@ public class EmailNotificationService {
                 user,
                 user != null ? user.getUsername() : email,
                 user != null && user.getRole() != null ? user.getRole().name() : "USER",
-                email.trim().toLowerCase(),
+                email.trim().toLowerCase(Locale.ROOT),
                 null,
                 1,
                 "OTP_VERIFICATION",
@@ -279,7 +279,7 @@ public class EmailNotificationService {
                 if (st.getUser() == null) continue;
                 EmailSubscription sub = subByUserId.get(st.getUser().getId());
                 if (sub != null) {
-                    String email = sub.getEmail().trim().toLowerCase();
+                    String email = sub.getEmail().trim().toLowerCase(Locale.ROOT);
                     String fullStName = ((st.getFirstName() != null ? st.getFirstName() : "") + " "
                             + (st.getLastName() != null ? st.getLastName() : "")).trim();
                     uniqueByEmail.putIfAbsent(email, new RecipientTarget(
@@ -300,7 +300,7 @@ public class EmailNotificationService {
         return new ArrayList<>(uniqueByEmail.values());
     }
 
-    private void addTeacherRecipient(
+    private static void addTeacherRecipient(
             Teacher teacher,
             String roleLabel,
             Map<Long, EmailSubscription> subByUserId,
@@ -309,7 +309,7 @@ public class EmailNotificationService {
         if (teacher == null || teacher.getUser() == null || teacher.getUser().getId() == null) return;
         EmailSubscription sub = subByUserId.get(teacher.getUser().getId());
         if (sub != null) {
-            String email = sub.getEmail().trim().toLowerCase();
+            String email = sub.getEmail().trim().toLowerCase(Locale.ROOT);
             String disp = (teacher.getDisplayName() != null && !teacher.getDisplayName().isBlank())
                     ? teacher.getDisplayName()
                     : ((teacher.getFirstName() != null ? teacher.getFirstName() : "") + " " +
@@ -417,7 +417,7 @@ public class EmailNotificationService {
         senderToUse.send(message);
     }
 
-    public String buildEmailSubject(TemporaryTimetableChange change, String eventType) {
+    public static String buildEmailSubject(TemporaryTimetableChange change, String eventType) {
         String sec = change.getSectionName() != null ? change.getSectionName() : "Class";
         if ("TEMP_CHANGE_CANCELLED".equals(eventType)) {
             return "Temporary Timetable Change Cancelled - " + sec;
@@ -509,10 +509,10 @@ public class EmailNotificationService {
 
     public Section resolveSectionByName(String sectionName) {
         if (sectionName == null || sectionName.isBlank()) return null;
-        String norm = sectionName.trim().replaceAll("\\s+", " ").toUpperCase();
+        String norm = sectionName.trim().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
         for (Section sec : sectionRepository.findAll()) {
             if (sec.getSectionName() != null) {
-                String candidate = sec.getSectionName().trim().replaceAll("\\s+", " ").toUpperCase();
+                String candidate = sec.getSectionName().trim().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
                 if (candidate.equals(norm)) {
                     return sec;
                 }
@@ -538,7 +538,7 @@ public class EmailNotificationService {
             if (st.getUser() == null || st.getUser().getId() == null) continue;
             EmailSubscription sub = subByUserId.get(st.getUser().getId());
             if (sub != null && sub.getEmail() != null && !sub.getEmail().isBlank()) {
-                String email = sub.getEmail().trim().toLowerCase();
+                String email = sub.getEmail().trim().toLowerCase(Locale.ROOT);
                 String fullName = ((st.getFirstName() != null ? st.getFirstName() : "") + " " +
                         (st.getLastName() != null ? st.getLastName() : "")).trim();
                 if (fullName.isEmpty()) fullName = st.getRegisterNumber() != null ? st.getRegisterNumber() : "Student";
@@ -601,7 +601,7 @@ public class EmailNotificationService {
         return out;
     }
 
-    private String buildClassLeaveOrSubHtml(
+    private static String buildClassLeaveOrSubHtml(
             String studentName,
             boolean isSub,
             String sectionName,
@@ -640,7 +640,7 @@ public class EmailNotificationService {
                 "</div></div></body></html>";
     }
 
-    private String buildOtpHtmlTemplate(String username, String otpCode) {
+    private static String buildOtpHtmlTemplate(String username, String otpCode) {
         return "<!DOCTYPE html><html><body style='margin:0;padding:16px;background:#0f172a;font-family:Arial,Helvetica,sans-serif;color:#e2e8f0;'>" +
                 "<div style='max-width:520px;margin:0 auto;background:#1e293b;border-radius:10px;overflow:hidden;border:1px solid #334155;'>" +
                 "<div style='background:#0ea5e9;padding:14px 20px;color:#fff;'><h2 style='margin:0;font-size:17px;'>Email Verification OTP</h2></div>" +
@@ -652,16 +652,16 @@ public class EmailNotificationService {
                 "</div></div></body></html>";
     }
 
-    private String row(String label, String val) {
+    private static String row(String label, String val) {
         return "<tr><td style='padding:8px 12px;border-bottom:1px solid #1e293b;color:#94a3b8;width:40%;'><strong>" + label + "</strong></td>" +
                "<td style='padding:8px 12px;border-bottom:1px solid #1e293b;color:#f8fafc;'>" + val + "</td></tr>";
     }
 
-    private String orDash(String s) {
+    private static String orDash(String s) {
         return (s != null && !s.isBlank()) ? s : "-";
     }
 
-    private String esc(String s) {
+    private static String esc(String s) {
         if (s == null) return "";
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }

@@ -38,5 +38,6 @@
     ],
     "oxc.configPath": "./.oxlintrc.json",
     "oxc.lint.run": "onType",
-    "javascript.validate.enable": true
+    "javascript.validate.enable": true,
+    "sonarlint.analysisExcludesStandalone": "**/_archive/**,**/time_table/**,**/.github/**,**/Time-Table-Viewer/**,**/src/main/resources/static/**,**/target/**,**/dist/**,**/node_modules/**"
 }

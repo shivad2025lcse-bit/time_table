@@ -79,7 +79,7 @@ public class StudentDashboardController {
         
         LocalDate today = temporaryTimetableService.collegeToday();
         String currentDay = today.getDayOfWeek().name();
-        String dayFormatted = currentDay.substring(0, 1).toUpperCase() + currentDay.substring(1).toLowerCase(); // e.g., "Monday"
+        String dayFormatted = currentDay.substring(0, 1).toUpperCase(Locale.ROOT) + currentDay.substring(1).toLowerCase(Locale.ROOT); // e.g., "Monday"
         
         LocalTime currentTime = LocalTime.now(temporaryTimetableService.getCollegeZone());
 
@@ -261,7 +261,7 @@ public class StudentDashboardController {
                     LocalTime nextStart = parseTime(nextSlot.getStartTime());
                     if (currentTime.isBefore(nextStart)) {
                         // It's a break
-                        status = determineBreakName(end, nextStart);
+                        status = determineBreakName(end);
                         currentPeriod = new HashMap<>();
                         currentPeriod.put("name", status);
                         currentPeriod.put("startTime", slot.getEndTime());
@@ -288,7 +288,7 @@ public class StudentDashboardController {
         return ResponseEntity.ok(response);
     }
 
-    private List<TimeSlot> selectActiveStudentSlots(
+    private static List<TimeSlot> selectActiveStudentSlots(
             List<TimeSlot> rawSlots,
             List<TimetableEntry> todayEntries,
             Map<Integer, Map<String, Object>> effByPeriod) {
@@ -339,27 +339,26 @@ public class StudentDashboardController {
         return selected;
     }
 
-    private LocalTime parseTime(String timeStr) {
+    private static LocalTime parseTime(String timeStr) {
         if (timeStr == null) return LocalTime.MIN;
         String cleaned = timeStr.trim().replace(".", ":").toUpperCase(Locale.US);
         try {
             if (cleaned.contains("AM") || cleaned.contains("PM")) {
                 DateTimeFormatter fmt = DateTimeFormatter.ofPattern("h:mm a", Locale.US);
                 return LocalTime.parse(cleaned, fmt);
-            } else {
-                DateTimeFormatter fmt24 = DateTimeFormatter.ofPattern("H:mm", Locale.US);
-                LocalTime t = LocalTime.parse(cleaned, fmt24);
-                if (t.getHour() >= 1 && t.getHour() <= 6) {
-                    return t.plusHours(12);
-                }
-                return t;
             }
-        } catch (DateTimeParseException e) {
+            DateTimeFormatter fmt24 = DateTimeFormatter.ofPattern("H:mm", Locale.US);
+            LocalTime t = LocalTime.parse(cleaned, fmt24);
+            if (t.getHour() >= 1 && t.getHour() <= 6) {
+                return t.plusHours(12);
+            }
+            return t;
+        } catch (DateTimeParseException _) {
             return LocalTime.MIN;
         }
     }
 
-    private String formatDisplayTime(String rawTime) {
+    private static String formatDisplayTime(String rawTime) {
         LocalTime t = parseTime(rawTime);
         if (t.equals(LocalTime.MIN) && (rawTime == null || !rawTime.contains("00:00"))) {
             return rawTime != null ? rawTime : "--:--";
@@ -367,13 +366,13 @@ public class StudentDashboardController {
         return t.format(DateTimeFormatter.ofPattern("hh:mm a", Locale.US));
     }
 
-    private String slotDisplayName(TimeSlot slot) {
+    private static String slotDisplayName(TimeSlot slot) {
         if (slot == null || slot.getSlotNumber() == null) return "Period";
         if (slot.getSlotNumber() == 8) return "Activity (ACT)";
         return "Period " + slot.getSlotNumber();
     }
 
-    private String determineBreakName(LocalTime breakStart, LocalTime breakEnd) {
+    private static String determineBreakName(LocalTime breakStart) {
         if (breakStart.getHour() < 12) {
             return "TEA_BREAK";
         } else if (breakStart.getHour() == 12 || (breakStart.getHour() >= 13 && breakStart.getHour() < 15)) {
@@ -383,7 +382,7 @@ public class StudentDashboardController {
         }
     }
 
-    private Map<String, Object> extractPeriodDetails(TimeSlot slot, List<TimetableEntry> entries, Map<Integer, Map<String, Object>> effByPeriod) {
+    private static Map<String, Object> extractPeriodDetails(TimeSlot slot, List<TimetableEntry> entries, Map<Integer, Map<String, Object>> effByPeriod) {
         Map<String, Object> eff = effByPeriod != null ? effByPeriod.get(slot.getSlotNumber()) : null;
         if (eff != null && Boolean.TRUE.equals(eff.get("isTemporaryOverride"))) {
             Map<String, Object> period = new HashMap<>();
@@ -426,13 +425,13 @@ public class StudentDashboardController {
         return period;
     }
 
-    private String resolveYearLabel(Student student, Section section) {
+    private static String resolveYearLabel(Student student, Section section) {
         if (student.getSemester() != null) return String.valueOf((student.getSemester() + 1) / 2);
         if (section.getYear() != null) return String.valueOf(section.getYear());
         Integer sem = section.getSemester();
         if (sem != null) return String.valueOf((sem + 1) / 2);
         if (section.getSectionName() != null) {
-            String first = section.getSectionName().trim().split("\\s+")[0].toUpperCase();
+            String first = section.getSectionName().trim().split("\\s+")[0].toUpperCase(Locale.ROOT);
             if (first.equals("I")) return "1";
             if (first.equals("II")) return "2";
             if (first.equals("III")) return "3";
@@ -450,12 +449,12 @@ public class StudentDashboardController {
                     ? objectMapper
                     : new com.fasterxml.jackson.databind.ObjectMapper();
             return om.readValue(layoutJson, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
-        } catch (Exception e) {
+        } catch (Exception _) {
             return null;
         }
     }
 
-    private List<LayoutSlotWindow> buildDynamicLayoutWindows(
+    private static List<LayoutSlotWindow> buildDynamicLayoutWindows(
             Map<String, Object> layoutPayload,
             List<TimeSlot> rawSlots,
             List<TimetableEntry> todayEntries,
@@ -487,7 +486,7 @@ public class StudentDashboardController {
                 slotNum = 8;
             } else if (upKey.matches("^P\\d+.*")) {
                 String digits = upKey.replaceAll("^P(\\d+).*$", "$1");
-                try { slotNum = Integer.valueOf(digits); } catch (NumberFormatException ignored) {}
+                try { slotNum = Integer.valueOf(digits); } catch (NumberFormatException _) { /* ignored */ }
             }
 
             LocalTime[] range = parseCollegeTimeRange(defTime);
@@ -529,7 +528,7 @@ public class StudentDashboardController {
         return windows;
     }
 
-    private LocalTime[] parseCollegeTimeRange(String rawRange) {
+    private static LocalTime[] parseCollegeTimeRange(String rawRange) {
         if (rawRange == null || rawRange.isBlank()) return null;
         String norm = rawRange.trim().replaceAll("\\s+to\\s+", " - ");
         String[] parts = norm.split("\\s*[-–—]\\s*");
@@ -540,7 +539,7 @@ public class StudentDashboardController {
         return new LocalTime[] { start, end };
     }
 
-    private LocalTime parseCollegeClockTime(String token) {
+    private static LocalTime parseCollegeClockTime(String token) {
         if (token == null || token.isBlank()) return null;
         String cleaned = token.trim().replace(".", ":").toUpperCase(Locale.US);
         boolean hasAmPm = cleaned.contains("AM") || cleaned.contains("PM");
@@ -556,12 +555,12 @@ public class StudentDashboardController {
             int min = Integer.parseInt(hm[1]);
             if (hr >= 1 && hr <= 6) hr += 12; // afternoon college slots 01:00..06:59
             return LocalTime.of(hr, min);
-        } catch (Exception e) {
+        } catch (Exception _) {
             return null;
         }
     }
 
-    private Map<String, Object> buildWindowPeriodMap(
+    private static Map<String, Object> buildWindowPeriodMap(
             LayoutSlotWindow w,
             List<TimetableEntry> todayEntries,
             Map<Integer, Map<String, Object>> effByPeriod) {
@@ -594,7 +593,7 @@ public class StudentDashboardController {
         return m;
     }
 
-    private void evaluateDynamicDashboardSchedule(
+    private static void evaluateDynamicDashboardSchedule(
             List<LayoutSlotWindow> windows,
             LocalTime currentTime,
             List<TimetableEntry> todayEntries,
@@ -635,7 +634,7 @@ public class StudentDashboardController {
                     break;
                 } else if (!currentTime.isBefore(w.end()) && i + 1 < windows.size() && currentTime.isBefore(windows.get(i + 1).start())) {
                     LayoutSlotWindow nextW = windows.get(i + 1);
-                    status = determineBreakName(w.end(), nextW.start());
+                    status = determineBreakName(w.end());
                     currentPeriod = new HashMap<>();
                     currentPeriod.put("name", status);
                     currentPeriod.put("startTime", w.end().format(DateTimeFormatter.ofPattern("hh:mm a", Locale.US)));

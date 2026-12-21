@@ -63,7 +63,7 @@ public class QuizController {
         return teacherRepository.findByEmployeeId(authentication.getName()).orElse(null);
     }
 
-    private boolean isFacultyOnly(Authentication authentication) {
+    private static boolean isFacultyOnly(Authentication authentication) {
         if (authentication == null) return false;
         boolean hasFaculty = authentication.getAuthorities().stream()
                 .anyMatch(a -> "ROLE_FACULTY".equals(a.getAuthority()));
@@ -72,7 +72,7 @@ public class QuizController {
         return hasFaculty && !hasAdmin;
     }
 
-    private String formatTeacherName(Teacher t) {
+    private static String formatTeacherName(Teacher t) {
         if (t == null) return "Assigned Faculty";
         if (t.getDisplayName() != null && !t.getDisplayName().isBlank()) return t.getDisplayName().trim();
         String full = ((t.getFirstName() != null ? t.getFirstName() : "") + " "
@@ -80,7 +80,7 @@ public class QuizController {
         return full.isEmpty() ? "Assigned Faculty" : full;
     }
 
-    private boolean isStudentOnly(Authentication authentication) {
+    private static boolean isStudentOnly(Authentication authentication) {
         if (authentication == null) return false;
         boolean hasStudent = authentication.getAuthorities().stream()
                 .anyMatch(a -> "ROLE_STUDENT".equals(a.getAuthority()));
@@ -178,7 +178,7 @@ public class QuizController {
             Long sectionId = null;
             Object rawSec = request.get("sectionId");
             if (rawSec != null && !rawSec.toString().isBlank()) {
-                try { sectionId = Long.parseLong(rawSec.toString().trim()); } catch (NumberFormatException ignored) {}
+                try { sectionId = Long.parseLong(rawSec.toString().trim()); } catch (NumberFormatException _) { /* ignored */ }
             }
 
             AiQuizGeneratorService.GenerationResult result = aiQuizGeneratorService.generateQuestionsWithMeta(
@@ -326,7 +326,7 @@ public class QuizController {
         try {
             Long targetStudentId = null;
             if (body != null && body.get("studentId") != null && !String.valueOf(body.get("studentId")).isBlank()) {
-                try { targetStudentId = Long.parseLong(String.valueOf(body.get("studentId")).trim()); } catch (NumberFormatException ignored) {}
+                try { targetStudentId = Long.parseLong(String.valueOf(body.get("studentId")).trim()); } catch (NumberFormatException _) { /* ignored */ }
             }
             if (isStudentOnly(authentication)) {
                 Student me = resolveStudentActor(authentication);

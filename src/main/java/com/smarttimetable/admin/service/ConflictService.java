@@ -25,7 +25,7 @@ public class ConflictService {
     @Autowired(required = false)
     private FacultyTimetableSyncService facultyTimetableSyncService;
 
-    private String safeTeacherName(TimetableEntry e) {
+    private static String safeTeacherName(TimetableEntry e) {
         if (e.getAssignedFaculty() != null) {
             String af = e.getAssignedFaculty().trim();
             if ("-".equals(af) || "FREE".equalsIgnoreCase(af) || "TBA".equalsIgnoreCase(af) || af.isEmpty()) {
@@ -42,11 +42,11 @@ public class ConflictService {
         return clean.contains("respective") || "library".equals(clean) || clean.startsWith("coe based");
     }
 
-    private String safeSectionName(TimetableEntry e) {
+    private static String safeSectionName(TimetableEntry e) {
         return e.getSection() != null && e.getSection().getSectionName() != null ? e.getSection().getSectionName() : "Unknown";
     }
 
-    private String safeSlotLabel(TimetableEntry e) {
+    private static String safeSlotLabel(TimetableEntry e) {
         return e.getTimeSlot() != null && e.getTimeSlot().getSlotLabel() != null ? e.getTimeSlot().getSlotLabel() : "";
     }
 

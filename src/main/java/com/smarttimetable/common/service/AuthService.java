@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Locale;
 
 @Service
 public class AuthService {
@@ -161,7 +162,7 @@ public class AuthService {
             throw new IllegalArgumentException("Account details do not match.");
         }
 
-        String normalizedType = accountType.trim().toUpperCase();
+        String normalizedType = accountType.trim().toUpperCase(Locale.ROOT);
         if ("ADMIN".equals(normalizedType)) {
             if (user.getRole() != com.smarttimetable.common.entity.Role.ROLE_ADMIN
                     || email == null || user.getEmail() == null
@@ -231,13 +232,13 @@ public class AuthService {
         return out;
     }
 
-    private void validateRecoveryPassword(String newPassword) {
+    private static void validateRecoveryPassword(String newPassword) {
         if (newPassword == null || newPassword.isBlank() || newPassword.trim().length() < 4) {
             throw new IllegalArgumentException("Password must contain at least 4 characters.");
         }
     }
 
-    private boolean phoneMatches(String enteredPhone, String registeredPhone) {
+    private static boolean phoneMatches(String enteredPhone, String registeredPhone) {
         if (enteredPhone.isEmpty() || registeredPhone == null) {
             return false;
         }
@@ -246,12 +247,12 @@ public class AuthService {
                 && enteredPhone.equals(registeredDigits.substring(registeredDigits.length() - 10));
     }
 
-    private String normalizeRecoveryPhone(String mobile) {
+    private static String normalizeRecoveryPhone(String mobile) {
         String digits = mobile == null ? "" : mobile.replaceAll("\\D", "");
         return digits.length() >= 10 ? digits.substring(digits.length() - 10) : "";
     }
 
-    private Map<String, Object> passwordResetResponse(User user) {
+    private static Map<String, Object> passwordResetResponse(User user) {
         Map<String, Object> response = new HashMap<>();
         response.put("status", "SUCCESS");
         response.put("message", "Password reset successfully for " + user.getUsername() + "! You can now log in with your new password.");

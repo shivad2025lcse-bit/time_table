@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Locale;
 
 @Service
 public class SubjectService {
@@ -64,7 +65,7 @@ public class SubjectService {
                     .or(() -> name != null && !name.isEmpty() ? departmentRepository.findByName(name) : Optional.empty())
                     .orElseGet(() -> {
                         Department d = new Department();
-                        String c = code != null && !code.isBlank() ? code.trim().toUpperCase() : "CSE";
+                        String c = code != null && !code.isBlank() ? code.trim().toUpperCase(Locale.ROOT) : "CSE";
                         d.setCode(c);
                         d.setName(name != null && !name.isBlank() ? name.trim() : c);
                         return departmentRepository.save(d);

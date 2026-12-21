@@ -32,7 +32,7 @@ public class FacultyAvailabilityService {
         return facultyAvailabilityRepository.findByTeacherId(teacherId);
     }
 
-    private String normalizeDayName(String day) {
+    private static String normalizeDayName(String day) {
         if (day == null || day.isBlank()) return "";
         String d = day.trim();
         return d.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + d.substring(1).toLowerCase(java.util.Locale.ROOT);

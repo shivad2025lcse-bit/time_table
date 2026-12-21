@@ -63,19 +63,19 @@ public class MockAiEvaluationServiceImpl implements AiEvaluationService {
         CONCEPT_PATTERNS.put("virtualization", "Virtualization");
     }
 
-    private String truncate(String s, int max) {
+    private static String truncate(String s, int max) {
         if (s == null) return "";
         return s.length() <= max ? s : s.substring(0, max - 3) + "...";
     }
 
-    private String sanitizeStem(String raw) {
+    private static String sanitizeStem(String raw) {
         if (raw == null) return "";
         return raw.replaceAll("(?i)\\[add\\s+gemini\\.api\\.key[^\\]]*\\]", "")
                 .replaceAll("\\s+", " ")
                 .trim();
     }
 
-    private String resolveTopicLabel(String topicConcept, String questionText) {
+    private static String resolveTopicLabel(String topicConcept, String questionText) {
         String cleanConcept = topicConcept == null ? "" : sanitizeStem(topicConcept);
         boolean generic = cleanConcept.isBlank()
                 || "general".equalsIgnoreCase(cleanConcept)
@@ -92,7 +92,7 @@ public class MockAiEvaluationServiceImpl implements AiEvaluationService {
         return cleanConcept.isBlank() ? "Core Fundamentals" : cleanConcept;
     }
 
-    private String buildCompactSummary(List<StudentAnswer> missed) {
+    private static String buildCompactSummary(List<StudentAnswer> missed) {
         Map<String, Integer> topicMisses = new LinkedHashMap<>();
         for (StudentAnswer a : missed) {
             String label = resolveTopicLabel(a.getQuestion().getTopicConcept(), a.getQuestion().getQuestionText());

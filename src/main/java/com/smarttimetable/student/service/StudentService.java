@@ -9,6 +9,7 @@ import com.smarttimetable.admin.repository.CourseRepository;
 import com.smarttimetable.advisor.repository.SectionRepository;
 import java.util.List;
 import java.util.Optional;
+import java.util.Locale;
 
 @Service
 public class StudentService {
@@ -132,8 +133,8 @@ public class StudentService {
         }
         
         if (student.getId() == null && student.getUser() == null) {
-            String username = student.getRegisterNumber().toLowerCase();
-            String firstName = student.getFirstName() != null ? student.getFirstName().toUpperCase().split(" ")[0] : "";
+            String username = student.getRegisterNumber().toLowerCase(Locale.ROOT);
+            String firstName = student.getFirstName() != null ? student.getFirstName().toUpperCase(Locale.ROOT).split(" ")[0] : "";
             String phone = student.getPhone() != null ? student.getPhone().replaceAll("\\D", "") : "";
             String last4 = phone.length() >= 4 ? phone.substring(phone.length() - 4) : "0000";
             String password = firstName + last4;
@@ -312,12 +313,12 @@ public class StudentService {
         if (key == null || key.isBlank()) return null;
         String cleanKey = key.trim();
         return departmentRepository.findByCode(cleanKey)
-                .or(() -> departmentRepository.findByCode(cleanKey.toUpperCase()))
+                .or(() -> departmentRepository.findByCode(cleanKey.toUpperCase(Locale.ROOT)))
                 .or(() -> departmentRepository.findByName(cleanKey))
                 .orElseGet(() -> {
                     com.smarttimetable.admin.entity.Department d = new com.smarttimetable.admin.entity.Department();
                     d.setName(dept.getName() != null && !dept.getName().isBlank() ? dept.getName().trim() : cleanKey);
-                    d.setCode(cleanKey.toUpperCase());
+                    d.setCode(cleanKey.toUpperCase(Locale.ROOT));
                     return departmentRepository.save(d);
                 });
     }
@@ -371,26 +372,26 @@ public class StudentService {
                 });
     }
 
-    private String normalizeSectionName(String raw, String deptCode, Integer semester) {
+    private static String normalizeSectionName(String raw, String deptCode, Integer semester) {
         String s = raw == null ? "" : raw.trim().replaceAll("\\s+", " ");
         // If duplicated like "2 CSE II CSE A" or "BTECH-CSE CSE II CSE A", keep the canonical trailing section
         java.util.regex.Matcher trail = java.util.regex.Pattern
                 .compile("\\b(I|II|III|IV|[1-4])\\s+([A-Za-z&.-]+)\\s+([A-Za-z0-9]+)$", java.util.regex.Pattern.CASE_INSENSITIVE)
                 .matcher(s);
         if (trail.find()) {
-            return toRomanYear(trail.group(1)) + " " + trail.group(2).toUpperCase() + " " + trail.group(3).toUpperCase();
+            return toRomanYear(trail.group(1)) + " " + trail.group(2).toUpperCase(Locale.ROOT) + " " + trail.group(3).toUpperCase(Locale.ROOT);
         }
-        String dept = (deptCode != null && !deptCode.trim().isEmpty()) ? deptCode.trim().toUpperCase() : "CSE";
+        String dept = (deptCode != null && !deptCode.trim().isEmpty()) ? deptCode.trim().toUpperCase(Locale.ROOT) : "CSE";
         int sem = semester != null ? semester : 3;
         String yr = toRomanYear(String.valueOf((sem + 1) / 2));
         if (s.matches("^[A-Za-z]$")) {
-            return yr + " " + dept + " " + s.toUpperCase();
+            return yr + " " + dept + " " + s.toUpperCase(Locale.ROOT);
         }
         return s;
     }
 
-    private String toRomanYear(String y) {
-        String u = y == null ? "" : y.trim().toUpperCase();
+    private static String toRomanYear(String y) {
+        String u = y == null ? "" : y.trim().toUpperCase(Locale.ROOT);
         switch (u) {
             case "1": case "I": return "I";
             case "2": case "II": return "II";
@@ -579,11 +580,11 @@ public class StudentService {
         }
     }
 
-    private Integer resolveEffectiveStudentBatchStartYear(Student st) {
+    private static Integer resolveEffectiveStudentBatchStartYear(Student st) {
         return resolveEffectiveStudentBatchStartYear(st, st != null ? st.getSemester() : null);
     }
 
-    private Integer resolveEffectiveStudentBatchStartYear(Student st, Integer referenceSemester) {
+    private static Integer resolveEffectiveStudentBatchStartYear(Student st, Integer referenceSemester) {
         if (st == null) return null;
         if (st.getBatchStartYear() != null) return st.getBatchStartYear();
         Integer refSem = referenceSemester != null ? referenceSemester : st.getSemester();

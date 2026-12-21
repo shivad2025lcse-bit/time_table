@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 
 @RestController
 @RequestMapping("/api/operations")
@@ -74,7 +75,7 @@ public class TimetableOperationsController {
                 return teacherRepository.findByUserId(u.getId()).orElse(null);
         }
 
-        private boolean isFacultyRoleOnly(Authentication authentication) {
+        private static boolean isFacultyRoleOnly(Authentication authentication) {
                 if (authentication == null)
                         return false;
                 boolean hasFac = authentication.getAuthorities().stream()
@@ -84,16 +85,16 @@ public class TimetableOperationsController {
                 return hasFac && !hasAdm;
         }
 
-        private String stripHonorifics(String s) {
+        private static String stripHonorifics(String s) {
                 return (s == null ? "" : s)
                                 .replaceAll("(?i)^(?:dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s*", "")
                                 .replace(".", " ")
                                 .trim()
-                                .toLowerCase()
+                                .toLowerCase(Locale.ROOT)
                                 .replaceAll("\\s+", " ");
         }
 
-        private boolean exactOrTokenMatch(String a, String b) {
+        private static boolean exactOrTokenMatch(String a, String b) {
                 String na = stripHonorifics(a);
                 String nb = stripHonorifics(b);
                 if (na.isEmpty() || nb.isEmpty()) return false;
@@ -108,15 +109,15 @@ public class TimetableOperationsController {
                 return false;
         }
 
-        private boolean matchesTeacher(Teacher self, String candidateName) {
+        private static boolean matchesTeacher(Teacher self, String candidateName) {
                 if (self == null || candidateName == null || candidateName.isBlank())
                         return false;
-                String normCand = candidateName.trim().toLowerCase().replaceAll("\\s+", " ");
+                String normCand = candidateName.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
                 String full = (((self.getFirstName() != null ? self.getFirstName() : "") + " " +
                                 (self.getLastName() != null && !".".equals(self.getLastName().trim()) ? self.getLastName() : "")).trim())
-                                .toLowerCase().replaceAll("\\s+", " ");
+                                .toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
                 String disp = (self.getDisplayName() != null
-                                ? self.getDisplayName().trim().toLowerCase().replaceAll("\\s+", " ")
+                                ? self.getDisplayName().trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ")
                                 : "");
                 if (!full.isEmpty() && (normCand.equals(full) || exactOrTokenMatch(normCand, full)))
                         return true;
@@ -221,7 +222,7 @@ public class TimetableOperationsController {
                 Substitution saved = substitutionRepository.save(sub);
                 int dismissedCount = service.dismissCompetingCoverageAndSubstitutions(
                                 saved.getDate(), saved.getSectionName(), saved.getPeriodIndex(),
-                                null, saved.getId(), saved.getSubstituteFaculty(), adminName);
+                                null, saved.getId(), saved.getSubstituteFaculty());
 
                 if (sub.getDate() != null && sub.getOriginalFaculty() != null && !sub.getOriginalFaculty().isBlank()) {
                         service.replaceLeaveDecisionNotifications(sub.getDate(), sub.getDate(), sub.getOriginalFaculty());
@@ -320,8 +321,8 @@ public class TimetableOperationsController {
         public ResponseEntity<?> clearSubstitutionHistory(
                         @RequestBody(required = false) Map<String, Object> payload) {
                 Map<String, Object> body = payload != null ? payload : Map.of();
-                String scope = body.get("scope") != null ? body.get("scope").toString().trim().toUpperCase() : "ALL";
-                String roleScope = body.get("roleScope") != null ? body.get("roleScope").toString().trim().toUpperCase() : "ALL";
+                String scope = body.get("scope") != null ? body.get("scope").toString().trim().toUpperCase(Locale.ROOT) : "ALL";
+                String roleScope = body.get("roleScope") != null ? body.get("roleScope").toString().trim().toUpperCase(Locale.ROOT) : "ALL";
                 String facultyName = body.get("facultyName") != null ? body.get("facultyName").toString().trim() : "";
                 boolean clearLeaves = Boolean.TRUE.equals(body.get("clearFacultyLeaves"))
                                 || "true".equalsIgnoreCase(String.valueOf(body.get("clearFacultyLeaves")));
@@ -331,7 +332,7 @@ public class TimetableOperationsController {
                         try {
                                 Long tId = Long.valueOf(String.valueOf(body.get("teacherId")).trim());
                                 targetTeacher = teacherRepository.findById(tId).orElse(null);
-                        } catch (NumberFormatException ex) {
+                        } catch (NumberFormatException _) {
                                 return ResponseEntity.badRequest().body(Map.of("error", "Invalid teacherId."));
                         }
                 }
@@ -348,7 +349,7 @@ public class TimetableOperationsController {
                         if (body.get("toDate") != null && !String.valueOf(body.get("toDate")).isBlank()) {
                                 toDate = java.time.LocalDate.parse(String.valueOf(body.get("toDate")).trim());
                         }
-                } catch (java.time.format.DateTimeParseException ex) {
+                } catch (java.time.format.DateTimeParseException _) {
                         return ResponseEntity.badRequest().body(Map.of("error", "Invalid date format. Expected YYYY-MM-DD."));
                 }
                 if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
@@ -405,7 +406,7 @@ public class TimetableOperationsController {
                                 java.time.LocalDate d = n.getDate();
                                 if (fromDate != null && (d == null || d.isBefore(fromDate))) continue;
                                 if (toDate != null && (d == null || d.isAfter(toDate))) continue;
-                                String src = n.getSource() != null ? n.getSource().trim().toLowerCase() : "";
+                                String src = n.getSource() != null ? n.getSource().trim().toLowerCase(Locale.ROOT) : "";
                                 boolean isTargetSource = "substitution".equals(src)
                                                 || "sub_approved".equals(src)
                                                 || (clearLeaves && ("leave".equals(src) || "leave_approved".equals(src) || "leave_rejected".equals(src)));
@@ -447,11 +448,11 @@ public class TimetableOperationsController {
                                 "scope", isAllFaculty ? "ALL" : "FACULTY"));
         }
 
-        private String normalizeFacultyName(String raw) {
-                return stripHonorifics(raw).toLowerCase().replaceAll("\\s+", " ").trim();
+        private static String normalizeFacultyName(String raw) {
+                return stripHonorifics(raw).toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
         }
 
-        private boolean matchesFacultyFilter(Teacher targetTeacher, String fallbackName, String candidate) {
+        private static boolean matchesFacultyFilter(Teacher targetTeacher, String fallbackName, String candidate) {
                 if (candidate == null || candidate.isBlank()) return false;
                 if (targetTeacher != null && matchesTeacher(targetTeacher, candidate)) return true;
                 if (fallbackName == null || fallbackName.isBlank()) return false;
@@ -477,7 +478,7 @@ public class TimetableOperationsController {
                 }
                 if (isFacultyRoleOnly(authentication)) {
                         Teacher self = resolveFacultyActor(authentication);
-                        String status = req.getStatus() != null && !req.getStatus().isBlank() ? req.getStatus().trim().toUpperCase() : "OPEN";
+                        String status = req.getStatus() != null && !req.getStatus().isBlank() ? req.getStatus().trim().toUpperCase(Locale.ROOT) : "OPEN";
                         if (!"OPEN".equals(status) && !"REQUESTED".equals(status)) {
                                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
                                                 .body(Map.of("error", "Faculty can only submit OPEN or REQUESTED coverage entries."));
@@ -594,13 +595,13 @@ public class TimetableOperationsController {
                 Substitution savedSub = service.saveSubstitution(sub);
                 int dismissedCompeting = service.dismissCompetingCoverageAndSubstitutions(
                                 req.getDate(), req.getSectionName(), req.getPeriodIndex(),
-                                savedReq.getId(), savedSub.getId(), req.getRequestedBy(), adminName);
+                                savedReq.getId(), savedSub.getId(), req.getRequestedBy());
 
                 if (periodNotificationRepository != null && req.getDate() != null) {
                         int pNum = req.getPeriodIndex() != null ? req.getPeriodIndex() + 1 : 0;
                         String secName = req.getSectionName() != null ? req.getSectionName().trim() : "";
                         String dayLabel = req.getDay() != null && !req.getDay().isBlank() ? req.getDay()
-                                        : req.getDate().getDayOfWeek().name().charAt(0) + req.getDate().getDayOfWeek().name().substring(1).toLowerCase();
+                                        : req.getDate().getDayOfWeek().name().charAt(0) + req.getDate().getDayOfWeek().name().substring(1).toLowerCase(Locale.ROOT);
 
                         // Remove stale open/leave alert for this specific slot
                         if (pNum > 0 && !secName.isEmpty()) {
@@ -697,7 +698,7 @@ public class TimetableOperationsController {
                         int pNum = req.getPeriodIndex() != null ? req.getPeriodIndex() + 1 : 0;
                         String secName = req.getSectionName() != null ? req.getSectionName().trim() : "";
                         String dayLabel = req.getDay() != null && !req.getDay().isBlank() ? req.getDay()
-                                        : req.getDate().getDayOfWeek().name().charAt(0) + req.getDate().getDayOfWeek().name().substring(1).toLowerCase();
+                                        : req.getDate().getDayOfWeek().name().charAt(0) + req.getDate().getDayOfWeek().name().substring(1).toLowerCase(Locale.ROOT);
 
                         PeriodNotification rejNotif = new PeriodNotification();
                         rejNotif.setDate(req.getDate());
@@ -790,7 +791,7 @@ public class TimetableOperationsController {
         public ResponseEntity<?> savePeriodNotification(@RequestBody PeriodNotification notif,
                         Authentication authentication) {
                 if (isFacultyRoleOnly(authentication)) {
-                        String src = notif.getSource() != null ? notif.getSource().trim().toLowerCase() : "";
+                        String src = notif.getSource() != null ? notif.getSource().trim().toLowerCase(Locale.ROOT) : "";
                         if ("leave_approved".equals(src) || "leave_rejected".equals(src)
                                         || "sub_approved".equals(src) || "sub_rejected".equals(src)) {
                                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
@@ -817,7 +818,7 @@ public class TimetableOperationsController {
                         return ResponseEntity.notFound().build();
                 }
                 if (isFacultyRoleOnly(authentication)) {
-                        String src = existing.getSource() != null ? existing.getSource().trim().toLowerCase() : "";
+                        String src = existing.getSource() != null ? existing.getSource().trim().toLowerCase(Locale.ROOT) : "";
                         if ("leave_approved".equals(src) || "leave_rejected".equals(src)
                                         || "sub_approved".equals(src) || "sub_rejected".equals(src)) {
                                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
@@ -846,7 +847,7 @@ public class TimetableOperationsController {
                                                 "updatedAt",
                                                 ft.getUpdatedAt() != null ? ft.getUpdatedAt().toString() : "")))
                                 .orElseGet(() -> ResponseEntity.ok(java.util.Map.of(
-                                                "username", username.toLowerCase(),
+                                                "username", username.toLowerCase(Locale.ROOT),
                                                 "dataJson", "{}")));
         }
 
@@ -904,7 +905,7 @@ public class TimetableOperationsController {
                 if (payload.get("periodNumber") != null && !payload.get("periodNumber").toString().isBlank()) {
                         try {
                                 periodNumber = Integer.valueOf(payload.get("periodNumber").toString().trim());
-                        } catch (NumberFormatException ex) {
+                        } catch (NumberFormatException _) {
                                 return ResponseEntity.badRequest().body(Map.of("error", "Invalid periodNumber."));
                         }
                 }
@@ -970,7 +971,7 @@ public class TimetableOperationsController {
                 if (date != null && !date.isBlank()) {
                         try {
                                 targetDate = java.time.LocalDate.parse(date.trim());
-                        } catch (Exception ex) {
+                        } catch (Exception _) {
                                 return ResponseEntity.badRequest().body(Map.of("error", "Invalid date format (expected YYYY-MM-DD)."));
                         }
                 }
@@ -1033,7 +1034,7 @@ public class TimetableOperationsController {
                 java.time.LocalDate date;
                 try {
                         date = java.time.LocalDate.parse(String.valueOf(payload.getOrDefault("date", "")).trim());
-                } catch (Exception ex) {
+                } catch (Exception _) {
                         return ResponseEntity.badRequest().body(Map.of("error", "Valid interchange date (YYYY-MM-DD) is required."));
                 }
                 String sectionName = payload.get("sectionName") != null ? payload.get("sectionName").toString().trim() : "";
@@ -1102,20 +1103,20 @@ public class TimetableOperationsController {
                 }
         }
 
-        private Integer parseOptionalInt(Object raw) {
+        private static Integer parseOptionalInt(Object raw) {
                 if (raw == null || raw.toString().isBlank()) return null;
                 try {
                         return Integer.valueOf(raw.toString().trim());
-                } catch (NumberFormatException ex) {
+                } catch (NumberFormatException _) {
                         return null;
                 }
         }
 
-        private Long parseOptionalLong(Object raw) {
+        private static Long parseOptionalLong(Object raw) {
                 if (raw == null || raw.toString().isBlank()) return null;
                 try {
                         return Long.valueOf(raw.toString().trim());
-                } catch (NumberFormatException ex) {
+                } catch (NumberFormatException _) {
                         return null;
                 }
         }

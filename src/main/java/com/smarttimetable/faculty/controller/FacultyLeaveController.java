@@ -75,7 +75,7 @@ public class FacultyLeaveController {
             return (configuredTimezone != null && !configuredTimezone.isBlank())
                     ? java.time.ZoneId.of(configuredTimezone.trim())
                     : java.time.ZoneId.of("Asia/Kolkata");
-        } catch (Exception e) {
+        } catch (Exception _) {
             return java.time.ZoneId.of("Asia/Kolkata");
         }
     }
@@ -127,7 +127,7 @@ public class FacultyLeaveController {
         try {
             date = LocalDate.parse(String.valueOf(payload.get("date")));
             teacherId = Long.valueOf(String.valueOf(payload.get("teacherId")));
-        } catch (DateTimeParseException | NumberFormatException ex) {
+        } catch (DateTimeParseException | NumberFormatException _) {
             return ResponseEntity.badRequest().body(Map.of("error", "A valid leave date and teacherId are required."));
         }
         Teacher teacher = teacherRepository.findById(teacherId).orElse(null);
@@ -167,7 +167,7 @@ public class FacultyLeaveController {
         Long teacherId;
         try {
             teacherId = Long.valueOf(String.valueOf(payload.get("teacherId")));
-        } catch (NumberFormatException ex) {
+        } catch (NumberFormatException _) {
             return ResponseEntity.badRequest().body(Map.of("error", "A valid teacherId is required."));
         }
         Teacher teacher = teacherRepository.findById(teacherId).orElse(null);
@@ -203,7 +203,7 @@ public class FacultyLeaveController {
                     } else {
                         targetDates.add(parsed);
                     }
-                } catch (DateTimeParseException ex) {
+                } catch (DateTimeParseException _) {
                     return ResponseEntity.badRequest().body(Map.of("error", "Invalid leave date in dates list: " + d));
                 }
             }
@@ -215,7 +215,7 @@ public class FacultyLeaveController {
                 toDate = payload.get("toDate") != null && !String.valueOf(payload.get("toDate")).isBlank()
                         ? LocalDate.parse(String.valueOf(payload.get("toDate")))
                         : fromDate;
-            } catch (DateTimeParseException ex) {
+            } catch (DateTimeParseException _) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Valid fromDate/toDate or dates list are required."));
             }
             if (toDate.isBefore(fromDate)) {
@@ -354,13 +354,13 @@ public class FacultyLeaveController {
 
         java.util.Set<Long> leaveIdSet = parseIdSet(payload.get("leaveIds"));
         if (payload.get("leaveId") != null) {
-            try { leaveIdSet.add(Long.valueOf(String.valueOf(payload.get("leaveId")))); } catch (NumberFormatException ignored) {}
+            try { leaveIdSet.add(Long.valueOf(String.valueOf(payload.get("leaveId")))); } catch (NumberFormatException _) { /* ignored */ }
         }
         java.util.Set<Long> subIdSet = parseIdSet(payload.get("substitutionIds"));
 
         Long teacherId = null;
         if (payload.get("teacherId") != null && !String.valueOf(payload.get("teacherId")).isBlank()) {
-            try { teacherId = Long.valueOf(String.valueOf(payload.get("teacherId"))); } catch (NumberFormatException ignored) {}
+            try { teacherId = Long.valueOf(String.valueOf(payload.get("teacherId"))); } catch (NumberFormatException _) { /* ignored */ }
         }
 
         List<FacultyLeave> leavesToUpdate = new java.util.ArrayList<>();
@@ -374,7 +374,7 @@ public class FacultyLeaveController {
         if (datesObj instanceof List<?> rawDates && !rawDates.isEmpty()) {
             java.util.Set<LocalDate> filterDates = new java.util.HashSet<>();
             for (Object d : rawDates) {
-                try { filterDates.add(LocalDate.parse(String.valueOf(d).trim())); } catch (DateTimeParseException ignored) {}
+                try { filterDates.add(LocalDate.parse(String.valueOf(d).trim())); } catch (DateTimeParseException _) { /* ignored */ }
             }
             if (!filterDates.isEmpty()) {
                 leavesToUpdate.removeIf(lv -> lv.getDate() == null || !filterDates.contains(lv.getDate()));
@@ -446,8 +446,7 @@ public class FacultyLeaveController {
                                 savedSub.getPeriodIndex(),
                                 null,
                                 savedSub.getId(),
-                                savedSub.getSubstituteFaculty(),
-                                adminUsername);
+                                savedSub.getSubstituteFaculty());
                     }
                     if (periodNotificationRepository != null && "APPROVED".equals(targetStatus)
                             && savedSub.getDate() != null && savedSub.getOriginalFaculty() != null) {
@@ -472,7 +471,7 @@ public class FacultyLeaveController {
                             PeriodNotification subAppNotif = new PeriodNotification();
                             subAppNotif.setDate(savedSub.getDate());
                             subAppNotif.setDay(savedSub.getDay() != null ? savedSub.getDay()
-                                    : savedSub.getDate().getDayOfWeek().name().charAt(0) + savedSub.getDate().getDayOfWeek().name().substring(1).toLowerCase());
+                                    : savedSub.getDate().getDayOfWeek().name().charAt(0) + savedSub.getDate().getDayOfWeek().name().substring(1).toLowerCase(Locale.ROOT));
                             subAppNotif.setPeriodIndex(pNum);
                             subAppNotif.setSectionName(subSec);
                             subAppNotif.setOriginalFaculty(savedSub.getOriginalFaculty());
@@ -537,7 +536,7 @@ public class FacultyLeaveController {
 
         PeriodNotification notif = new PeriodNotification();
         notif.setDate(toDate);
-        notif.setDay(toDate.getDayOfWeek().name().charAt(0) + toDate.getDayOfWeek().name().substring(1).toLowerCase());
+        notif.setDay(toDate.getDayOfWeek().name().charAt(0) + toDate.getDayOfWeek().name().substring(1).toLowerCase(Locale.ROOT));
         notif.setPeriodIndex(0);
         notif.setSectionName("");
         notif.setOriginalFaculty(facultyName);
@@ -547,17 +546,17 @@ public class FacultyLeaveController {
         periodNotificationRepository.save(notif);
     }
 
-    private java.util.Set<Long> parseIdSet(Object rawObj) {
+    private static java.util.Set<Long> parseIdSet(Object rawObj) {
         java.util.Set<Long> set = new java.util.LinkedHashSet<>();
         if (rawObj instanceof List<?> list) {
             for (Object o : list) {
-                try { set.add(Long.valueOf(String.valueOf(o).trim())); } catch (NumberFormatException ignored) {}
+                try { set.add(Long.valueOf(String.valueOf(o).trim())); } catch (NumberFormatException _) { /* ignored */ }
             }
         }
         return set;
     }
 
-    private boolean exactOrTokenMatchName(String a, String b) {
+    private static boolean exactOrTokenMatchName(String a, String b) {
         String na = (a == null ? "" : a).trim().toLowerCase(Locale.ROOT)
                 .replaceAll("^(dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s+", "")
                 .replace(".", " ")
@@ -578,7 +577,7 @@ public class FacultyLeaveController {
         return false;
     }
 
-    private boolean matchesTeacherName(Teacher teacher, String candidate) {
+    private static boolean matchesTeacherName(Teacher teacher, String candidate) {
         if (teacher == null || candidate == null || candidate.isBlank()) return false;
         String cRaw = candidate.trim();
         String cNorm = cRaw.toLowerCase(Locale.ROOT).replaceAll("^(dr|mr|mrs|ms|miss|prof|smt|sri)\\.?\\s+", "").replaceAll("\\s+", " ");
@@ -635,7 +634,7 @@ public class FacultyLeaveController {
             if (periodNotificationRepository != null) {
                 for (PeriodNotification n : periodNotificationRepository.findAll()) {
                     if (leaveDate.equals(n.getDate()) && n.getSource() != null) {
-                        String src = n.getSource().trim().toLowerCase();
+                        String src = n.getSource().trim().toLowerCase(Locale.ROOT);
                         if (("leave".equals(src) || "substitution".equals(src)
                                 || "leave_approved".equals(src) || "leave_rejected".equals(src)
                                 || "sub_approved".equals(src))
@@ -710,7 +709,7 @@ public class FacultyLeaveController {
                 .orElse(false);
     }
 
-    private LocalTime parsePeriodEndTime(String value) {
+    private static LocalTime parsePeriodEndTime(String value) {
         if (value == null || value.isBlank()) return null;
         String normalized = value.trim().replace('.', ':').toUpperCase(Locale.ENGLISH);
         boolean hasMeridiem = normalized.endsWith("AM") || normalized.endsWith("PM");
@@ -724,7 +723,7 @@ public class FacultyLeaveController {
                     return parsed.plusHours(12);
                 }
                 return parsed;
-            } catch (DateTimeParseException ignored) {
+            } catch (DateTimeParseException _) {
                 // Try the next supported timetable time format.
             }
         }

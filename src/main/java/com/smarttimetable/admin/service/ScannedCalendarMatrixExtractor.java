@@ -28,17 +28,15 @@ final class ScannedCalendarMatrixExtractor {
 
     private static final class MatrixGrid {
         final BufferedImage img;
-        final int[] vLines;
         final List<int[]> monthCols;
         final int[] rowLines;
         final int hdrBotIdx;
         final int numDataRows;
         final YearMonth startYm;
 
-        MatrixGrid(BufferedImage img, int[] vLines, List<int[]> monthCols, int[] rowLines,
+        MatrixGrid(BufferedImage img, List<int[]> monthCols, int[] rowLines,
                    int hdrBotIdx, int numDataRows, YearMonth startYm) {
             this.img = img;
-            this.vLines = vLines;
             this.monthCols = monthCols;
             this.rowLines = rowLines;
             this.hdrBotIdx = hdrBotIdx;
@@ -58,7 +56,7 @@ final class ScannedCalendarMatrixExtractor {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             ImageIO.write(img, "png", baos);
             return baos.toByteArray();
-        } catch (Exception e) {
+        } catch (Exception _) {
             return null;
         }
     }
@@ -90,7 +88,7 @@ final class ScannedCalendarMatrixExtractor {
                 if (maxDate == null || me.isAfter(maxDate)) maxDate = me;
                 all.addAll(extractFromGrid(grid));
             }
-        } catch (Exception ignored) {
+        } catch (Exception _) {
             // Best-effort visual extraction; text/AI extractors remain active
         }
         out.put("holidays", all);
@@ -152,7 +150,7 @@ final class ScannedCalendarMatrixExtractor {
                     cells.addAll(extractColoredCellCrops(grid));
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception _) {
             // Optional cell-level OCR enhancement
         }
         out.put("cells", cells);
@@ -292,7 +290,7 @@ final class ScannedCalendarMatrixExtractor {
         if (startYm == null) {
             return null;
         }
-        return new MatrixGrid(img, vLines, monthCols, rowLines, hdrBotIdx, numDataRows, startYm);
+        return new MatrixGrid(img, monthCols, rowLines, hdrBotIdx, numDataRows, startYm);
     }
 
     private static List<Map<String, Object>> extractFromGrid(MatrixGrid grid) {
@@ -738,7 +736,7 @@ final class ScannedCalendarMatrixExtractor {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             ImageIO.write(scaled, "png", baos);
             return "data:image/png;base64," + Base64.getEncoder().encodeToString(baos.toByteArray());
-        } catch (Exception e) {
+        } catch (Exception _) {
             return null;
         }
     }

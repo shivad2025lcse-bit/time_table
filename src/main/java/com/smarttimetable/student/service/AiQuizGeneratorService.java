@@ -528,7 +528,7 @@ public class AiQuizGeneratorService {
         return result;
     }
 
-    private boolean hasDistinctNonEmptyOptions(List<String> opts) {
+    private static boolean hasDistinctNonEmptyOptions(List<String> opts) {
         if (opts == null || opts.size() != 4) return false;
         Set<String> seen = new HashSet<>();
         for (String o : opts) {
@@ -538,7 +538,7 @@ public class AiQuizGeneratorService {
         return true;
     }
 
-    private List<String> extractOptionsList(JsonNode optionsNode) {
+    private static List<String> extractOptionsList(JsonNode optionsNode) {
         List<String> opts = new ArrayList<>();
         Set<String> seenLow = new HashSet<>();
         if (optionsNode == null || optionsNode.isMissingNode() || optionsNode.isNull()) return opts;
@@ -558,12 +558,12 @@ public class AiQuizGeneratorService {
         return opts;
     }
 
-    private String sanitizeOption(String val) {
+    private static String sanitizeOption(String val) {
         if (val == null) return "";
         return val.trim().replaceAll("^[A-Da-d][).:]\\s+", "").replace(",", ";");
     }
 
-    private String buildExpertPrompt(
+    private static String buildExpertPrompt(
             String topic,
             String notes,
             String difficulty,
@@ -630,7 +630,7 @@ public class AiQuizGeneratorService {
      *  3) Domain Curriculum Concept × Cognitive Dimension Matrix (mutually-exclusive real distractors)
      *  4) Universal Engineering & Academic Curriculum Matrix (for arbitrary subjects up to 200+ items)
      */
-    private List<QuizQuestion> generateAdaptiveTopicQuestions(
+    private static List<QuizQuestion> generateAdaptiveTopicQuestions(
             String topic,
             String notes,
             String difficulty,
@@ -694,7 +694,7 @@ public class AiQuizGeneratorService {
         return result;
     }
 
-    private boolean tryAcceptTemplate(
+    private static boolean tryAcceptTemplate(
             QuestionTemplate tpl,
             boolean isDesc,
             String difficulty,
@@ -740,7 +740,7 @@ public class AiQuizGeneratorService {
         return true;
     }
 
-    private List<QuestionTemplate> buildOrderedCandidatePool(
+    private static List<QuestionTemplate> buildOrderedCandidatePool(
             String topic,
             String notes,
             String difficulty,
@@ -768,7 +768,7 @@ public class AiQuizGeneratorService {
         return pool;
     }
 
-    private List<QuestionTemplate> toTemplates(List<QuizKnowledgeBase.SynthesizedItem> items) {
+    private static List<QuestionTemplate> toTemplates(List<QuizKnowledgeBase.SynthesizedItem> items) {
         List<QuestionTemplate> out = new ArrayList<>(items.size());
         for (QuizKnowledgeBase.SynthesizedItem it : items) {
             out.add(new QuestionTemplate(
@@ -777,7 +777,7 @@ public class AiQuizGeneratorService {
         return out;
     }
 
-    private List<QuestionTemplate> synthesizeQuestionsFromNotes(String topic, String notes, String difficulty) {
+    private static List<QuestionTemplate> synthesizeQuestionsFromNotes(String topic, String notes, String difficulty) {
         List<QuestionTemplate> list = new ArrayList<>();
         String[] sentences = notes.split("(?<=[.!?;\\n])\\s+");
         List<String> cleanFacts = new ArrayList<>();
@@ -856,7 +856,7 @@ public class AiQuizGeneratorService {
         return false;
     }
 
-    private List<QuestionTemplate> getDirectDomainBankForTopic(String topic, String difficulty) {
+    private static List<QuestionTemplate> getDirectDomainBankForTopic(String topic, String difficulty) {
         List<QuestionTemplate> out = new ArrayList<>();
         if (matchesTopicWord(topic, "data structure", "data structures", "dsa", "linked list", "tree", "trees", "stack", "queue", "algorithm", "algorithms", "sorting", "graph", "graphs", "heap")) {
             if ("Easy".equalsIgnoreCase(difficulty)) {
@@ -923,7 +923,7 @@ public class AiQuizGeneratorService {
                         index.seedExisting(pq.getQuestionText(), pq.getTopicConcept(), pq.getCorrectAnswer());
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Exception _) { /* ignored */
             }
         }
         return index;
@@ -946,7 +946,7 @@ public class AiQuizGeneratorService {
         }
     }
 
-    private String bucketKey(String topic, String difficulty) {
+    private static String bucketKey(String topic, String difficulty) {
         return normalizeStem(topic) + "::" + normalizeDifficulty(difficulty).toLowerCase(Locale.ROOT);
     }
 
@@ -983,7 +983,7 @@ public class AiQuizGeneratorService {
         return c + "|" + a;
     }
 
-    private String normalizeDifficulty(String raw) {
+    private static String normalizeDifficulty(String raw) {
         if (raw == null) return "Medium";
         String d = raw.trim().toLowerCase(Locale.ROOT);
         if (d.startsWith("mix") || d.startsWith("bal") || d.equals("all")) return "Mixed";
@@ -992,12 +992,12 @@ public class AiQuizGeneratorService {
         return "Medium";
     }
 
-    private String normalizeConcreteDifficulty(String raw) {
+    private static String normalizeConcreteDifficulty(String raw) {
         String n = normalizeDifficulty(raw);
         return "Mixed".equals(n) ? "Medium" : n;
     }
 
-    private String mixedDifficultyForIndex(int idx) {
+    private static String mixedDifficultyForIndex(int idx) {
         int m = idx % 3;
         return m == 0 ? "Easy" : (m == 1 ? "Medium" : "Hard");
     }
@@ -1015,7 +1015,7 @@ public class AiQuizGeneratorService {
         return "AUTO";
     }
 
-    private List<String> resolveProviderChain(String provider) {
+    private static List<String> resolveProviderChain(String provider) {
         if ("BUILT_IN".equals(provider)) return List.of("BUILT_IN");
         if (!"AUTO".equals(provider)) return List.of(provider, "BUILT_IN");
         return List.of("OPENAI", "PERPLEXITY", "GEMINI", "GROQ", "BUILT_IN");
@@ -1043,14 +1043,14 @@ public class AiQuizGeneratorService {
         };
     }
 
-    private List<String> buildModelList(String customModel, String... defaults) {
+    private static List<String> buildModelList(String customModel, String... defaults) {
         LinkedHashSet<String> set = new LinkedHashSet<>();
         if (customModel != null && !customModel.trim().isEmpty()) set.add(customModel.trim());
         for (String d : defaults) set.add(d);
         return new ArrayList<>(set);
     }
 
-    private String stripCodeFences(String rawText) {
+    private static String stripCodeFences(String rawText) {
         String s = rawText == null ? "" : rawText.trim();
         if (s.startsWith("```json")) s = s.substring(7);
         else if (s.startsWith("```")) s = s.substring(3);
@@ -1058,7 +1058,7 @@ public class AiQuizGeneratorService {
         return s.trim();
     }
 
-    private int difficultyMarks(String difficulty) {
+    private static int difficultyMarks(String difficulty) {
         if ("Hard".equalsIgnoreCase(difficulty)) return 15;
         if ("Easy".equalsIgnoreCase(difficulty)) return 5;
         return 10;

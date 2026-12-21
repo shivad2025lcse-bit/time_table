@@ -348,8 +348,8 @@ public class TeacherService {
 
     public void alignFacultySchemaOnStartup() {
         if (jdbcTemplate == null) return;
-        try { jdbcTemplate.execute("ALTER TABLE teachers ALTER COLUMN personal_email SET NULL"); } catch (Exception ignored) {}
-        try { jdbcTemplate.execute("ALTER TABLE teachers ALTER COLUMN last_name SET NULL"); } catch (Exception ignored) {}
+        try { jdbcTemplate.execute("ALTER TABLE teachers ALTER COLUMN personal_email SET NULL"); } catch (Exception _) { /* ignored */ }
+        try { jdbcTemplate.execute("ALTER TABLE teachers ALTER COLUMN last_name SET NULL"); } catch (Exception _) { /* ignored */ }
     }
 
     @Transactional
@@ -500,7 +500,7 @@ public class TeacherService {
                         "DELETE FROM classrooms c WHERE (TRIM(COALESCE(c.room_number, '')) = '' OR TRIM(c.room_number) IN ('-', '--', '---', '—', '–')) "
                         + "AND NOT EXISTS (SELECT 1 FROM timetable_entries te WHERE te.classroom_id = c.id)");
                 removedInvalidVenues += Math.max(0, removedDashRooms);
-            } catch (Exception ignored) { }
+            } catch (Exception _) { /* ignored */ }
         }
 
         // Merge/remove any duplicate faculty records sharing any canonical person name key
@@ -549,7 +549,7 @@ public class TeacherService {
                     ensureFacultyUserAccount(t);
                     teacherRepository.save(t);
                     provisionedFacultyUsers++;
-                } catch (Exception ignored) { }
+                } catch (Exception _) { /* ignored */ }
             }
             if (t.getUser() != null && t.getUser().getId() != null) {
                 linkedFacultyUserIds.add(t.getUser().getId());

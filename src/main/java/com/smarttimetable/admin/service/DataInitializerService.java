@@ -27,6 +27,8 @@ import com.smarttimetable.faculty.repository.TeacherRepository;
 import com.smarttimetable.admin.repository.TimeSlotRepository;
 import com.smarttimetable.common.repository.UserRepository;
 import com.smarttimetable.common.util.IndianDegreeUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -34,9 +36,12 @@ import org.springframework.stereotype.Service;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class DataInitializerService implements CommandLineRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(DataInitializerService.class);
 
     @Autowired
     private UserRepository userRepository;
@@ -85,7 +90,7 @@ public class DataInitializerService implements CommandLineRunner {
         }
 
         try {
-            System.out.println(">>> INITIALIZING SRI ESHWAR COLLEGE OF ENGINEERING TIME TABLE GENERATOR DEMO DATA...");
+            log.info(">>> INITIALIZING SRI ESHWAR COLLEGE OF ENGINEERING TIME TABLE GENERATOR DEMO DATA...");
 
             // 1. Create Users
             userRepository.save(new User("shiva25012007", passwordEncoder.encode("password123"), "password123", Role.ROLE_ADMIN, "admin@sece.ac.in", true));
@@ -241,10 +246,10 @@ public class DataInitializerService implements CommandLineRunner {
         createTestStudent("studentc", "studentC", "C", "studentc@sece.ac.in", cseDept, cseCourse, secC);
         createTestStudent("studentd", "studentD", "D", "studentd@sece.ac.in", cseDept, cseCourse, secD);
 
-            System.out.println(">>> SRI ESHWAR COLLEGE TIME TABLE GENERATOR INITIALIZATION COMPLETED!");
+            log.info(">>> SRI ESHWAR COLLEGE TIME TABLE GENERATOR INITIALIZATION COMPLETED!");
         } catch (Exception e) {
-            System.err.println(">>> ERROR DURING DATA INITIALIZATION: " + e.getMessage());
-            System.err.println(">>> Application is still running. Data initialization can be retried or done manually.");
+            log.error(">>> ERROR DURING DATA INITIALIZATION: {}", e.getMessage());
+            log.error(">>> Application is still running. Data initialization can be retried or done manually.");
         }
     }
 
@@ -252,7 +257,7 @@ public class DataInitializerService implements CommandLineRunner {
         if (!userRepository.existsByUsername(username)) {
             User u = new User(username, passwordEncoder.encode("student123"), "student123", Role.ROLE_STUDENT, email, true);
             u = userRepository.save(u);
-            studentRepository.save(new Student(username.toUpperCase(), firstName, lastName, email, email, dept, course, section, 3, u));
+            studentRepository.save(new Student(username.toUpperCase(Locale.ROOT), firstName, lastName, email, email, dept, course, section, 3, u));
         }
     }
 }

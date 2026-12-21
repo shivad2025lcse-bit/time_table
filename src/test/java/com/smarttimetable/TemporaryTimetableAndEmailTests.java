@@ -371,7 +371,7 @@ class TemporaryTimetableAndEmailTests {
 
         // Force known OTP directly on subscription for deterministic attempt & expiry verification
         EmailSubscription sub1 = subscriptionRepo.findByUserId(stu1User.getId()).orElseThrow();
-        sub1.setOtpCodeHash(subscriptionService.hashOtp("stu1_verified@test.edu", "123456"));
+        sub1.setOtpCodeHash(EmailSubscriptionService.hashOtp("stu1_verified@test.edu", "123456"));
         sub1.setOtpExpiresAt(LocalDateTime.now().plusMinutes(5));
         subscriptionRepo.save(sub1);
 

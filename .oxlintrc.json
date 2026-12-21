@@ -10,6 +10,8 @@
     "**/dist/**",
     "**/target/**",
     "**/_archive/**",
+    "**/time_table/**",
+    "**/.github/**",
     "**/Time-Table-Viewer/**",
     "**/src/main/resources/static/**",
     "**/public/js/vendor/**"
