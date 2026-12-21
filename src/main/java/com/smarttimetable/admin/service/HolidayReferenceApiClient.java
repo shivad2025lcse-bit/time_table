@@ -45,14 +45,14 @@ public class HolidayReferenceApiClient {
             "day", "declared", "deepavali", "diwali", "dussehra",
             "easter", "eid", "eve", "event", "extended",
             "festival", "for", "founders", "friday", "from",
-            "gandhi", "ganesh", "good", "govt", "government",
+            "gandhi", "ganesh", "good", "govt", "government", "guru",
             "holi", "holiday", "holidays",
             "independence", "institution", "institutional", "islamic",
-            "jayanti", "jayanthi",
+            "janmashtami", "jayanti", "jayanthi",
             "karthigai", "krishna",
             "labour", "leave", "local",
             "maha", "mahaveer", "mahavir", "makar", "may", "meeting", "milad", "muharram",
-            "national", "new",
+            "nanak", "national", "navami", "new",
             "onam", "opening",
             "parents", "pongal", "pooja", "poosam", "pradesh", "public",
             "ramzan", "republic", "restricted", "reopening",
@@ -68,15 +68,19 @@ public class HolidayReferenceApiClient {
             "new year", "pongal", "bogi", "bhogi", "makar sankranti",
             "republic day", "ramzan", "good friday", "ugadi", "telugu new year",
             "tamil new year", "ambedkar jayanti", "mahavir jayanti", "mahaveer jayanthi",
-            "may day", "bakrid", "muharram", "independence day", "gandhi jayanti",
-            "diwali", "deepavali", "christmas", "onam", "ganesh chaturthi",
-            "ayudha pooja", "vijayadashami", "maha shivaratri", "holi", "thai poosam"
+            "may day", "bakrid", "muharram", "milad", "independence day", "gandhi jayanti",
+            "janmashtami", "krishna jayanthi", "ganesh chaturthi", "vinayagar chaturthi",
+            "maha navami", "ayudha pooja", "dussehra", "vijayadashami",
+            "diwali", "deepavali", "christmas", "onam",
+            "maha shivaratri", "holi", "thai poosam", "guru nanak"
     );
 
     private static final Set<String> LUNAR_SHIFT_STUBS = Set.of(
             "muharram", "ramzan", "bakrid", "milad", "eid",
             "thai poosam", "ugadi", "deepavali", "diwali",
-            "ganesh chaturthi", "ayudha pooja", "vijayadashami", "mahavir jayanti", "mahaveer jayanthi"
+            "janmashtami", "krishna", "ganesh chaturthi", "vinayagar",
+            "maha navami", "ayudha pooja", "dussehra", "vijayadashami",
+            "onam", "holi", "maha shivaratri", "mahavir jayanti", "mahaveer jayanthi"
     );
 
     private static final Map<MonthDay, String> FIXED_INDIAN_TN_HOLIDAYS = Map.ofEntries(
@@ -142,9 +146,10 @@ public class HolidayReferenceApiClient {
         boolean isSat = date.getDayOfWeek() == DayOfWeek.SATURDAY;
         int weekOfMonth = ((date.getDayOfMonth() - 1) / 7) + 1;
 
-        if (isSat && ("saturday".equals(low) || "sat".equals(low)
-                || low.matches(".*\\bsaturday\\b.*\\bholiday\\b.*")
-                || low.matches("^[a-z]{5,10}y,?\\s+(?:holiday|holly|lolidiy|flotitay|hatiuiy).*"))) {
+        boolean mentionsFestival = containsWordStub(low, MAJOR_HOLIDAY_STUBS);
+        if (isSat && !mentionsFestival && ("saturday".equals(low) || "sat".equals(low)
+                || low.matches("^(?:saturday|sat),?\\s+holiday(?:\\s*\\([^)]*\\))?$")
+                || low.matches("^[a-z]{5,10}y,?\\s+(?:holiday|holly|lolidiy|flotitay|hatiuiy)(?:\\s*\\([^)]*\\))?$"))) {
             return low.contains("student") ? "Saturday Holiday (for students)" : "Saturday Holiday";
         }
         if (low.matches(".*\\bmay\\s+day+\\b.*\\bsat\\b.*") || low.matches(".*\\bsat\\b.*\\bmay\\s+day+\\b.*")) {
@@ -185,15 +190,26 @@ public class HolidayReferenceApiClient {
             return low.contains("student") ? "Saturday Holiday (for students)" : "Saturday Holiday";
         }
 
-        if (low.contains("holiday") && hasOnlyNoisePrefixBeforeHoliday(s)) {
+        if (hasZeroRecognizedTokens(s) || (low.contains("holiday") && hasOnlyNoisePrefixBeforeHoliday(s))) {
             return "Holiday";
         }
         return s.isEmpty() ? "Declared Holiday" : s;
     }
 
+    private static boolean hasZeroRecognizedTokens(String s) {
+        if (s == null || s.isBlank()) return true;
+        for (String tok : s.trim().split("\\s+")) {
+            String clean = tok.replaceAll("[^A-Za-z]", "").toLowerCase(Locale.ROOT);
+            if (clean.length() >= 3 && KNOWN_CLEAN_TOKENS.contains(clean)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean hasOnlyNoisePrefixBeforeHoliday(String s) {
         String[] parts = s.trim().split("\\s+");
-        return parts.length <= 2 && parts[parts.length - 1].equalsIgnoreCase("holiday");
+        return parts.length <= 3 && parts[parts.length - 1].equalsIgnoreCase("holiday");
     }
 
     static boolean hasUnrecognizedWord(String text) {
@@ -229,9 +245,19 @@ public class HolidayReferenceApiClient {
             this.rawSummary = rawSummary;
             this.dayOffset = dayOffset;
             String low = rawSummary.toLowerCase(Locale.ROOT);
-            this.major = MAJOR_HOLIDAY_STUBS.stream().anyMatch(low::contains);
-            this.lunar = LUNAR_SHIFT_STUBS.stream().anyMatch(low::contains);
+            this.major = containsWordStub(low, MAJOR_HOLIDAY_STUBS);
+            this.lunar = containsWordStub(low, LUNAR_SHIFT_STUBS);
         }
+    }
+
+    private static boolean containsWordStub(String lowerText, Set<String> stubs) {
+        if (lowerText == null || lowerText.isEmpty()) return false;
+        for (String stub : stubs) {
+            if (Pattern.compile("\\b" + Pattern.quote(stub) + "\\b").matcher(lowerText).find()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static List<ApiCandidate> collectCandidates(LocalDate date, Map<LocalDate, List<String>> apiCalendar) {
@@ -357,9 +383,26 @@ public class HolidayReferenceApiClient {
         }
         if (low.contains("bakrid") || low.contains("id-ul-adha") || low.contains("eid-ul-adha")) return "Bakrid Holiday";
         if (low.contains("muharram") || low.contains("ashura")) return "Muharram Holiday";
+        if (low.contains("milad")) return "Milad-un-Nabi Holiday";
+        if (low.contains("janmashtami") || low.contains("krishna")) {
+            return ctxLow.contains("janm") ? "Janmashtami Holiday" : "Krishna Jayanthi Holiday";
+        }
+        if (low.contains("ganesh chaturthi") || low.contains("vinayagar")) {
+            return ctxLow.contains("ganesh") ? "Ganesh Chaturthi Holiday" : "Vinayagar Chaturthi Holiday";
+        }
+        if (low.contains("maha navami") || low.contains("ayudha")) return "Ayudha Pooja Holiday";
+        if (low.contains("saraswathi")) return "Saraswathi Pooja Holiday";
+        if (low.contains("dussehra") || low.contains("vijayadashami")) {
+            return ctxLow.contains("dus") ? "Dussehra Holiday" : "Vijayadashami Holiday";
+        }
+        if (low.contains("onam")) return "Onam Holiday";
         if (low.contains("independence day")) return "Independence Day Holiday";
         if (low.contains("gandhi jayanti")) return "Gandhi Jayanti Holiday";
-        if (low.contains("diwali") || low.contains("deepavali")) return "Deepavali Holiday";
+        if (low.contains("diwali") || low.contains("deepavali")) {
+            return ctxLow.contains("diw") ? "Diwali Holiday" : "Deepavali Holiday";
+        }
+        if (low.contains("maha shivaratri")) return "Maha Shivaratri Holiday";
+        if (low.equals("holi")) return "Holi Holiday";
         if (low.equals("christmas")) return "Christmas Holiday";
 
         return low.endsWith("holiday") || low.endsWith("holidays") ? clean : (clean + " Holiday");

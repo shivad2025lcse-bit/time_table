@@ -1249,7 +1249,7 @@ public class AcademicCalendarService {
                         cleanLabel = text.replaceAll("(?i)\\s*\\bfrom\\b\\s+\\d[\\d./\\-\\s]*(?:\\bto\\b.*)?$", "").trim();
                     }
                     cleanLabel = repairCalendarHolidayLabel(cleanLabel, vs);
-                    if (looksGarbledOcr(cleanLabel)) {
+                    if (looksGarbledOcr(cleanLabel) || isGenericHolidayLabel(cleanLabel)) {
                         cleanLabel = "Winter / Declared Vacation";
                     }
                     Map<String, Object> h = new LinkedHashMap<>();
@@ -1305,7 +1305,8 @@ public class AcademicCalendarService {
             "New", "Year", "Day", "Sat", "Telugu", "Tamil", "Ambedkar", "Birthday", "Jayanti",
             "Christmas", "Pongal", "Bhogi", "Bogi", "Thiruvalluvar", "Uzhavar", "Thirunal", "Poosam",
             "Republic", "Independence", "Ramzan", "Good", "Friday", "Thai", "May",
-            "Mahaveer", "Jayanthi", "Bakrid", "Muharram", "Pooja", "Ayudha", "Saraswathi",
+            "Mahaveer", "Jayanthi", "Bakrid", "Muharram", "Milad", "Janmashtami", "Krishna", "Vinayagar",
+            "Pooja", "Ayudha", "Navami", "Saraswathi",
             "Vijayadashami", "Deepavali", "Diwali", "Onam", "Easter", "Ganesh", "Chaturthi",
             "Ugadi", "Sankranti", "Shivaratri", "Holi", "Dussehra",
             "Commencement", "Reopening", "Classes", "Parents", "Meeting", "Project", "Review", "Working", "Leave"
@@ -1357,7 +1358,7 @@ public class AcademicCalendarService {
         String trail = m.group(3);
         String low = word.toLowerCase(Locale.ENGLISH);
 
-        if (low.matches("(?:h[ou][lti][il1]{1,2}[td]{0,2}[aeiuo]{1,2}y|hol[ie]y|flotit[ao]y|lolid[iy]{1,2}|hol[il]?[iy]|holly|holida[y]?|hatiuiy|hatidiy|veatittolidny|traflun[yv])")) {
+        if (low.matches("(?:h[ou][lti][il1]{1,2}[td]{0,2}[aeiuo]{1,2}y|hol[ie]y|flotit[ao]y|lolid[iy]{1,2}|hol[il]?[iy]|holly|holida[y]?|hatiuiy|hatidiy|veatittolidny|traflun[yv]|itotiun[yv])")) {
             return (lead.equals("(") ? "" : lead) + "Holiday" + trail;
         }
         if (low.matches("b[uo](?:p|g|pg)i|bogi")) {

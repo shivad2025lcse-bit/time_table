@@ -3521,7 +3521,7 @@ class TemporaryTimetableAndEmailTests {
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-06\",\"endDate\":\"2027-03-06\",\"text\":\"Suturuicy, Hatiuiy\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-10\",\"endDate\":\"2027-03-10\",\"text\":\"Kitmaim Holey.\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-26\",\"endDate\":\"2027-03-26\",\"text\":\"Cie beidny Holiday\"},"
-                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-27\",\"endDate\":\"2027-03-27\",\"text\":\"Traflunv\"},"
+                    + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-03-27\",\"endDate\":\"2027-03-27\",\"text\":\"Itotiuny\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-04-07\",\"endDate\":\"2027-04-07\",\"text\":\"Telugu NE Yen Holiday\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-04-14\",\"endDate\":\"2027-04-14\",\"text\":\"CT Tarik New Veatittolidny\"},"
                     + "{\"kind\":\"HOLIDAY\",\"date\":\"2027-05-01\",\"endDate\":\"2027-05-01\",\"text\":\"May Dayy Sat Holiday\"},"
@@ -3571,6 +3571,18 @@ class TemporaryTimetableAndEmailTests {
             assertThat(com.smarttimetable.admin.service.HolidayReferenceApiClient.reconcileWithReferenceMap(
                     "Xyz Abc", java.time.LocalDate.of(2028, 3, 29),
                     Map.of(java.time.LocalDate.of(2028, 3, 29), List.of("Ugadi")))).isEqualTo("Telugu New Year Holiday");
+            assertThat(com.smarttimetable.admin.service.HolidayReferenceApiClient.reconcileWithReferenceMap(
+                    "Independence Day / Saturday Holiday", java.time.LocalDate.of(2026, 8, 15),
+                    Map.of(java.time.LocalDate.of(2026, 8, 15), List.of("Independence Day")))).isEqualTo("Independence Day / Saturday Holiday");
+            assertThat(com.smarttimetable.admin.service.HolidayReferenceApiClient.reconcileWithReferenceMap(
+                    "Gonesh Chatrthi", java.time.LocalDate.of(2027, 9, 4),
+                    Map.of(java.time.LocalDate.of(2027, 9, 4), List.of("Ganesh Chaturthi")))).isEqualTo("Vinayagar Chaturthi Holiday");
+            assertThat(com.smarttimetable.admin.service.HolidayReferenceApiClient.reconcileWithReferenceMap(
+                    "Deapovoli", java.time.LocalDate.of(2027, 10, 29),
+                    Map.of(java.time.LocalDate.of(2027, 10, 29), List.of("Diwali/Deepavali")))).isEqualTo("Deepavali Holiday");
+            assertThat(com.smarttimetable.admin.service.HolidayReferenceApiClient.reconcileWithReferenceMap(
+                    "Goad Fridy", java.time.LocalDate.of(2028, 4, 14),
+                    Map.of(java.time.LocalDate.of(2028, 4, 14), List.of("Ambedkar Jayanti", "Good Friday")))).isEqualTo("Good Friday Holiday");
             assertThat(String.valueOf(academicCalendarService.evaluateWorkingDayForSection(repairedCal, java.time.LocalDate.of(2026, 12, 28), "II CSE C").get("reason"))).isEqualTo("Winter / Declared Vacation");
 
             // Re-extract with cell-level OCR annotations covering year opening dates & 1st Sat working override
